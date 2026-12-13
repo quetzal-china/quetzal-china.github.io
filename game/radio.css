@@ -1,0 +1,150 @@
+.sound button.radio-switch {
+  margin: 0 5px 0 3px;
+  padding: 0 10px 0 13px;
+  color: #ffda67;
+  position: relative;
+  letter-spacing: 0.05em;
+  font: 24px/1 var(--pixel);
+}
+.sound .radio-switch:before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 23%;
+  bottom: 23%;
+  width: 2px;
+  background: #8bcdec73;
+}
+.sound .radio-switch:hover {
+  color: #fffdf1;
+}
+.window.radio-room {
+  width: 648px;
+}
+.radio-stage {
+  background: #211d38;
+}
+.radio-stage canvas,
+.radio-stage iframe {
+  width: 100%;
+  display: block;
+  aspect-ratio: 16/9;
+  border: 0;
+}
+.radio-stage iframe {
+  min-height: 200px;
+}
+.radio-drawing {
+  image-rendering: pixelated;
+}
+.radio-band {
+  padding: 10px 18px;
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  background: #193351;
+  color: #ffe276;
+  font: 24px/1 var(--pixel);
+  border-block: 3px solid var(--ink);
+  letter-spacing: 1px;
+}
+.radio-scale {
+  flex: auto;
+  background: repeating-linear-gradient(to right, #a4c4df 0 2px, transparent 2px 7px);
+  height: 9px;
+  position: relative;
+}
+.radio-scale:after {
+  content: '';
+  background: #ff7554;
+  position: absolute;
+  width: 4px;
+  height: 22px;
+  left: 69%;
+  top: -6px;
+  box-shadow: 2px 0 var(--ink);
+}
+.radio-mode {
+  color: #aff3dc;
+}
+.radio-panel {
+  padding: 14px 18px 18px;
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.radio-copy {
+  font: 16px/1.5 var(--game);
+  flex: 1 0 210px;
+}
+.radio-buttons {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+  flex-wrap: wrap;
+}
+.radio-buttons .mini {
+  font-family: var(--game);
+  font-size: 16px;
+  padding-inline: 12px;
+}
+@media (max-width: 750px) {
+  .hud.sound button.radio-switch {
+    font: 20px/1 var(--pixel);
+    padding: 0 6px 0 9px;
+    margin: 0 2px;
+  }
+  .hud.sound .listen {
+    gap: 6px;
+  }
+  .hud.sound button {
+    padding-inline: 6px;
+  }
+  .radio-panel {
+    padding: 12px 12px 16px;
+  }
+  .radio-buttons .mini {
+    flex: 1 0 auto;
+    font-size: 15px;
+    padding-inline: 8px;
+  }
+  .radio-buttons {
+    width: 100%;
+    gap: 7px;
+  }
+}
+@media (max-width: 400px) {
+  .hud.sound .music {
+    display: none;
+  }
+  .hud.sound .listen {
+    gap: 5px;
+  }
+  .hud.sound button {
+    padding-inline: 5px;
+  }
+  .hud.sound button + button {
+    padding-left: 4px;
+  }
+  .hud.weather button {
+    padding-inline: 5px;
+  }
+}
+@media (max-width: 343px) {
+  .hud.sound .song {
+    font-size: 17px;
+  }
+  .hud.weather {
+    gap: 2px;
+    padding-inline: 4px;
+  }
+  .hud.sound button.radio-switch {
+    padding-inline: 6px 3px;
+    font-size: 18px;
+  }
+  .hud.sound .listen {
+    padding-right: 3px;
+  }
+}

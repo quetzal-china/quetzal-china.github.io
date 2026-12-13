@@ -484,6 +484,7 @@
       write('options', config);
       translate();
     },
+    radio: () => openIslandRadio(() => sound(false)),
     music: () => sound(!music),
     next() {
       track = (track + 1) % 3;
@@ -504,7 +505,7 @@
     cycle();
   });
   reduce.addEventListener('change', cycle);
-  window.site = { t, open, top, read, write, config, toast, chime, motion, portfolio, sky };
+  window.site = { t, open, top, read, write, config, toast, chime, motion, portfolio, sky, radio: actions.radio };
   window.PointerArt?.enable(config.pointer !== false);
   root.classList.toggle('still', !config.motion);
   translate();

@@ -1,0 +1,356 @@
+/* Lamp Farm. Keep all eight real bed buttons on top of their canvas tiles. */
+.bf-farm {
+  container-type: inline-size;
+  position: relative;
+  font: 400 18px/1.25 var(--game);
+  color: var(--ink);
+  background: #fff8df;
+  text-align: left;
+}
+.bf-farm button {
+  font: inherit;
+}
+.bf-farm canvas {
+  image-rendering: pixelated;
+  display: block;
+  pointer-events: none;
+}
+.bf-scene {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  background: #77d9ff;
+}
+.bf-land {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 352/140;
+}
+.bf-land > canvas {
+  width: 100%;
+  height: 100%;
+}
+.bf-bed {
+  position: absolute;
+  width: 11.08%;
+  height: 20.72%;
+  border: 0;
+  background: none;
+  outline-offset: -1px;
+}
+.bf-farm .bf-bed:focus-visible {
+  outline: 3px dashed #fff;
+  outline-offset: 0;
+  box-shadow: 0 0 0 3px var(--ink);
+}
+.bf-top {
+  pointer-events: none;
+  position: absolute;
+  display: flex;
+  align-items: center;
+  inset: 10px 12px auto;
+  gap: 8px;
+  font-size: 17px;
+}
+.bf-date,
+.bf-help,
+.bf-forecast {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #142d4aeb;
+  color: #fff9da;
+  height: 34px;
+  padding: 2px 10px;
+  border: 2px solid var(--ink);
+  border-radius: 3px;
+  gap: 6px;
+}
+.bf-date {
+  color: #fff0a4;
+}
+.bf-forecast span {
+  color: #ffe45c;
+  font-size: 21px;
+}
+.bf-forecast canvas {
+  width: 21px;
+  height: 21px;
+}
+.bf-top .bf-help {
+  pointer-events: auto;
+  margin-left: auto;
+  background: #fff8de;
+  color: var(--ink);
+  box-shadow:
+    inset 0 -3px #e4c590,
+    0 2px var(--ink);
+  padding-bottom: 4px;
+}
+.bf-controls {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(0, 1.16fr);
+  border-top: 3px solid var(--ink);
+  gap: 10px;
+  padding: 13px 16px 10px;
+}
+.bf-tool,
+.bf-close {
+  min-height: 45px;
+  min-width: 0;
+  border: 2px solid var(--ink);
+  box-shadow:
+    inset 0 2px #fffef4,
+    inset 0 -4px #e4c285,
+    0 3px var(--ink);
+  padding: 4px 7px 7px;
+  background: #ffefbc;
+  border-radius: 3px;
+}
+.bf-tool {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+}
+.bf-tool > canvas {
+  width: 22px;
+  height: 22px;
+  flex: none;
+}
+.bf-tool[aria-pressed='true'] {
+  background: #aceda1;
+  box-shadow:
+    inset 0 3px #deffbe,
+    inset 0 -4px #6ab456,
+    0 3px var(--ink);
+}
+.bf-tool[aria-pressed='true']::before {
+  content: '';
+  border: 5px solid transparent;
+  border-left: 7px solid var(--ink);
+  margin-right: -6px;
+}
+.bf-tool[data-farm='water'] {
+  background: #aadfff;
+  box-shadow:
+    inset 0 2px #e5ffff,
+    inset 0 -4px #56ade5,
+    0 3px var(--ink);
+}
+.bf-tool[data-farm='next'],
+.bf-close {
+  background: var(--yellow);
+  box-shadow:
+    inset 0 3px #fff391,
+    inset 0 -4px #ea9630,
+    0 3px var(--ink);
+}
+.bf-farm .bf-tool:disabled {
+  background: #ebdfbf;
+  color: #665a44;
+  border-color: #7e6c4f;
+  box-shadow:
+    inset 0 -3px #d5c3a3,
+    0 3px #7e6c4f;
+}
+.bf-farm button:disabled canvas {
+  filter: grayscale(0.8);
+}
+.bf-status {
+  padding: 3px 16px 11px;
+  font-size: 17px;
+  text-align: center;
+  color: #1a5260;
+  margin: 0;
+}
+.bf-book {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: #fff9e4;
+  box-shadow: inset 0 0 0 5px #eed8a1;
+  padding: 15px 22px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: #bd8e4d #fff0c6;
+  line-height: 1.4;
+}
+.bf-book p {
+  margin: 0.55em 0;
+}
+.bf-book h3 {
+  font: inherit;
+  font-size: 22px;
+  color: #155969;
+}
+.bf-farm .bf-close {
+  padding-inline: 22px;
+}
+.bf-book:focus-visible {
+  outline: 3px solid #b16637;
+  outline-offset: -3px;
+}
+.bf-farm button:enabled:active {
+  transform: translateY(2px);
+}
+@media (hover: hover) {
+  .bf-farm .bf-bed:hover {
+    outline: 3px solid #fff78a;
+    background: #fff88922;
+  }
+  .bf-farm :is(.bf-help, .bf-tool, .bf-close):enabled:hover {
+    filter: brightness(1.06);
+    border-color: #175b84;
+  }
+}
+@container (max-width: 725px) {
+  .bf-land {
+    width: 119%;
+    margin-left: -9.5%;
+  }
+  .bf-top {
+    gap: 4px;
+    inset: 6px 7px auto;
+    font-size: 16px;
+  }
+  .bf-controls {
+    gap: 6px;
+    padding: 10px 9px;
+  }
+  .bf-tool {
+    flex-direction: column;
+    gap: 1px;
+  }
+  .bf-farm .bf-tool {
+    font-size: 16px;
+  }
+  .bf-tool[aria-pressed='true']::before {
+    display: none;
+  }
+  .bf-tool[aria-pressed='true'] {
+    outline: 2px solid #458431;
+    outline-offset: -5px;
+  }
+}
+@container (max-width: 530px) {
+  .bf-land {
+    width: 144%;
+    margin-left: -22%;
+  }
+  .bf-scene {
+    padding-top: 35px;
+  }
+  .bf-top {
+    inset: 0 0 auto;
+    height: 35px;
+    padding: 0 6px;
+    font-size: 15px;
+    justify-content: space-between;
+    background: #193758;
+  }
+  .bf-date,
+  .bf-forecast {
+    height: 30px;
+    border: 0;
+    padding: 0;
+    gap: 4px;
+    background: none;
+  }
+  .bf-forecast canvas {
+    width: 17px;
+    height: 17px;
+  }
+  .bf-top .bf-help {
+    margin: 0;
+    padding: 2px 6px 4px;
+    height: 29px;
+    gap: 4px;
+  }
+  .bf-top .bf-help canvas {
+    width: 16px !important;
+    height: 16px !important;
+  }
+  .bf-controls {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 10px 7px;
+  }
+  .bf-controls .bf-tool {
+    grid-column: span 2;
+    flex-direction: row;
+    min-height: 43px;
+    padding-inline: 3px;
+    gap: 4px;
+  }
+  .bf-controls .bf-tool:nth-child(n + 4) {
+    grid-column: span 3;
+  }
+  .bf-controls .bf-tool canvas {
+    width: 21px !important;
+    height: 21px !important;
+  }
+  .bf-status {
+    font-size: 16px;
+    min-height: 53px;
+    padding-inline: 10px;
+  }
+  .bf-scene:has(.bf-book:not([hidden])) {
+    min-height: 315px;
+  }
+  .bf-book {
+    padding: 13px 16px;
+    font-size: 16px;
+  }
+}
+@container (max-width: 382px) {
+  .bf-land {
+    width: 159%;
+    margin-left: -29.5%;
+  }
+  .bf-top {
+    font-size: 14px;
+  }
+  .bf-top .bf-help canvas {
+    display: none;
+  }
+  .bf-farm:lang(en) .bf-tool {
+    font-size: 15px;
+  }
+  .bf-farm .bf-tool {
+    gap: 0;
+  }
+  .bf-farm:lang(en) .bf-forecast canvas {
+    display: none;
+  }
+  .bf-farm:lang(en) .bf-tool:nth-child(-n + 3) {
+    flex-direction: column;
+  }
+  .bf-tool[aria-pressed='true'] {
+    outline: none;
+  }
+}
+
+.bf-marker {
+  position: absolute;
+  border: none;
+  background: none;
+}
+.bf-marker:focus-visible {
+  outline: 2px dashed #fff8df;
+  box-shadow: 0 0 0 3px #14243e;
+}
+@media (hover: hover) {
+  .bf-marker:hover {
+    background: #fffbbb26;
+    outline: 2px dashed #fff8df;
+  }
+}
+@container (max-width: 382px) {
+  .bf-marker[data-field='quill'] {
+    left: 19% !important;
+    width: 6.7% !important;
+  }
+  .bf-marker[data-field='well'] {
+    width: 6% !important;
+  }
+}

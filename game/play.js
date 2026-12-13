@@ -321,6 +321,7 @@
       tools.className = 'chart-tools';
       tools.append(button(t('代码挑战', 'Code trial') + (state.challenges[id] ? ' ✓' : ''), () => trial(id)));
       if (id === 'voyage') tools.append(button(t('钓鱼', 'Fish'), fish));
+      if (id === 'harbor' || id === 'voyage') tools.append(bayLink());
       const go = button(
         locked
           ? t('信物 ', 'Relics ') + count() + '/3'
@@ -454,17 +455,27 @@
     };
     d.pause = (p) => sea.pause(p || paused);
   }
+  function bay() {
+    window.Moonwake.open(state, save);
+  }
+  function bayLink() {
+    const b = button(t('月栖湾', 'Moonwake'), bay, 'bay-open', 'moon');
+    b.dataset.cursor = 'travel';
+    b.title = t('搭船去月栖湾', 'Ferry to Moonwake Bay') + ' (V)';
+    return b;
+  }
   function dock() {
     note(
       t('南码头', 'South pier'),
       t(
-        '风向刚好。去海上追星星，还是在码头等鱼上钩？',
-        'A fair wind. Chase stars at sea, or wait for a bite on the pier?',
+        '开往月栖湾的渡船就要出发了。带上小筐，镇上正招人帮忙筹备星灯节。',
+        'The Moonwake ferry is leaving. Take a basket. The town needs help bringing back the Lantern Fair.',
       ),
       'boat',
       [
         [t('垂钓', 'Fish'), fish],
-        [t('出航', 'Sail'), sail, 'gold'],
+        [t('出航', 'Sail'), sail],
+        [t('月栖湾', 'Moonwake'), bay, 'gold'],
       ],
     );
   }
@@ -508,6 +519,7 @@
       }
       const requests = section(t('海岛探索', 'Exploration'));
       requests.append(
+        bayLink(),
         button(t('邮局', 'Mail') + ' ' + received() + '/' + routes.length, courier, 'post-btn', 'book'),
         button(t('听潮旅店', 'Inn'), inn, '', 'house'),
         button(
@@ -553,8 +565,8 @@
       t('存档管理', 'Local progress'),
       saved
         ? t(
-            '重新开始会清除本浏览器中的主线、信件、代码挑战、伙伴、投递和天色印记，保留鱼类图鉴与航海纪录。',
-            'Restart clears this browser’s story, letters, trials, companions, deliveries and sky stamps. Fish and sailing records stay.',
+            '重新开始会清除本浏览器中的主线、月栖湾、信件、代码挑战、伙伴、投递和天色印记，保留鱼类图鉴与航海纪录。',
+            'Restart clears this browser’s story, Moonwake Bay, letters, trials, companions, deliveries and sky stamps. Fish and sailing records stay.',
           )
         : t('当前浏览器没有允许本地存储。', 'Browser storage is unavailable.'),
       'map',
@@ -901,6 +913,8 @@
       labels,
       blocked,
       motion,
+      bay,
+      repairs: () => Moonwake.progress(state),
       secrets: findable,
       discover,
       companion: () => state.courier.companion,
@@ -946,6 +960,7 @@
   }
   window.SkyKeepsakes?.mount();
   window.adventure = {
+    bay,
     courier,
     inn,
     play,
@@ -965,6 +980,14 @@
     if (e.defaultPrevented || e.repeat || e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return;
     const k = e.key.toLowerCase();
     if (!top() || top() === board) {
+      if (k === 'r') {
+        e.preventDefault();
+        site.radio();
+      }
+      if (k === 'v') {
+        e.preventDefault();
+        bay();
+      }
       if (k === 'j') {
         e.preventDefault();
         courier();
