@@ -1,0 +1,383 @@
+.qt-atlas {
+  --at-size: 168px;
+  --at-ink: #14243e;
+  --at-sand: #fff8df;
+  --at-gold: #ffda51;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 330px;
+  background: #058bc4;
+  color: var(--at-ink);
+  cursor: crosshair;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.qt-atlas .at-sea,
+.qt-atlas .at-island > canvas {
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  image-rendering: pixelated;
+  border: 0;
+  background: transparent;
+}
+.qt-atlas button.at-island {
+  appearance: none;
+  box-sizing: border-box;
+  position: absolute;
+  display: block;
+  z-index: 1;
+  width: var(--at-size);
+  height: calc(var(--at-size) * 0.714286);
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  transform: translate(-50%, -50%);
+  color: var(--at-ink);
+  cursor: pointer;
+  font: 700 17px/1.15 var(--serif, FangSong, serif);
+  text-transform: none;
+  outline: none;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.qt-atlas:lang(en) button.at-island {
+  font: 780 14px/1.2 var(--sans, system-ui, sans-serif);
+}
+.qt-atlas .at-island > canvas {
+  pointer-events: none;
+  transition: transform 0.18s ease-out;
+}
+.qt-atlas .at-label {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: max-content;
+  top: 88%;
+  left: 50%;
+  min-height: 27px;
+  padding: 4px 10px 5px;
+  background: var(--at-sand);
+  transform: translateX(-50%);
+  white-space: nowrap;
+  color: var(--at-ink);
+  line-height: 1;
+  box-shadow:
+    0 -2px var(--at-ink),
+    2px 0 var(--at-ink),
+    -2px 0 var(--at-ink),
+    0 3px var(--at-ink),
+    0 5px rgb(4 58 89 / 28%),
+    inset 0 2px #fff,
+    inset 0 -3px #dcb571;
+}
+.qt-atlas [aria-pressed='true'] .at-label,
+.qt-atlas .at-island:is(:hover, :focus-visible) .at-label {
+  background: var(--at-gold);
+  box-shadow:
+    0 -2px var(--at-ink),
+    2px 0 var(--at-ink),
+    -2px 0 var(--at-ink),
+    0 3px var(--at-ink),
+    0 5px rgb(4 58 89 / 28%),
+    inset 0 2px #fff8af,
+    inset 0 -3px #ee8d2e;
+}
+.qt-atlas button.at-island:focus-visible .at-label {
+  outline: 3px solid white;
+  outline-offset: 3px;
+}
+.qt-atlas button.at-island:is(:hover, :focus-visible) {
+  z-index: 2;
+}
+.qt-atlas .at-island:is([aria-pressed='true'], :hover, :focus-visible) > canvas {
+  filter: drop-shadow(0 2px 0 #fffdec) drop-shadow(1px -1px 0 #ffe361);
+}
+.qt-atlas .at-island.at-here .at-marker {
+  position: absolute;
+  left: 15%;
+  top: 7%;
+  width: 18px;
+  height: 22px;
+  background: var(--at-ink);
+  clip-path: polygon(
+    22% 0,
+    78% 0,
+    78% 9%,
+    90% 9%,
+    90% 18%,
+    100% 18%,
+    100% 55%,
+    90% 55%,
+    90% 68%,
+    78% 68%,
+    78% 79%,
+    66% 79%,
+    66% 90%,
+    55% 90%,
+    55% 100%,
+    45% 100%,
+    45% 90%,
+    34% 90%,
+    34% 79%,
+    22% 79%,
+    22% 68%,
+    10% 68%,
+    10% 55%,
+    0 55%,
+    0 18%,
+    10% 18%,
+    10% 9%,
+    22% 9%
+  );
+}
+.qt-atlas .at-here .at-marker::before {
+  content: '';
+  position: absolute;
+  inset: 2px;
+  background: #ff4534;
+  clip-path: inherit;
+}
+.qt-atlas .at-here .at-marker::after {
+  content: '';
+  position: absolute;
+  inset: 25% 35% 52%;
+  background: #fff5d9;
+}
+.qt-atlas .at-locked .at-label::before {
+  content: '';
+  width: 10px;
+  height: 12px;
+  background: var(--at-ink);
+  clip-path: polygon(
+    20% 0,
+    80% 0,
+    80% 17%,
+    90% 17%,
+    90% 40%,
+    70% 40%,
+    70% 17%,
+    30% 17%,
+    30% 40%,
+    100% 40%,
+    100% 100%,
+    0 100%,
+    0 40%,
+    10% 40%,
+    10% 17%,
+    20% 17%
+  );
+}
+.qt-atlas .at-done .at-label::before {
+  content: '';
+  width: 13px;
+  height: 11px;
+  background: #077347;
+  clip-path: polygon(
+    0 40%,
+    18% 40%,
+    18% 55%,
+    33% 55%,
+    33% 70%,
+    48% 70%,
+    48% 52%,
+    62% 52%,
+    62% 34%,
+    76% 34%,
+    76% 16%,
+    88% 16%,
+    88% 0,
+    100% 0,
+    100% 42%,
+    88% 42%,
+    88% 58%,
+    76% 58%,
+    76% 76%,
+    62% 76%,
+    62% 88%,
+    48% 88%,
+    48% 100%,
+    33% 100%,
+    33% 88%,
+    18% 88%,
+    18% 75%,
+    0 75%
+  );
+}
+.qt-atlas .at-solved .at-label::after {
+  content: '';
+  width: 12px;
+  height: 14px;
+  background: #a53a0f;
+  clip-path: polygon(
+    42% 0,
+    58% 0,
+    58% 14%,
+    75% 14%,
+    75% 29%,
+    88% 29%,
+    88% 43%,
+    100% 43%,
+    100% 57%,
+    88% 57%,
+    88% 71%,
+    75% 71%,
+    75% 86%,
+    58% 86%,
+    58% 100%,
+    42% 100%,
+    42% 86%,
+    25% 86%,
+    25% 71%,
+    12% 71%,
+    12% 57%,
+    0 57%,
+    0 43%,
+    12% 43%,
+    12% 29%,
+    25% 29%,
+    25% 14%,
+    42% 14%
+  );
+}
+.qt-atlas.at-compact button.at-island {
+  font-size: 15px;
+}
+.qt-atlas.at-compact:lang(en) button.at-island {
+  font-size: 12px;
+}
+.qt-atlas.at-compact .at-label {
+  gap: 3px;
+  padding: 4px 6px 5px;
+  min-height: 23px;
+}
+.qt-atlas.at-compact .at-marker {
+  top: 5%;
+  left: 10%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .qt-atlas:not(.at-still) .at-island:is(:hover, :focus-visible) > canvas {
+    transform: translateY(-4px);
+  }
+  .qt-atlas:not(.at-still) .at-island:active > canvas {
+    transform: translateY(2px);
+  }
+  .qt-atlas:not(.at-still) .at-marker {
+    animation: at-bob 1.3s steps(3, end) infinite alternate;
+  }
+}
+@keyframes at-bob {
+  to {
+    transform: translateY(4px);
+  }
+}
+
+.qt-atlas .at-shortcut {
+  position: absolute;
+  width: max(44px, calc(var(--at-size) * 0.36));
+  height: max(44px, calc(var(--at-size) * 0.36));
+  padding: 0;
+  border: 0;
+  margin: 0;
+  background: transparent;
+  transform: translate(-50%, -50%);
+  cursor: pointer;
+}
+.qt-atlas .at-compass {
+  left: 92.2%;
+  top: 16.2%;
+}
+.qt-atlas .at-whale {
+  left: 19%;
+  top: 82.5%;
+  height: max(44px, calc(var(--at-size) * 0.24));
+}
+.qt-atlas .at-shortcut:focus-visible {
+  outline: 2px dashed #fff8df;
+  outline-offset: 1px;
+}
+.qt-atlas.at-compact .at-shortcut {
+  display: none;
+}
+
+.qt-atlas.at-tiny:lang(en) button.at-island {
+  font-size: 11px;
+}
+.qt-atlas.at-tiny .at-label {
+  gap: 2px;
+  padding-inline: 4px;
+}
+.qt-atlas .at-island::after {
+  content: '';
+  position: absolute;
+  left: 60%;
+  top: 13%;
+  pointer-events: none;
+  width: 3px;
+  height: 3px;
+  background: #fffdf1;
+  box-shadow:
+    3px 0 #ffebb4,
+    -3px 0 #ffebb4,
+    0 3px #fff9c7,
+    0 -3px #fff9c7,
+    0 0 6px 4px #ffca6b88;
+  opacity: 0;
+}
+.qt-atlas [data-island='grove']::after {
+  left: 49%;
+  top: 35%;
+}
+.qt-atlas [data-island='summit']::after {
+  left: 73%;
+  top: 7%;
+}
+.qt-atlas [data-island='beacon']::after {
+  left: 52%;
+  top: 11%;
+}
+.qt-atlas [data-island='ruins']::after {
+  left: 48%;
+  top: 31%;
+}
+.qt-atlas [data-island='voyage']::after {
+  left: 57%;
+  top: 17%;
+}
+.qt-atlas .at-island:is(:hover, :focus-visible)::after {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .qt-atlas:not(.at-still) [data-island='harbor']::after,
+  .qt-atlas:not(.at-still) [data-island='beacon']::after {
+    animation: at-beam 3s steps(6, end) infinite;
+  }
+  .qt-atlas:not(.at-still) .at-island:is(:hover, :focus-visible)::after {
+    animation: at-beam 1.3s steps(4, end) infinite;
+    transform: translateY(-4px);
+  }
+}
+@keyframes at-beam {
+  0%,
+  60%,
+  100% {
+    opacity: 0;
+  }
+  80% {
+    opacity: 1;
+  }
+}

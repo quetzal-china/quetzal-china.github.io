@@ -1,0 +1,438 @@
+.window.chart {
+  width: 950px;
+}
+.window.challenge {
+  width: 815px;
+}
+.window.fishery,
+.window.epilogue {
+  width: 760px;
+}
+.window.expedition,
+.window.sailing {
+  width: min(1030px, calc((93dvh - 206px) * 1.778));
+  min-width: min(100% - 30px, 565px);
+}
+.window.sailing {
+  width: min(968px, calc((93dvh - 186px) * 1.778));
+}
+.window.journal {
+  width: 660px;
+}
+.journal .win-body {
+  padding: 20px 24px 26px;
+}
+.journal h3 {
+  font-size: 18px;
+  border-bottom: 2px dashed #d4b67a;
+  padding: 0 0 7px;
+  margin: 0 0 12px;
+}
+.journal .log-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 22px;
+}
+.journal .log-row:last-child {
+  margin-bottom: 0;
+}
+.journal .token {
+  width: 40px;
+  height: 40px;
+}
+.journal .collected,
+.journal .unknown {
+  display: flex;
+  flex-direction: column;
+  padding: 3px 12px 8px;
+  gap: 2px;
+}
+.journal .unknown .token {
+  filter: brightness(0.3);
+  opacity: 0.42;
+}
+.journal .unknown {
+  color: #5c605a;
+}
+.journal .collected {
+  --fill: #e3fbdc;
+  --low: #aed78f;
+}
+.token,
+.playfield,
+.epilogue canvas {
+  image-rendering: pixelated;
+  display: block;
+}
+.epilogue canvas {
+  width: 100%;
+  aspect-ratio: 12/5;
+  cursor: crosshair;
+}
+.epilogue p {
+  line-height: 1.7;
+  font-weight: 600;
+  padding: 16px 24px 0;
+  font-size: 17px;
+}
+.epilogue .hint-nav {
+  padding: 0 24px 22px;
+}
+.itinerary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 18px 20px 21px;
+  border-top: 3px solid var(--ink);
+}
+.itinerary h3 {
+  font-size: 22px;
+  display: flex;
+  align-items: baseline;
+  gap: 6px 14px;
+  flex-wrap: wrap;
+}
+.itinerary h3 a {
+  font: 800 13px/1.3 var(--sans);
+  color: #156584;
+  overflow-wrap: anywhere;
+}
+.itinerary h3 a:hover {
+  text-decoration: underline;
+}
+.itinerary p {
+  font-size: 16px;
+  margin-top: 6px;
+  line-height: 1.5;
+  font-weight: bold;
+}
+.itinerary:lang(en) p {
+  font: 600 14px/1.5 var(--sans);
+}
+.chart-tools {
+  display: flex;
+  gap: 10px;
+  flex-shrink: 0;
+}
+.speaker {
+  display: flex;
+  align-items: flex-start;
+  gap: 18px;
+}
+.speaker .token {
+  flex: 0 0 auto;
+  width: 84px;
+  height: 84px;
+  border: 2px solid var(--ink);
+  background: linear-gradient(#68d6ff 65%, #fff9de 65% 71%, #a7dd63 71%);
+  box-shadow: 0 3px var(--ink);
+}
+.speaker p {
+  font-weight: bold;
+  font-size: 18px;
+  line-height: 1.63;
+}
+.speaker p:lang(en) {
+  font: 600 16px/1.6 var(--sans);
+}
+.playfield {
+  cursor: crosshair;
+  width: 100%;
+  aspect-ratio: 16/9;
+  outline: none !important;
+  touch-action: none;
+}
+.sea-hud,
+.objective-row,
+.controls,
+.sea-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px 13px;
+  flex-wrap: wrap;
+}
+.sea-hud,
+.objective-row {
+  background: #153252;
+  color: var(--cream);
+}
+.sea-hud {
+  font-family: var(--sans);
+  justify-content: space-between;
+  font-weight: 700;
+}
+.sea-hud strong {
+  color: #ffdb47;
+}
+.objective {
+  flex: 1 1 auto;
+  text-align: left;
+  font-size: 18px;
+  font-weight: bold;
+}
+.objective:hover {
+  text-decoration: underline;
+}
+.objective:lang(en) {
+  font-size: 15px;
+}
+.controls,
+.sea-tools {
+  gap: 12px;
+  border-top: 3px solid var(--ink);
+  padding: 12px 16px 16px;
+}
+.controls p,
+.sea-tools p {
+  font-weight: bold;
+  flex: 1;
+  line-height: 1.45;
+  font-size: 16px;
+}
+.controls p:lang(en),
+.sea-tools p:lang(en) {
+  font: 650 13px/1.5 var(--sans);
+}
+.game-nav {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.dpad {
+  display: none;
+  grid-template-columns: repeat(3, 44px);
+  grid-template-rows: repeat(2, 40px);
+  gap: 4px;
+  touch-action: none;
+  user-select: none;
+}
+.dpad .mini {
+  padding: 0;
+  touch-action: none;
+}
+.dpad .up {
+  grid-column: 2;
+}
+.dpad .up svg {
+  transform: rotate(-90deg);
+}
+.dpad .left {
+  grid-row: 2;
+}
+.dpad .left svg {
+  transform: rotate(180deg);
+}
+.dpad .right {
+  grid-column: 3;
+  grid-row: 2;
+}
+.dpad .down {
+  grid-column: 2;
+  grid-row: 2;
+}
+.dpad .down svg {
+  transform: rotate(90deg);
+}
+@media (pointer: coarse), (max-width: 760px) {
+  .dpad {
+    display: grid;
+  }
+  .controls p,
+  .sea-tools p {
+    flex: 1 1 100%;
+    font-size: 15px;
+  }
+  .controls .use {
+    margin-left: auto;
+    padding: 14px;
+  }
+  .controls,
+  .sea-tools {
+    gap: 12px 8px;
+    justify-content: center;
+    padding: 12px;
+  }
+  .game-nav {
+    flex: 1;
+    align-items: start;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .expedition .mini,
+  .sea-tools .mini,
+  .chart-tools .mini {
+    font-size: 15px;
+    padding: 8px 10px 9px;
+  }
+  .expedition .mini:lang(en),
+  .sea-tools .mini:lang(en),
+  .chart-tools .mini:lang(en) {
+    font-size: 13px;
+  }
+  .dpad .mini {
+    padding: 0;
+  }
+  .objective-row {
+    justify-content: flex-start;
+    padding: 10px 10px 13px;
+    gap: 8px;
+  }
+  .objective-row .mini {
+    padding-inline: 9px;
+    color: var(--ink);
+  }
+  .objective {
+    flex-basis: 100%;
+    font-size: 16px;
+  }
+  .window.sailing,
+  .window.expedition {
+    width: min(96vw, 950px);
+  }
+}
+.objective-row .mini {
+  color: var(--ink);
+}
+@media (max-width: 760px) {
+  .speaker .token {
+    width: 54px;
+    height: 54px;
+  }
+  .speaker {
+    gap: 12px;
+  }
+  .speaker p {
+    font-size: 17px;
+  }
+  .journal .win-body {
+    padding: 14px 12px 20px;
+  }
+  .journal .mini {
+    padding: 7px 10px 9px;
+    font-size: 15px;
+  }
+  .journal .mini:lang(en) {
+    font-size: 13px;
+  }
+  .journal h3 {
+    font-size: 16px;
+  }
+  .itinerary {
+    flex-direction: column;
+    align-items: start;
+    gap: 10px;
+    padding: 12px 12px 17px;
+  }
+  .itinerary h3 {
+    font-size: 19px;
+  }
+  .itinerary h3 a {
+    font-size: 12px;
+  }
+  .itinerary p {
+    font-size: 15px;
+  }
+  .chart-tools {
+    flex-wrap: wrap;
+  }
+}
+@media (max-width: 380px) {
+  .dpad {
+    grid-template-columns: repeat(3, 36px);
+    grid-template-rows: repeat(2, 38px);
+  }
+  .expedition .mini,
+  .sea-tools .mini {
+    padding: 6px 7px 8px;
+    font-size: 14px;
+  }
+  .objective-row .mini .ico,
+  .game-nav .mini .ico,
+  .controls .use .ico {
+    display: none;
+  }
+  .objective-row {
+    gap: 6px;
+    padding-inline: 6px;
+  }
+  .controls,
+  .sea-tools {
+    padding: 8px 6px 10px;
+  }
+}
+@media (max-height: 540px) and (min-aspect-ratio: 6/5) {
+  .window.expedition,
+  .window.sailing {
+    max-height: 97dvh;
+    min-width: 0;
+    width: calc(100% - 16px);
+  }
+  .expedition .win-body,
+  .sailing .win-body {
+    display: grid;
+    grid-template-columns: min(70%, calc((97dvh - 54px) * 1.777)) 1fr;
+    grid-template-rows: auto 1fr;
+  }
+  .expedition .playfield,
+  .sailing .playfield {
+    grid-row: 1/3;
+    grid-column: 1;
+  }
+  .objective-row,
+  .sea-hud,
+  .controls,
+  .sea-tools {
+    padding: 5px 6px 9px;
+    justify-content: center;
+    gap: 6px;
+  }
+  .controls,
+  .sea-tools {
+    border: 0;
+    align-content: center;
+  }
+  .controls p,
+  .sea-tools p,
+  .controls .mini .ico:not(.play),
+  .objective-row .mini .ico {
+    display: none;
+  }
+  .controls .use {
+    margin: 0;
+  }
+  .game-nav {
+    flex: 0 0 auto;
+    flex-direction: row;
+  }
+  .dpad {
+    display: none;
+  }
+  .objective,
+  .objective:lang(en) {
+    font-size: 13px;
+    text-align: center;
+  }
+  .expedition .mini,
+  .sailing .mini {
+    font-size: 13px;
+    padding: 5px 7px 7px;
+  }
+  .sea-hud {
+    font-size: 12px;
+  }
+}
+
+@media (max-height: 540px) and (min-height: 365px) and (min-width: 770px) and (pointer: coarse) {
+  .controls .dpad,
+  .sea-tools .dpad {
+    order: -1;
+    display: grid;
+    margin: 2px 26px 10px;
+    grid-template-columns: repeat(3, 40px);
+    grid-template-rows: repeat(2, 38px);
+  }
+}

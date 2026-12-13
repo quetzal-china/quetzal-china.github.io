@@ -1,0 +1,403 @@
+// Shared navigation, presentation, and opt-in sound. Runs from file:// as well as Pages.
+(() => {
+  'use strict';
+  const $ = (s, node = document) => node.querySelector(s);
+  const $$ = (s, node = document) => [...node.querySelectorAll(s)];
+  const root = document.documentElement;
+  function read(key, fallback) {
+    try {
+      return JSON.parse(localStorage.getItem('quetzal.' + key)) ?? fallback;
+    } catch {
+      return fallback;
+    }
+  }
+  function write(key, value) {
+    try {
+      localStorage.setItem('quetzal.' + key, JSON.stringify(value));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  const config = { lang: 'zh', sfx: false, motion: true, cycle: false, ...read('options', {}) };
+  const t = (zh, en) => (config.lang === 'zh' ? zh : en);
+  const reduce = matchMedia('(prefers-reduced-motion:reduce)');
+  const motion = () => !reduce.matches && config.motion;
+  let id = 0;
+  const stack = [];
+  const top = () => stack.at(-1);
+  function sync() {
+    for (const d of stack) d.pause?.(d !== top() || document.hidden);
+  }
+  function open(title, glyph, size = 'small') {
+    const before = top();
+    before?.pause?.(true);
+    const el = document.createElement('dialog');
+    const heading = 'panel-' + ++id;
+    el.className = 'window ' + size;
+    el.setAttribute('aria-labelledby', heading);
+    el.innerHTML =
+      '<div class="win-head">' +
+      icon(glyph) +
+      '<h2 id="' +
+      heading +
+      '"></h2><span class="ruler"></span><button class="win-close" aria-label="' +
+      t('关闭', 'Close') +
+      '">' +
+      icon('close') +
+      '</button></div><div class="win-body"></div>';
+    document.body.append(el);
+    const d = {
+      el,
+      body: $('.win-body', el),
+      title: $('h2', el),
+      close() {
+        if (top() !== d) return;
+        d.destroy?.();
+        stack.pop();
+        el.close();
+        el.remove();
+        sync();
+        top()?.resume?.();
+      },
+    };
+    d.title.textContent = title;
+    $('.win-close', el).onclick = d.close;
+    let outside = false;
+    const out = (e) =>
+      e.target === el &&
+      ![...el.getClientRects()].some(
+        (r) => e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom,
+      );
+    el.addEventListener('pointerdown', (e) => (outside = out(e)));
+    el.addEventListener('click', (e) => {
+      if (outside && out(e)) d.close();
+    });
+    el.addEventListener('cancel', (e) => {
+      e.preventDefault();
+      d.close();
+    });
+    stack.push(d);
+    el.showModal();
+    return d;
+  }
+  function toast(msg) {
+    const host = top()?.el || document.body;
+    $('.toast', host)?.remove();
+    const note = document.createElement('div');
+    note.role = 'status';
+    note.className = 'toast';
+    note.textContent = msg;
+    host.append(note);
+    setTimeout(() => note.remove(), 2200);
+  }
+  let context;
+  function chime(type = 'tap') {
+    if (!config.sfx || !window.AudioContext) return;
+    context ??= new AudioContext();
+    if (context.state !== 'running') context.resume().catch(() => {});
+    const scale = { win: [523, 659, 784, 1047], tap: [659], fail: [330, 247], step: [523, 659] }[type] || [
+      Number(type) || 660,
+    ];
+    scale.forEach((pitch, i) => {
+      const at = context.currentTime + i * 0.096;
+      const osc = context.createOscillator(),
+        vol = context.createGain();
+      osc.frequency.value = pitch;
+      osc.type = 'triangle';
+      vol.gain.setValueAtTime(0.0001, at);
+      vol.gain.exponentialRampToValueAtTime(0.063, at + 0.012);
+      vol.gain.exponentialRampToValueAtTime(0.0001, at + 0.24);
+      osc.connect(vol).connect(context.destination);
+      osc.start(at);
+      osc.stop(at + 0.26);
+    });
+  }
+  const skies = ['day', 'sunset', 'night'];
+  const tracks = ['Sea Breeze', 'Afterglow', 'Star Trails'];
+  let track = 0,
+    music = false,
+    cycleTimer,
+    rev = 0;
+  function syncMusic() {
+    $('.song').textContent = tracks[track];
+    $('.sound').classList.toggle('playing', music);
+    $('.play-toggle').innerHTML = icon(music ? 'pause' : 'play');
+    $('.listen').setAttribute('aria-pressed', music);
+    label($('.listen'), music ? t('暂停音乐', 'Pause music') : t('播放音乐', 'Play music'));
+  }
+  async function sound(on) {
+    music = on;
+    syncMusic();
+    const request = ++rev;
+    if (!on) {
+      airwaves.stop();
+      return;
+    }
+    try {
+      await airwaves.play(track);
+    } catch {
+      if (request === rev) {
+        music = false;
+        syncMusic();
+        toast(t('此浏览器无法播放音乐', 'Audio unavailable'));
+      }
+    }
+  }
+  function cycle() {
+    clearTimeout(cycleTimer);
+    if (config.cycle && motion() && !document.hidden)
+      cycleTimer = setTimeout(() => {
+        if (top()) cycle();
+        else sky(skies[(skies.indexOf(root.dataset.sky) + 1) % 3]);
+      }, 45000);
+  }
+  function sky(key) {
+    root.dataset.sky = key;
+    for (const btn of $$('button[data-sky]')) btn.setAttribute('aria-pressed', btn.dataset.sky === key);
+    if (track !== skies.indexOf(key)) {
+      track = skies.indexOf(key);
+      sound(music);
+    }
+    cycle();
+  }
+  function label(el, value) {
+    el.title = value;
+    el.setAttribute('aria-label', value);
+  }
+  function translate() {
+    root.lang = t('zh-CN', 'en');
+    $('nav').setAttribute('aria-label', t('主菜单', 'Main menu'));
+    $('.lang').textContent = t('EN', '中');
+    $$('[data-en]').forEach((el) => {
+      el.dataset.zh ??= el.textContent;
+      el.textContent = t(el.dataset.zh, el.dataset.en);
+    });
+    $$('[data-title]').forEach((el) => label(el, t(...el.dataset.title.split('|'))));
+    syncMusic();
+    window.adventure?.sync();
+  }
+  // A clean view of the coast; the three light states share the same camera.
+  let looking = false;
+  function postcard(show) {
+    const page = $('.island-page');
+    looking = show;
+    page.classList.toggle('postcard', show);
+    for (const element of $$('.bar,.identity,.place,.sound', page)) element.inert = show;
+    const back = $('.return-home');
+    back.hidden = !show;
+    if (show) {
+      back.textContent = t('返回首页', 'Back to menu');
+      back.focus({ preventScroll: true });
+    } else $('.nav .selected').focus({ preventScroll: true });
+  }
+  function settings() {
+    const d = open(t('游戏设置', 'Settings'), 'gear');
+    const row = (title, click, disabled = false) => {
+      const r = document.createElement('div');
+      r.className = 'setrow';
+      r.textContent = title;
+      const b = document.createElement('button');
+      b.className = 'mini';
+      b.disabled = disabled;
+      b.onclick = click;
+      r.append(b);
+      d.body.append(r);
+      return b;
+    };
+    function toggle(name, title, get, update, locked = false) {
+      const b = row(
+        title,
+        () => {
+          update(!get());
+          paint();
+          write('options', config);
+        },
+        locked,
+      );
+      function paint() {
+        b.textContent = get() ? t('开', 'On') : t('关', 'Off');
+        b.classList.toggle('gold', get());
+        b.setAttribute('aria-pressed', get());
+        b.setAttribute('aria-label', title);
+      }
+      paint();
+    }
+    toggle('music', t('背景音乐', 'Music'), () => music, sound);
+    toggle(
+      'sfx',
+      t('互动音效', 'Sound effects'),
+      () => config.sfx,
+      (v) => {
+        config.sfx = v;
+        chime('step');
+      },
+    );
+    toggle(
+      'motion',
+      t('环境动效', 'Ambient motion'),
+      motion,
+      (v) => {
+        config.motion = v;
+        root.classList.toggle('still', !v);
+        cycle();
+      },
+      reduce.matches,
+    );
+    toggle(
+      'cycle',
+      t('自动轮换天色 · 45 秒', 'Cycle skies · 45s'),
+      () => config.cycle,
+      (v) => {
+        config.cycle = v;
+        cycle();
+      },
+      reduce.matches,
+    );
+    if (document.fullscreenEnabled) {
+      const b = row(t('屏幕显示', 'Display'), async () => {
+        try {
+          if (document.fullscreenElement) await document.exitFullscreen();
+          else await root.requestFullscreen();
+          d.close();
+        } catch {
+          toast(t('浏览器拒绝了全屏模式', 'Fullscreen unavailable'));
+        }
+      });
+      b.textContent = document.fullscreenElement ? t('退出全屏', 'Windowed') : t('全屏', 'Fullscreen');
+    }
+    row(t('欣赏海景', 'Postcard view'), () => {
+      d.close();
+      postcard(true);
+    }).textContent = t('隐藏菜单', 'Hide menu');
+    row(t('本地存档', 'Local save'), () => adventure.manage()).textContent = t('管理', 'Manage');
+    if (!motion()) {
+      const note = document.createElement('p');
+      note.style.marginTop = '12px';
+      note.textContent = t('减少动态效果时暂停自动轮换。', 'Automatic sky changes pause while motion is reduced.');
+      d.body.append(note);
+    }
+  }
+  function portfolio(page) {
+    const pages = {
+      profile: ['book', '个人档案', 'Profile'],
+      projects: ['chest', '项目图鉴', 'Projects'],
+      contributions: ['branch', '开源足迹', 'Open source'],
+    };
+    const [kind, zh, en] = pages[page];
+    const d = open(t(zh, en), kind, 'folio');
+    renderPortfolio(d.body, page, config.lang, {
+      trial: (key) => adventure.trial(key),
+      goto: (key) => {
+        d.close();
+        portfolio(key);
+      },
+      atlas: () => adventure.atlas(),
+    });
+  }
+  function ambient() {
+    const page = $('.island-page');
+    const back = document.createElement('button');
+    back.className = 'return-home frame';
+    back.hidden = true;
+    back.onclick = () => postcard(false);
+    page.append(back);
+    document.addEventListener('keydown', (e) => {
+      if (top() || e.ctrlKey || e.altKey || e.metaKey || e.repeat) return;
+      const key = e.key.toLowerCase();
+      if (key === 'h' || (looking && key === 'escape')) postcard(!looking);
+      if (looking && ['arrowleft', 'arrowright'].includes(key)) {
+        e.preventDefault();
+        sky(skies[(skies.indexOf(root.dataset.sky) + (key === 'arrowright' ? 1 : 2)) % 3]);
+      }
+    });
+    // A small spray of glints follows taps on the sky and waves.
+    page.addEventListener('pointerdown', (e) => {
+      if (!motion() || e.target.closest('button,a,nav') || e.button !== 0) return;
+      for (let i = 0; i < 9; i++) {
+        const angle = (2 * Math.PI * i) / 9,
+          length = 20 + Math.random() * 27;
+        const glint = document.createElement('i');
+        glint.className = 'spray';
+        glint.style.cssText =
+          'left:' + e.clientX + 'px;top:' + e.clientY + 'px;background:' + (i % 3 ? '#fff' : '#ffe271');
+        page.append(glint);
+        glint.animate(
+          [
+            { opacity: 1, transform: 'translate(0,0)' },
+            {
+              opacity: 0,
+              transform:
+                'translate(' +
+                Math.round(Math.cos(angle) * length) +
+                'px,' +
+                Math.round(Math.sin(angle) * length + 15) +
+                'px)',
+            },
+          ],
+          { duration: 540, easing: 'steps(9)' },
+        ).onfinish = () => glint.remove();
+      }
+      chime(500 + Math.round((1 - e.clientY / innerHeight) * 380));
+    });
+    const layer = $('.breeze');
+    for (const [x, y, delay] of [
+      [50, 19, 0],
+      [53, 16, 2],
+      [55, 19, 4],
+    ]) {
+      const bird = document.createElement('i');
+      bird.className = 'gull';
+      bird.style.cssText = 'left:' + x + '%;top:' + y + '%;animation-delay:-' + delay + 's';
+      layer.append(bird);
+    }
+    for (let i = 0; i < 19; i++) {
+      const star = document.createElement('i');
+      star.className = 'twinkle';
+      star.style.cssText =
+        'left:' +
+        (3 + ((i * 29) % 39)) +
+        '%;top:' +
+        (72 + ((i * 5) % 12)) +
+        '%;animation-delay:-' +
+        i * 0.37 +
+        's';
+      layer.append(star);
+    }
+  }
+  const actions = {
+    profile: () => portfolio('profile'),
+    projects: () => portfolio('projects'),
+    contributions: () => portfolio('contributions'),
+    settings,
+    language() {
+      config.lang = t('en', 'zh');
+      write('options', config);
+      translate();
+    },
+    music: () => sound(!music),
+    next() {
+      track = (track + 1) % 3;
+      sound(true);
+    },
+    home: () => postcard(true),
+  };
+  document.addEventListener('click', (e) => {
+    const btn = e.target.closest('button,a');
+    if (!btn) return;
+    if (!btn.closest('.sound,.setrow,.dpad')) chime();
+    if (btn.dataset.sky) sky(btn.dataset.sky);
+    const action = btn.dataset.action;
+    if (action && btn.closest('.island-page')) (actions[action] || window.adventure?.[action])?.();
+  });
+  document.addEventListener('visibilitychange', () => {
+    sync();
+    cycle();
+  });
+  reduce.addEventListener('change', cycle);
+  window.site = { t, open, top, read, write, config, toast, chime, motion, portfolio, sky };
+  root.classList.toggle('still', !config.motion);
+  translate();
+  ambient();
+  cycle();
+})();
