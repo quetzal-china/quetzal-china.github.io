@@ -267,3 +267,114 @@
     animation: none !important;
   }
 }
+
+/* The two canvases and the player never share or cover one another's controls. */
+.radio-choices {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  font: 400 16px/1 var(--game);
+}
+.radio-choices button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 35px;
+  min-width: 40px;
+  padding: 0 12px 1px;
+  border: 2px solid #091932;
+  border-radius: 3px;
+  box-shadow:
+    inset 0 2px #ffffff26,
+    0 2px #091932;
+  color: var(--cream);
+  background: #2b4b69;
+}
+.radio-choices button[aria-pressed='true'] {
+  background: var(--yellow);
+  color: var(--ink);
+  box-shadow:
+    inset 0 2px #fff4b0,
+    inset 0 -3px #eba032,
+    0 2px #091932;
+}
+.radio-choices .radio-motion {
+  margin-left: 4px;
+  font-size: 13px;
+  padding-inline: 9px;
+}
+.radio-choices button:hover {
+  filter: brightness(1.14);
+}
+.radio-choices button:active {
+  transform: translateY(2px);
+}
+.radio-room .radio-scale {
+  min-width: 12px;
+}
+.radio-room .radio-drawing:focus-visible {
+  outline-offset: -5px;
+}
+.window.radio-room.radio-streaming {
+  width: min(1140px, 96vw);
+}
+.radio-streaming .radio-stage {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 1fr 1fr;
+  gap: 3px;
+  background: var(--ink);
+}
+.radio-streaming .radio-stage > * {
+  min-width: 0;
+}
+.radio-room[data-scene='ascii'] .radio-band {
+  background: #25252a;
+}
+.radio-room[data-scene='ascii'] .radio-choices [aria-pressed='true'] {
+  background: #ff8967;
+  box-shadow:
+    inset 0 2px #ffb892,
+    inset 0 -3px #dc6246,
+    0 2px #091932;
+}
+@media (max-width: 790px) and (orientation: portrait), (max-width: 570px) {
+  .window.radio-room.radio-streaming {
+    width: 648px;
+  }
+  .radio-streaming .radio-stage {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 540px) {
+  .radio-band {
+    padding: 8px 10px 10px;
+    gap: 10px;
+  }
+  .radio-choices button {
+    padding-inline: 9px;
+    min-width: 34px;
+  }
+  .radio-choices .radio-motion {
+    margin-left: 0;
+  }
+  .radio-choices {
+    font-size: 15px;
+    gap: 4px;
+  }
+  .radio-mode {
+    font-size: 14px;
+  }
+  .radio-room .radio-scale:after {
+    animation: none !important;
+  }
+}
+@media (max-width: 370px) {
+  .radio-room .radio-scale {
+    display: none;
+  }
+  .radio-mode {
+    margin-left: auto;
+  }
+}

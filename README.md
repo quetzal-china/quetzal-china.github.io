@@ -37,7 +37,9 @@
 
 ## Claude FM
 
-按 R 打开小螃蟹的录音室。选择「站内收听」才会连接 YouTube，通过[官方播放器](https://developers.google.com/youtube/iframe_api_reference)收听 Claude FM。想在探索时持续播放，可以在新标签页打开[官方直播](https://clau.de/radio)。直接双击 HTML 打开网站时，可在新标签页收听直播，或选择本地配乐。
+按 R 打开电台。在「录音室」和「ASCII」之间点选或用左右键切换，浏览器会记住画风。轻点 ASCII 夜景能引来流星和跃出水面的鲸鱼。画面旁的暂停键只控制动画，切换画风不会中断音乐。
+
+选择「站内收听」才会连接 YouTube，通过[官方播放器](https://developers.google.com/youtube/iframe_api_reference)收听 Claude FM。想在探索时持续播放，可以在新标签页打开[官方直播](https://clau.de/radio)。直接双击 HTML 打开网站时，可在新标签页收听直播，或选择本地配乐。
 
 - 浏览器报告断网时切换到本地配乐。连接超时、持续缓冲或播放进度停滞约 10 秒时也会回退。
 - 网络恢复时尝试接回直播。短暂故障会在 4、12、30 秒后依次重试。直播真正开始后才停止回退音乐，随时可以手动重试。
@@ -61,7 +63,8 @@
 | `voyage.js`、`game/fishing.js`、`game/puzzles.js` | 航海、垂钓和编程挑战 |
 | `music.js`、`game/ending.js` | Web Audio 原创配乐和归港尾声 |
 | `game/bay/` | 月栖湾的地图、物资、修复和各场所玩法 |
-| `game/radio.js`、`game/radio-art.js` | 电台入口和调音室画面 |
+| `game/radio.js`、`game/radio-scenes.js` | 电台播放、双场景切换与动效控制 |
+| `game/radio-art.js`、`game/radio-night.js` | 夕阳录音室与 ASCII 码头夜景 |
 
 运行 `node tools/verify-content.cjs` 检查内容和资源。修改地图后，可用 Node.js 执行 `node tools/verify-maps.cjs`，检查双向出口、可达性和推箱路径。
 

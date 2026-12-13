@@ -284,6 +284,199 @@
     for (const eye of [26, 70]) p(g, '#000000', x + eye, y + 9, 8, 8);
   }
 
+  // The little broadcaster lives at the scale of the turntables.
+  // The badge keeps the exact, unlit front view. Here we see a sliver of
+  // the left edge, and the sunset warms the top and right-hand rim.
+  const tangerine = '#f06f4f',
+    sun = '#ffbd6b',
+    apricot = '#ff8f59';
+  const coral = '#dc4e40',
+    brick = '#ad383b',
+    shade = '#7f303d';
+  const navy = '#1f2239',
+    slate = '#46455d',
+    copper = '#c16939';
+
+  function foot(g, x, i) {
+    const z = i === 0 ? 7 : 4;
+    p(g, '#38182fb0', x - z - 2, 138, 18, 3);
+    for (let j = z; j >= 0; j--) {
+      const y = 125 - (j >> 1);
+      p(g, ink, x - j - 1, y, 9, 16);
+      p(g, j ? brick : tangerine, x - j, y, 7, 14);
+    }
+    for (let j = 1; j <= z; j++) p(g, j === z ? shade : brick, x - j, 125 - (j >> 1), 1, 14);
+    p(g, shade, x - z, 124, z, 7);
+    p(g, brick, x, 126, 7, 5);
+    p(g, coral, x, 131, 7, 3);
+    p(g, coral, x, 134, 2, 5);
+    p(g, apricot, x + 6, 132, 1, 7);
+    p(g, apricot, x + 2, 138, 4);
+    p(g, sun, x + 6, 137, 1, 2);
+  }
+
+  function ear(g, x, y) {
+    // Padded indigo ear cup and burnished brass volume wheel.
+    oval(g, ink, x + 3, y, 10, 14);
+    oval(g, slate, x + 3, y, 9, 13);
+    oval(g, navy, x + 3, y + 1, 9, 12);
+    oval(g, ink, x, y, 10, 14);
+    oval(g, '#393950', x, y, 9, 13);
+    oval(g, navy, x, y + 1, 9, 12);
+    oval(g, '#713640', x - 1, y, 8, 11);
+    oval(g, copper, x - 1, y - 1, 8, 10);
+    oval(g, amber, x - 1, y - 2, 7, 9);
+    oval(g, gold, x - 2, y - 3, 6, 8);
+    oval(g, ink, x - 1, y, 6, 9);
+    oval(g, '#302d45', x - 1, y, 5, 8);
+    p(g, '#4e4860', x - 3, y - 7, 5, 1);
+    for (let i = -1; i <= 1; i++) {
+      const h = i === 0 ? 4 : 2;
+      p(g, i === 0 ? gold : amber, x - 1 + 3 * i, y - h, 1, h * 2 + 1);
+    }
+    p(g, cream, x - 4, y - 10, 3);
+    p(g, ink, x - 1, y - 17, 8, 7);
+    p(g, copper, x, y - 16, 6, 5);
+    p(g, amber, x, y - 16, 2, 5);
+    p(g, gold, x, y - 16, 6);
+    p(g, ink, x + 3, y - 14, 2, 2);
+    p(g, cream, x + 3, y - 14);
+  }
+
+  function broadcaster(g) {
+    // Upper half of the headband, with a thin strip of copper inlay.
+    const arc = (x, y, a, b, color) => {
+      for (let j = 0; j < b; j++) {
+        const r = round(a * Math.sqrt(1 - ((b - 0.5 - j) / b) ** 2));
+        p(g, color, x - r, y + j, 2 * r + 1);
+      }
+    };
+    arc(84, 60, 37, 26, ink);
+    arc(84, 61, 36, 25, slate);
+    arc(84, 63, 35, 23, navy);
+    arc(84, 65, 34, 21, copper);
+    arc(84, 66, 33, 20, gold);
+    arc(84, 67, 32, 19, ink);
+    g.globalCompositeOperation = 'destination-out';
+    arc(84, 69, 31, 17, ink);
+    g.globalCompositeOperation = 'source-over';
+    p(g, '#d78a54', 85, 61, 11);
+    p(g, gold, 92, 61, 3);
+    ear(g, 114, 91);
+
+    // Orthogonal boxes. A six-step glint runs along the upper edge.
+    function cabinet(x, y, width, height, depth, base) {
+      for (let j = depth; j >= 0; j--) {
+        const u = x - j,
+          v = y - (j >> 1);
+        p(g, ink, u - 1, v - 2, width + 3, height + 4);
+        p(g, j ? brick : base, u, v, width, height);
+        p(g, sun, u, v - 1, width + 1, 2);
+        p(g, shade, u, v + height - 3, 2, 3);
+      }
+      for (let j = 0; j <= depth; j++) {
+        const u = x - j,
+          v = y - (j >> 1);
+        p(g, j === 0 ? sun : '#ff9c54', u, v - 1, width, 1);
+        p(g, gold, u + width - 3, v - 1, 3);
+      }
+      // The leftward face is turned away from the sunset.
+      for (let j = 1; j <= depth; j++) {
+        const u = x - j,
+          v = y - (j >> 1);
+        p(g, j > depth * 0.7 ? '#8d343b' : '#b13f38', u, v, 1, height);
+        p(g, '#cd4937', u, v, 1, 4);
+        p(g, shade, u, v + height - 2, 1, 2);
+      }
+      for (let j = 1; j < depth >> 1; j++) {
+        p(g, j % 2 ? '#ffab55' : '#ffb85e', x - 2 * j, y - 1 - j, width);
+        p(g, '#ffce6d', x + width - 2 * j - 4, y - 1 - j, 4);
+      }
+      p(g, '#ffd37a', x + width - depth - 10, y - 1 - (depth >> 1), 11);
+      p(g, sun, x, y - 1, width);
+      p(g, apricot, x, y, width, 2);
+      p(g, sun, x + width - 1, y, 1, height);
+      p(g, apricot, x + width - 2, y + 2, 1, height - 2);
+      p(g, cream, x + width - 1, y, 1, 3);
+      p(g, gold, x + width - 8, y - 1, 8);
+      p(g, brick, x, y + height - 1, width - 2, 1);
+      p(g, coral, x, y + height - 3, width - 3, 2);
+    }
+    cabinet(114, 102, 16, 13, 6, tangerine);
+    cabinet(60, 87, 56, 40, 10, tangerine);
+    // Irregular clusters of reflected sunlight at the right shoulder.
+    for (const [x, y, w, h] of [
+      [81, 88, 33, 2],
+      [93, 90, 21, 2],
+      [108, 92, 6, 2],
+      [110, 94, 4, 8],
+      [112, 102, 2, 14],
+      [108, 106, 2, 2],
+      [103, 91, 3, 2],
+      [87, 90, 3, 1],
+      [101, 99, 3, 2],
+    ])
+      p(g, apricot, x, y, w, h);
+    p(g, sun, 104, 88, 10, 1);
+    p(g, gold, 110, 87, 5);
+    p(g, cream, 111, 86, 3);
+    p(g, sun, 113, 89, 1, 5);
+    p(g, apricot, 77, 84, 6);
+    p(g, '#f58954', 70, 83, 3);
+    // The ear pad casts a stepped shadow on the near edge.
+    for (const [x, y, w, h] of [
+      [60, 87, 3, 31],
+      [63, 88, 2, 17],
+      [65, 95, 2, 7],
+      [60, 116, 7, 8],
+      [67, 120, 6, 4],
+      [73, 122, 12, 2],
+      [86, 123, 11, 1],
+      [69, 115, 2, 2],
+      [75, 119, 2, 1],
+    ])
+      p(g, coral, x, y, w, h);
+    p(g, brick, 60, 88, 2, 20);
+    p(g, shade, 50, 86, 10, 16);
+    cabinet(46, 102, 14, 13, 8, coral);
+    p(g, tangerine, 47, 104, 12, 7);
+    p(g, apricot, 47, 104, 6);
+    p(g, '#9f3537', 39, 103, 6, 8);
+    p(g, '#c44835', 39, 102, 5, 3);
+    p(g, coral, 59, 104, 2, 11);
+    p(g, brick, 46, 104, 1, 7);
+    p(g, '#b34042', 51, 117, 8, 5);
+    p(g, '#ce483b', 55, 117, 4, 7);
+    p(g, shade, 51, 117, 3, 3);
+    p(g, '#ffb05d', 45, 99, 5);
+    ear(g, 50, 89);
+    // As on the badge, the eyes remain simple black squares.
+    for (const x of [67, 102]) {
+      p(g, apricot, x, 101, 7);
+      p(g, brick, x, 93, 7);
+      p(g, '#0b0b16', x, 94, 7, 7);
+    }
+  }
+
+  function lead(g) {
+    const points = [
+      [42, 99],
+      [37, 104],
+      [34, 109],
+      [34, 122],
+      [37, 129],
+      [42, 134],
+      [54, 138],
+      [70, 142],
+      [75, 150],
+    ];
+    for (let i = 1; i < points.length; i++) line(g, ink, ...points[i - 1], ...points[i], 2);
+    p(g, copper, 40, 100, 2, 4);
+    p(g, gold, 40, 100, 1, 2);
+    p(g, copper, 73, 145, 3, 4);
+    p(g, gold, 73, 145, 1, 4);
+  }
+
   function dial(g, x, y, r = 5) {
     oval(g, ink, x, y, r);
     oval(g, '#82504b', x, y - 1, r - 1);
@@ -332,16 +525,12 @@
       p(g, '#b14b35', x, 115, 1, x % 8 === 0 ? 3 : 1);
     }
     p(g, '#bd5a3b', 218, 112, 45);
-    p(g, '#fb482a', 243, 104, 2, 15);
-    p(g, '#f13724', 242, 107, 4);
-    p(g, '#fb482a', 243, 111, 3);
     for (let x = 228; x <= 253; x += 4) {
       p(g, ink, x, 128, 3, 5);
       p(g, '#ffc965', x, 128, 3, 2);
     }
     dial(g, 220, 131, 6);
     dial(g, 261, 131, 6);
-    glow(g, '#ff9f2a', 246, 110, 18);
   }
 
   function microphone(g) {
@@ -394,11 +583,6 @@
       oval(g, amber, cx, 162, 7, 3);
       p(g, ink, cx - 2, 161, 4, 2);
       p(g, cream, cx - 1, 160, 2);
-      line(g, ink, x + 77, 154, x + 60, 164, 4);
-      line(g, '#e7b16a', x + 77, 154, x + 60, 164, 2);
-      p(g, ink, x + 55, 164, 8, 4);
-      p(g, amber, x + 55, 164, 5);
-      dial(g, x + 76, 154, 4);
       p(g, ink, x + 3, 168, 5, 6);
       p(g, '#16ceab', x + 4, 169, 3, 3);
     }
@@ -453,7 +637,7 @@
     p(g, gold, x - 10, y - 14, 14);
   }
 
-  let room, desk;
+  let room, desk, presenter;
   function init() {
     const a = layer(),
       c = layer();
@@ -463,6 +647,11 @@
     plant(a, 301, 134);
     oval(a, '#492038a8', 80, 140, 39, 4);
     p(a, '#6b2e4075', 47, 139, 69, 2);
+    for (const [i, x] of [60, 74, 94, 109].entries()) foot(a, x, i);
+    lead(a);
+    const b = layer();
+    broadcaster(b);
+    presenter = b.canvas;
     radio(c);
     microphone(c);
     // A little steaming mug beside the tuner.
@@ -485,6 +674,140 @@
     desk = c.canvas;
   }
 
+  // All motion is sampled from the supplied clock. Zero also serves as
+  // the clean still frame when the listener turns movement off mid-song.
+  const tau = Math.PI * 2;
+  function glint(g, x, y, strength) {
+    if (strength <= 0) return;
+    const r = 1 + round(strength * 2);
+    g.globalAlpha = strength;
+    p(g, gold, x - r, y, r * 2 + 1);
+    p(g, cream, x, y - r, 1, r * 2 + 1);
+    p(g, '#fffce5', x - 1, y, 3);
+    g.globalAlpha = 1;
+  }
+
+  function aerial(g, t) {
+    // Cross the note trail only after the right ear cup's phrase has faded.
+    const flight = ((t % 18) - 2.6) / 7;
+    if (flight >= 0 && flight < 1) {
+      const x = round(89 + 117 * flight);
+      const y = round(46 + 7 * Math.sin(flight * Math.PI) + 1.5 * Math.sin(t * 2));
+      const wing = round(1 + Math.sin(t * 9) * (1 + Math.cos(t * 2)));
+      g.globalAlpha = Math.min(1, 12 * flight, 12 * (1 - flight));
+      for (const side of [-1, 1]) {
+        line(g, '#573151', x + side, y, x + 4 * side, y - wing);
+        line(g, '#573151', x + 4 * side, y - wing, x + 6 * side, y - wing + 1);
+      }
+      p(g, '#5f3652', x - 1, y, 4, 2);
+      p(g, gold, x, y, 3);
+      g.globalAlpha = 1;
+    }
+    // Small highlights travel separately over the water and lantern.
+    for (let i = 0; i < 4; i++) {
+      const age = (t * 0.54 + i * 0.25) % 1;
+      if (age > 0.38) continue;
+      glint(g, 140 + 13 * i + round(age * 9), 75 + ((7 * i) % 15), Math.sin((age / 0.38) * Math.PI) * 0.84);
+    }
+    const sweep = t % 7.8;
+    if (sweep < 2) {
+      const pulse = Math.sin((sweep * Math.PI) / 2);
+      g.globalAlpha = pulse * 0.72;
+      p(g, '#ffdf7938', 194, 34, 57);
+      p(g, '#fff6b786', 209, 34, 29);
+      g.globalAlpha = 1;
+      glint(g, 223, 34, pulse);
+    }
+  }
+
+  function note(g, x, y, age, pair) {
+    if (age <= 0 || age >= 1) return;
+    x = round(x + 5 * Math.sin(age * tau) + 6 * age);
+    y = round(y - age * 31);
+    g.globalAlpha = Math.min(1, age * 6, (1 - age) * 4);
+    const fill = pair ? '#fff7b1' : '#ffdd72';
+    // The one-pixel drop shadow maintains the silhouette across the sunset.
+    for (const shift of [1, 0]) {
+      const c = shift ? dark : fill;
+      const u = x + shift,
+        v = y + shift;
+      p(g, c, u, v + 7, 4, 3);
+      p(g, c, u + 3, v, 2, 9);
+      p(g, c, u + 4, v, pair ? 7 : 3, 2);
+      if (pair) {
+        p(g, c, u + 9, v - 1, 2, 9);
+        p(g, c, u + 6, v + 6, 4, 3);
+      } else p(g, c, u + 6, v + 1, 2, 2);
+    }
+    g.globalAlpha = 1;
+  }
+
+  function hostBeat(g, t) {
+    // A gentle 80 BPM bob above planted feet. Keep all offsets integral.
+    const phase = (t * tau * 4) / 3;
+    const dx = round(Math.sin(phase / 2) * 0.86);
+    const dy = round(Math.sin(phase) * 1.35 + 0.64 * Math.sin(phase * 0.25));
+    g.drawImage(presenter, dx, dy);
+    if (!t) return;
+    const cycle = t % 9.4;
+    const blink = Math.min(Math.abs(cycle - 3.18), Math.abs(cycle - 7.07), Math.abs(cycle - 7.4));
+    if (blink < 0.11) {
+      const eyelid = blink < 0.066 ? 3 : 2;
+      for (const x of [67 + dx, 102 + dx]) {
+        p(g, tangerine, x, 93 + dy, 7, 9);
+        p(g, '#0b0b16', x, 94 + eyelid + dy, 7, 8 - 2 * eyelid);
+      }
+    }
+    for (let i = -1; i <= 1; i++) {
+      const n = round(2.5 + Math.sin(phase + i * 1.9) * 1.6);
+      p(g, '#302d45', 49 + i * 3 + dx, 85 + dy, 1, 9);
+      p(g, i ? amber : cream, 49 + i * 3 + dx, 89 - n + dy, 1, n * 2 + 1);
+    }
+    const gleam = t % 4.5;
+    if (gleam < 1) glint(g, 45 + dx, 79 + dy, 0.88 * Math.sin(Math.PI * gleam));
+    // A short call and response from the two ear cups.
+    const bar = t % 6;
+    note(g, 117, 65, bar / 2.4, true);
+    note(g, 115, 67, (bar - 1.15) / 1.95, false);
+    note(g, 23, 76, (bar - 3.42) / 2.08, false);
+  }
+
+  function platter(g, x, t) {
+    const cx = x + 38;
+    const angle = t * 3.5 + cx;
+    // Two short highlights move with the grooves, underneath the tonearm.
+    if (t) {
+      for (let j = 0; j < 10; j++) {
+        const a = angle + 0.05 * j;
+        p(g, '#ecc6ae81', cx + Math.cos(a) * 25, 162 + Math.sin(a) * 8, 2);
+        p(g, '#aa92bb9c', cx - Math.cos(a) * 19, 162 - Math.sin(a) * 6, 2);
+      }
+    }
+    const offset = round(2 * Math.sin(t * (x === 5 ? 0.71 : 0.58)));
+    line(g, ink, x + 77, 154, x + 60 + offset, 164 - offset, 4);
+    line(g, '#e7b16a', x + 77, 154, x + 60 + offset, 164 - offset, 2);
+    p(g, ink, x + 55 + offset, 164 - offset, 8, 4);
+    p(g, amber, x + 55 + offset, 164 - offset, 5);
+    dial(g, x + 76, 154, 4);
+    p(g, gold, cx + Math.cos(angle) * 6, 162 + Math.sin(angle) * 2, 2);
+  }
+
+  function steam(g, t) {
+    for (let i = 0; i < (t ? 21 : 12); i++) {
+      if (!t) {
+        p(g, '#ffe9b980', 289 + 2 * Math.sin(i * 0.7), 126 - i, 2, 1);
+        continue;
+      }
+      const wave = i * 0.43 - t * 3.5;
+      const u = 290 + 2.4 * Math.sin(wave) + Math.sin(i * 0.25 + t);
+      g.globalAlpha = (1 - i / 21) * (0.49 + 0.15 * Math.sin(wave * 0.65));
+      p(g, cream, u, 126 - i, 2);
+      g.globalAlpha *= 0.54;
+      p(g, cream, 295 + 2 * Math.sin(wave + 2), 126 - i, 1);
+    }
+    g.globalAlpha = 1;
+  }
+
   function draw(g, t = 0) {
     if (!room) init();
     g.save();
@@ -502,12 +825,16 @@
       p(g, j % 3 ? cream : gold, x + 2 * Math.sin(j + t * 2), y, 2 + Math.sin(t * 3 + j));
     }
     glow(g, gold, 223, 34, 8 + round(sway * 3));
-    hostSprite(g, 28, 74 + round(sway * 0.85));
+    if (t) aerial(g, t);
+    hostBeat(g, t);
     g.drawImage(desk, 0, 0);
-    for (const x of [43, 262]) {
-      const angle = t * 3.5 + x;
-      p(g, gold, x + Math.cos(angle) * 6, 162 + Math.sin(angle) * 2, 2);
-    }
+    platter(g, 5, t);
+    platter(g, 224, t);
+    const needle = 243 + round(5 * Math.sin(0.64 * t) + 2 * Math.sin(t * 2));
+    p(g, '#fb482a', needle, 104, 2, 15);
+    p(g, '#f13724', needle - 1, 107, 4);
+    p(g, '#fb482a', needle, 111, 3);
+    glow(g, '#ff9f2a', 246, 110, 18);
     // Discrete peak bars, green at the base and gold on the loudest notes.
     const beat = Math.floor(t * 8);
     for (let i = 0; i < 14; i++) {
@@ -519,10 +846,7 @@
       p(g, i === 1 ? '#37ebbf' : '#ef7151', 231 + 7 * i, 134, 3, 2);
       if (i === beat % 3) glow(g, i === 1 ? '#32ffc9' : '#f6694b', 232 + i * 7, 134, 4);
     }
-    for (let i = 0; i < 12; i++) {
-      const j = (i + Math.floor(t * 7)) % 12;
-      p(g, '#ffe9b980', 289 + 2 * Math.sin(j * 0.7 + t), 126 - j, 2, 1);
-    }
+    steam(g, t);
     // Warm flecks drifting in the afternoon light.
     for (let i = 0; i < 21; i++) {
       const x = ((i * 193) % 296) + 11 + Math.sin(t + i) * 2;

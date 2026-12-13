@@ -40,7 +40,7 @@
   }
 
   window.openIslandRadio = (audio) => {
-    const { t, open, motion, top } = site;
+    const { t, open } = site;
     const dialog = open('Claude FM', 'music', 'radio-room');
     dialog.el.querySelector('.win-head .ico').replaceWith(RadioArt.badge());
     const web = ['http:', 'https:'].includes(location.protocol);
@@ -52,14 +52,9 @@
       return node;
     };
     const stage = add(dialog.body, 'div', 'radio-stage');
-    const canvas = add(stage, 'canvas', 'radio-drawing');
-    canvas.width = 320;
-    canvas.height = 180;
-    canvas.setAttribute('aria-hidden', 'true');
-    const g = canvas.getContext('2d');
-    RadioArt.draw(g, 0);
     const strip = add(dialog.body, 'div', 'radio-band');
-    add(strip, 'span', 'radio-call', 'CLAUDE FM');
+    const events = new AbortController();
+    mountRadioScenes(dialog, stage, strip, events.signal);
     add(strip, 'i', 'radio-scale').setAttribute('aria-hidden', 'true');
     const mode = add(strip, 'span', 'radio-mode');
     mode.setAttribute('role', 'status');
@@ -113,8 +108,6 @@
       lastProgress = 0,
       started = 0,
       timerPending = false;
-    const events = new AbortController();
-
     function status(key, message) {
       if (disposed) return;
       phase = key;
@@ -145,8 +138,7 @@
       }
       frame?.remove();
       frame = null;
-      canvas.hidden = false;
-      RadioArt.draw(g, 0);
+      dialog.el.classList.remove('radio-streaming');
     }
     function stop() {
       wanted = false;
@@ -298,7 +290,7 @@
         frame.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen';
         frame.allowFullscreen = true;
         frame.src = url.href;
-        canvas.hidden = true;
+        dialog.el.classList.add('radio-streaming');
         stage.append(frame);
         player = new api.Player(frame, {
           events: {
@@ -383,19 +375,10 @@
       listen,
     );
     const watchdog = setInterval(watch, 750);
-    let moving = false;
-    const redraw = setInterval(() => {
-      if (frame || document.hidden || top() !== dialog) return;
-      if (motion() || moving) {
-        moving = motion();
-        RadioArt.draw(g, moving ? performance.now() / 1000 : 0);
-      }
-    }, 100);
     dialog.destroy = () => {
       disposed = true;
       wanted = false;
       events.abort();
-      clearInterval(redraw);
       clearInterval(watchdog);
       release();
       if (touched && !leaving) audio.set(wasPlaying);
