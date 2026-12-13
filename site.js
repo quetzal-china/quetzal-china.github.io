@@ -165,6 +165,104 @@
     el.title = value;
     el.setAttribute('aria-label', value);
   }
+  const symbols = {
+    profile: 'book',
+    projects: 'chest',
+    contributions: 'branch',
+    atlas: 'map',
+    journal: 'book',
+    sail: 'spark',
+    fish: 'sun',
+  };
+  const fallbackDescription = $('meta[name="description"]').content;
+  function landing() {
+    const { lang } = config;
+    const data = Content.landing(lang);
+    const page = Content.visible('profile') ? 'profile' : 'bird';
+    const text = (value) => Content.text(value, lang);
+    const nav = $('.nav');
+    const shortcuts = {
+      journal: t('手账', 'Journal'),
+      sail: t('航海', 'Sail'),
+      fish: t('钓鱼', 'Fish'),
+    };
+    nav.replaceChildren($('.selected', nav));
+    const pages = [...Content.modules, ...Object.keys(shortcuts)].slice(0, 3);
+    for (const key of [...pages, 'atlas']) {
+      const b = document.createElement('button');
+      b.dataset.action = key;
+      const span = document.createElement('span');
+      span.textContent = shortcuts[key] || Content.label(key, lang);
+      b.innerHTML = icon(symbols[key]);
+      b.append(span);
+      nav.append(b);
+    }
+
+    document.title = data.title;
+    $('meta[property="og:title"]').content = data.title;
+    const description =
+      data.description ||
+      t(
+        fallbackDescription,
+        'Explore the islands, solve puzzles and light the beacon on a pixel-art adventure from Bellport.',
+      );
+    $('meta[name="description"]').content = description;
+    $('meta[property="og:description"]').content = description;
+    if (data.image) $('meta[property="og:image"]').content = data.image;
+    $('.brand span').textContent = data.brand;
+    $('.player').textContent = data.kicker;
+    $('.player').hidden = $('.eyebrow .divider').hidden = !data.kicker;
+    $('h1 span').textContent = data.headline;
+    $('h1 span').classList.toggle('cjk', /[\u3400-\u9fff]/u.test(data.headline));
+    for (const el of [$('.player'), $('h1 button')]) {
+      el.dataset.action = page;
+      el.title = page === 'profile' ? Content.label(page, lang) : t('认识信使阿翎', 'Meet Quill');
+    }
+    const workshop = $('.place.cottage');
+    const showWork = Content.connectGame && Content.visible('projects');
+    workshop.dataset.action = showWork ? 'projects' : 'journal';
+    label(workshop, showWork ? Content.label('projects', lang) : t('冒险手账', 'Adventure log'));
+
+    const row = $('.intro');
+    row.replaceChildren();
+    row.hidden = !data.tags.length;
+    for (const tag of data.tags) {
+      const item = document.createElement(tag.page ? 'button' : 'span');
+      if (tag.page) item.dataset.action = tag.page;
+      item.textContent = tag.label;
+      if (row.childElementCount) row.append(document.createElement('b'));
+      row.append(item);
+    }
+    const action = document.createElement(data.primary ? 'a' : 'button');
+    action.className = 'frame cta secondary';
+    if (data.primary) {
+      action.classList.add('github-link');
+      action.href = data.primary.url;
+      if (!action.href.startsWith('mailto:')) {
+        action.target = '_blank';
+        action.rel = 'noopener noreferrer';
+      }
+      action.innerHTML = icon(data.primary.icon);
+      action.append(text(data.primary.label));
+      action.insertAdjacentHTML('beforeend', icon('arrow'));
+    } else {
+      action.dataset.action = 'atlas';
+      action.innerHTML = icon('map');
+      action.append(t('群岛海图', 'Islands'));
+    }
+    $('.secondary').replaceWith(action);
+    fitHeading();
+  }
+  function fitHeading() {
+    const title = $('h1 span');
+    title.style.removeProperty('font-size');
+    const width = parseFloat(getComputedStyle($('.identity')).fontSize) * 36;
+    if (title.offsetWidth > width) {
+      title.style.fontSize = (parseFloat(getComputedStyle(title).fontSize) * width) / title.offsetWidth + 'px';
+    }
+  }
+  document.fonts.ready.then(fitHeading);
+  window.addEventListener('resize', fitHeading);
   function translate() {
     root.lang = t('zh-CN', 'en');
     $('nav').setAttribute('aria-label', t('主菜单', 'Main menu'));
@@ -174,6 +272,7 @@
       el.textContent = t(el.dataset.zh, el.dataset.en);
     });
     $$('[data-title]').forEach((el) => label(el, t(...el.dataset.title.split('|'))));
+    landing();
     syncMusic();
     window.adventure?.sync();
   }
@@ -222,6 +321,17 @@
         b.setAttribute('aria-label', title);
       }
       paint();
+    }
+    if (window.PointerArt && matchMedia('(pointer:fine)').matches) {
+      toggle(
+        'pointer',
+        t('像素指针', 'Pixel cursor'),
+        () => config.pointer !== false,
+        (v) => {
+          config.pointer = v;
+          PointerArt.enable(v);
+        },
+      );
     }
     toggle('music', t('背景音乐', 'Music'), () => music, sound);
     toggle(
@@ -279,14 +389,13 @@
     }
   }
   function portfolio(page) {
-    const pages = {
-      profile: ['book', '个人档案', 'Profile'],
-      projects: ['chest', '项目图鉴', 'Projects'],
-      contributions: ['branch', '开源足迹', 'Open source'],
-    };
-    const [kind, zh, en] = pages[page];
-    const d = open(t(zh, en), kind, 'folio');
+    if (!Content.modules.includes(page)) return;
+    const d = open(Content.label(page, config.lang), symbols[page], 'folio folio-' + page);
     renderPortfolio(d.body, page, config.lang, {
+      story: (title, story) => {
+        const letter = open(title, 'book', 'small story');
+        letter.body.append(story);
+      },
       trial: (key) => adventure.trial(key),
       goto: (key) => {
         d.close();
@@ -396,6 +505,7 @@
   });
   reduce.addEventListener('change', cycle);
   window.site = { t, open, top, read, write, config, toast, chime, motion, portfolio, sky };
+  window.PointerArt?.enable(config.pointer !== false);
   root.classList.toggle('still', !config.motion);
   translate();
   ambient();

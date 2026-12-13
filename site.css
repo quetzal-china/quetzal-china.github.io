@@ -1,4 +1,9 @@
 @font-face {
+  font-family: Fusion;
+  src: url(assets/fonts/fusion-pixel.woff2) format('woff2');
+  font-display: swap;
+}
+@font-face {
   font-family: Jersey;
   src: url(assets/fonts/jersey.woff2) format('woff2');
   font-display: swap;
@@ -20,9 +25,10 @@
   --ink: #14243e;
   --cream: #fff8df;
   --yellow: #ffd451;
-  --pixel: Jersey, monospace;
+  --game: Fusion, Manrope, 'Microsoft YaHei', sans-serif;
+  --pixel: Jersey, Fusion, monospace;
   --sans: 'OpenAI Sans', Manrope, 'Segoe UI', sans-serif;
-  --serif: 'FangSong_GB2312', 'FangSong GBK', FangSong, STFangsong, 'Songti SC', IslandSong, serif;
+  --serif: Fusion, 'FangSong_GB2312', 'FangSong GBK', FangSong, STFangsong, 'Songti SC', IslandSong, serif;
   --edge: clamp(22px, 4.2vw, 94px);
   --pad: clamp(23px, 4.1vh, 60px);
   color: var(--ink);
@@ -30,7 +36,7 @@
   color-scheme: light;
 }
 :root:lang(en) {
-  --serif: var(--sans);
+  --serif: var(--game);
 }
 * {
   box-sizing: border-box;
@@ -207,7 +213,7 @@ a:focus-visible,
   position: relative;
 }
 .nav:lang(en) button {
-  font: 800 clamp(14px, 1.05vw, 21px)/1.2 var(--sans);
+  font: 400 clamp(16px, 1.15vw, 21px)/1.2 var(--game);
   letter-spacing: 0;
 }
 .nav .ico {
@@ -309,6 +315,7 @@ h1 span {
   display: block;
   color: #fffbe4;
   font: 400 11.15em/0.76 var(--pixel);
+  white-space: nowrap;
   letter-spacing: -0.018em;
   -webkit-text-stroke: 0.075em #102440;
   paint-order: stroke fill;
@@ -317,6 +324,11 @@ h1 span {
     0 0.072em #132744;
   filter: drop-shadow(0.022em 0.035em 0 #132744) drop-shadow(0.013em 0.025em 0 #112c524f);
   transition: transform 0.2s;
+}
+h1 span.cjk {
+  font: bold 7.2em/1.18 var(--serif);
+  letter-spacing: 0.04em;
+  -webkit-text-stroke-width: 0.045em;
 }
 h1 button:hover span {
   transform: translateY(-3px);
@@ -344,7 +356,12 @@ h1 .spark:last-child {
   font-size: clamp(18px, 1.67em, 36px);
   line-height: 1.6;
 }
-.intro button {
+.intro {
+  max-width: 42vw;
+  flex-wrap: wrap;
+}
+.intro > :is(button, span) {
+  overflow-wrap: anywhere;
   letter-spacing: 0.045em;
   text-shadow: 0 1px 0 #b1f5ff;
 }
@@ -363,13 +380,13 @@ h1 .spark:last-child {
   font-family: var(--sans);
   font-weight: 800;
 }
-.intro:lang(en) button {
+.intro:lang(en) :is(button, span) {
   letter-spacing: -0.02em;
 }
 html:not([data-sky='day']) .intro {
   color: #fff6d8;
 }
-html:not([data-sky='day']) .intro button {
+html:not([data-sky='day']) .intro :is(button, span) {
   text-shadow:
     1px 2px #4b2544,
     0 0 6px #622445;
@@ -1011,7 +1028,10 @@ noscript {
     color: white;
     text-shadow: 1px 2px var(--ink);
   }
-  .intro button {
+  .intro {
+    max-width: 86vw;
+  }
+  .intro :is(button, span) {
     text-shadow: 1px 2px #0c457d;
   }
   .intro:lang(en) {
@@ -1062,7 +1082,7 @@ noscript {
     bottom: max(env(safe-area-inset-bottom), 2.3dvh);
     padding: 4px 3px 6px;
     display: grid;
-    grid-template-columns: repeat(5, 1fr);
+    grid-template-columns: 1fr 1fr 1fr minmax(max-content, 1.36fr) 1fr;
   }
   .nav button,
   .nav:lang(en) button {
@@ -1079,7 +1099,7 @@ noscript {
     font-size: 16px;
   }
   .nav:lang(en) {
-    grid-template-columns: 1fr 1fr 1fr 1.28fr 1fr;
+    grid-template-columns: 1fr 1fr 1fr minmax(max-content, 1.36fr) 1fr;
   }
   .nav:lang(en) button {
     font-size: clamp(10px, 2.7vw, 13px);
@@ -1361,5 +1381,79 @@ noscript {
   .place.lamp span {
     left: -52%;
     top: 24%;
+  }
+}
+
+/* Pixel lettering for the game HUD and controls; keep extended scripts readable. */
+:root {
+  --ui: var(--game);
+}
+.nav button,
+.mini,
+.win-head h2,
+.intro,
+.objective,
+.controls p,
+.cta,
+.toast,
+.setrow,
+.win-head h2:lang(en),
+.mini:lang(en),
+.cta:lang(en) {
+  font-family: var(--ui);
+  font-weight: 400;
+}
+.cta.github-link {
+  font: 400 clamp(24px, 2.05em, 40px)/1 var(--pixel);
+  height: 2.18em;
+  min-width: 6.15em;
+  gap: 0.44em;
+  letter-spacing: 0;
+}
+.cta.github-link .github {
+  font-size: 0.9em;
+}
+.cta.github-link .arrow {
+  font-size: 0.47em;
+}
+.window.folio-profile:has(.pf-id:only-child) {
+  width: 438px;
+}
+.pf-idbody .pf-alias {
+  font: 400 24px/1 var(--pixel);
+  color: #16616b;
+}
+.pf .pf-idbody h3 {
+  font: 400 46px/0.9 var(--pixel);
+  letter-spacing: 0;
+}
+.pf .pf-idbody .pf-contacts a {
+  font: 400 17px/1.3 var(--game);
+  padding-inline: 6px;
+}
+.pf .pf-idbody .pf-contacts .ico {
+  font-size: 18px;
+}
+@media (max-width: 750px) {
+  .cta.github-link {
+    font-size: clamp(21px, 5vw, 26px);
+    height: 2.24em;
+    min-width: 6em;
+  }
+  .nav button {
+    font-size: clamp(14px, 3.8vw, 16px);
+  }
+  .nav:lang(en) button {
+    font-size: clamp(12px, 3.7vw, 16px);
+  }
+}
+@media (max-height: 540px) and (min-aspect-ratio: 6/5) {
+  .cta.github-link {
+    font-size: 19px;
+    height: 2.1em;
+  }
+  .nav button,
+  .nav:lang(en) button {
+    font-size: 13px;
   }
 }

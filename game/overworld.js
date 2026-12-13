@@ -18,10 +18,24 @@
     d: 'right',
   };
   const face = (dx, dy) => (dx ? (dx < 0 ? 'left' : 'right') : dy < 0 ? 'up' : 'down');
-  const floor = (o) => o.kind === 'pad' || o.kind === 'exit';
+  const pickups = new Set(['parcel', 'shell', 'bottle', 'sprout', 'shard']);
+  const floor = (o) => o.kind === 'pad' || o.kind === 'exit' || pickups.has(o.kind);
   const building = (o) => o.kind === 'house' || o.kind === 'lighthouse';
   const same = (a, b) => a.x === b.x && a.y === b.y;
   const distance = (a, b) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+  const cursorFor = (obj) => {
+    if (obj.kind === 'block') return 'push';
+    if (obj.kind === 'exit' || obj.kind === 'boat') return 'travel';
+    if (['otter', 'owl', 'fox', 'tortoise', 'gull'].includes(obj.kind)) return 'talk';
+    return obj.kind ? 'inspect' : 'walk';
+  };
+  const cues = {
+    talk: ['交谈', 'Talk'],
+    inspect: ['查看', 'Inspect'],
+    travel: ['前往', 'Travel'],
+    push: ['推石块', 'Push the stone'],
+    collect: ['拾取', 'Pick up'],
+  };
 
   window.Overworld = class Overworld {
     constructor(canvas, state, hooks) {
@@ -80,7 +94,18 @@
       listen(window, 'keyup', (e) => this.pressed.delete(e.key.toLowerCase()));
       listen(window, 'blur', () => this.clearInput());
       listen(document, 'visibilitychange', () => this.clearInput());
+      listen(this.canvas, 'pointermove', (e) => this.hover(e));
+      listen(this.canvas, 'pointerdown', () => this.clearHover());
+      listen(this.canvas, 'pointerleave', () => this.clearHover());
+      listen(this.canvas, 'pointercancel', () => this.clearHover());
       listen(this.canvas, 'click', (e) => this.tap(e));
+      // Accessible equivalent of the contextual highlights. Keep it out of the canvas layout.
+      const status = (this.status = document.createElement('span'));
+      status.setAttribute('role', 'status');
+      status.style.cssText =
+        'position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap';
+      this.canvas.after(status);
+      listen(this.canvas, 'focus', () => this.describe());
       this.refresh();
       this.raf = requestAnimationFrame(this.frame);
     }
@@ -89,10 +114,16 @@
       this.events = null;
       cancelAnimationFrame(this.raf);
       this.clearInput();
+      this.status?.remove();
       this.move = null;
       this.cache.clear();
     }
+    clearHover() {
+      this.preview = null;
+      if (this.canvas.hasAttribute('data-cursor')) delete this.canvas.dataset.cursor;
+    }
     clearInput() {
+      this.clearHover();
       this.pressed.clear();
       this.route = this.pending = this.held = null;
     }
@@ -100,12 +131,15 @@
       this.paused = value;
       this.clearInput();
       this.lastFrame = null;
-      if (!value) this.paint();
+      if (value && this.status) this.status.textContent = '';
+      if (!value) this.describe();
+      if (this.area) this.paint();
     }
     refresh() {
       this.clearInput();
-      this.move = this.pulse = this.dust = null;
+      this.move = this.pulse = this.dust = this.pickupFlash = null;
       this.area = window.Isles[this.s.area];
+      this.finds = this.hooks.secrets?.(this.area.id) || [];
       if (!this.cache.has(this.area.id)) this.cache.set(this.area.id, window.Terrain.build(this.area));
       this.base = this.cache.get(this.area.id);
       this.boxes = this.area.objects.filter((o) => o.kind === 'block');
@@ -118,6 +152,8 @@
         }
       }
       if (this.boxes.length && !this.s.blocks) this.s.blocks = this.defaultBlocks();
+      this.follower = null;
+      this.describe();
       this.paint();
     }
     defaultBlocks() {
@@ -135,6 +171,9 @@
     blockAt(x, y) {
       return this.boxes.length ? this.s.blocks.findIndex(([a, b]) => x === a && y === b) : -1;
     }
+    secretAt(x, y) {
+      return this.finds.find((o) => o.x === x && o.y === y);
+    }
     open(x, y) {
       if (x < 0 || x >= W || y < 0 || y >= H || !'.,:=+*_'.includes(this.area.rows[y][x])) return false;
       const obj = this.tiles.get(key(x, y));
@@ -146,28 +185,51 @@
       if (dir) this.command(dir);
     }
     command(dir) {
+      this.clearHover();
       this.route = null;
       // Preserve a short tap between frames, including when another step is in flight.
       this.pending = { dir };
     }
     act() {
       if (this.paused) return;
+      this.clearHover();
       this.route = null;
       this.pending = { act: true };
     }
-    interact(obj) {
+    adjacentTarget(obj) {
       const s = this.s;
       // Query the occupied grid, not just the anchor tile of a large building.
       const adjacent = [];
       for (const [dir, [dx, dy]] of Object.entries(directions)) {
         const x = s.x + dx,
           y = s.y + dy;
-        const neighbor = this.tiles.get(key(x, y));
+        const neighbor = this.tiles.get(key(x, y)) || this.secretAt(x, y);
         if (!neighbor || neighbor.kind === 'lighthouse' || this.blockAt(x, y) !== -1) continue;
         if (!obj || obj === neighbor) adjacent.push({ dir, neighbor });
       }
-      const target =
-        adjacent.find((a) => a.dir === s.dir) || adjacent.find((a) => !floor(a.neighbor)) || adjacent[0];
+      return (
+        adjacent.find((a) => a.dir === s.dir) ||
+        adjacent.find((a) => !floor(a.neighbor)) ||
+        adjacent.find((a) => pickups.has(a.neighbor.kind)) ||
+        adjacent[0]
+      );
+    }
+    describe() {
+      if (!this.area || !this.status || this.paused || document.activeElement !== this.canvas) return;
+      const target = this.adjacentTarget();
+      let text = '';
+      if (target) {
+        const { neighbor, dir } = target;
+        const en = document.documentElement.lang.startsWith('en');
+        const action = pickups.has(neighbor.kind) ? 'collect' : cursorFor(neighbor);
+        const dirName = en ? dir : { up: '上', down: '下', left: '左', right: '右' }[dir];
+        text = dirName + ' · E · ' + cues[action][en ? 1 : 0];
+      }
+      if (this.status.textContent !== text) this.status.textContent = text;
+    }
+    interact(obj) {
+      const s = this.s;
+      const target = this.adjacentTarget(obj);
       if (!target) return this.bump(s);
       s.dir = target.dir;
       if (floor(target.neighbor)) this.walk(s.dir);
@@ -175,12 +237,14 @@
     }
     bump(point) {
       this.clearInput();
+      this.describe();
       this.pulse = { x: point.x, y: point.y, time: this.clock, bad: true };
       this.hooks.blocked?.();
     }
     walk(dir) {
       const s = this.s,
         [dx, dy] = directions[dir];
+      this.clearHover();
       s.dir = dir;
       const x = s.x + dx,
         y = s.y + dy;
@@ -205,11 +269,18 @@
           if (this.tiles.get(key(bx, by))?.kind === 'pad') this.clearInput();
         }
         this.dust = { x: xy(this.s.x), y: xy(this.s.y) + 5, time: this.clock };
+        this.follower = { x: this.s.x, y: this.s.y, dir: this.s.dir };
         this.s.x = m.x;
         this.s.y = m.y;
-        this.hooks.step(this.tiles.get(key(m.x, m.y)) || null);
+        const tile = this.tiles.get(key(m.x, m.y));
+        const secret = !tile && this.secretAt(m.x, m.y);
+        if (secret) {
+          this.pickupFlash = { x: xy(m.x), y: xy(m.y), time: this.clock };
+          this.hooks.discover?.(secret);
+        } else this.hooks.step(tile || null);
         this.hooks.change();
         if (!this.events || this.paused) return;
+        this.describe();
       }
       const pending = this.pending;
       this.pending = null;
@@ -224,20 +295,18 @@
       if (interact) this.interact(interact);
     }
 
-    // A tap can target a sign, the object it points to, or a walkable square.
-    tap(e) {
-      if (this.paused || e.button !== 0) return;
-      this.canvas.focus({ preventScroll: true });
+    // Use identical hit testing and pathfinding for mouse previews and taps.
+    targetAt(e) {
       const r = this.canvas.getBoundingClientRect();
       const px = ((e.clientX - r.left) * this.canvas.width) / r.width;
       const py = ((e.clientY - r.top) * this.canvas.height) / r.height;
-      let x = Math.floor(px / SIZE),
+      const x = Math.floor(px / SIZE),
         y = Math.floor(py / SIZE);
+      if (this.blockAt(x, y) !== -1) return { x, y, kind: 'block' };
       const marker = this.markers.find((m) => px >= m.x && px < m.x + m.w && py >= m.y && py < m.y + m.h);
-      const occupied = this.blockAt(x, y) !== -1;
-      let obj = occupied ? null : marker?.obj || this.tiles.get(key(x, y));
+      let obj = marker?.obj || this.tiles.get(key(x, y)) || this.secretAt(x, y);
       if (obj?.kind === 'lighthouse') obj = this.objects.find((o) => o.to === 'beacon');
-      if (!obj && !occupied) {
+      if (!obj) {
         // Account for the part of an NPC sprite above the physical tile.
         const nearby = this.tiles.get(key(x, y + 1));
         if (nearby && !building(nearby) && !floor(nearby) && py % SIZE >= 10) obj = nearby;
@@ -250,37 +319,58 @@
           }
         }
       }
+      return obj || { x, y };
+    }
+    hover(e) {
+      if (this.paused || e.pointerType === 'touch' || e.buttons || this.move || this.pending || this.route) {
+        this.clearHover();
+        return;
+      }
+      const target = this.targetAt(e);
+      const last = this.preview?.target;
+      if (last && same(last, target) && last.kind === target.kind) return;
+      if (same(this.s, target) || (this.s.done.ruins && target.kind === 'block')) return this.clearHover();
+      this.preview = this.routeTo(target);
+      if (!this.preview) return this.clearHover();
+      const cursor = cursorFor(target);
+      if (this.canvas.dataset.cursor !== cursor) this.canvas.dataset.cursor = cursor;
+    }
+    tap(e) {
+      if (this.paused || e.button !== 0) return;
+      this.canvas.focus({ preventScroll: true });
+      const target = this.targetAt(e);
       this.clearInput();
-      this.pending = { tap: obj || { x, y } };
+      this.pending = { tap: target.kind === 'block' ? { x: target.x, y: target.y } : target };
     }
     plan(target) {
       const s = this.s;
       if (same(s, target)) {
         // A switch fires only on entering the tile, never on repeated taps.
-        if (target.kind === 'pad') return;
+        if (target.kind === 'pad' || pickups.has(target.kind)) return;
         if (target.kind === 'exit') this.hooks.step(target);
         else this.interact();
         return;
       }
-      if (target.kind === 'house') {
-        const door = { x: target.x, y: target.y + 1 };
-        const steps = this.search(door, false, true) || this.search(target, true, true);
-        if (!steps) return this.bump(target);
-        this.route = { steps, target, interact: target };
-        return;
-      }
-      const box = this.blockAt(target.x, target.y) !== -1;
-      if (box && distance(s, target) === 1) {
+      if (this.blockAt(target.x, target.y) !== -1 && distance(s, target) === 1) {
         this.walk(face(target.x - s.x, target.y - s.y));
         return;
       }
+      this.route = this.routeTo(target);
+      if (!this.route) return this.bump(target);
+      this.pulse = { ...target, time: this.clock };
+    }
+    routeTo(target) {
+      if (target.kind === 'house') {
+        const door = { x: target.x, y: target.y + 1 };
+        const steps = this.search(door, false, true) || this.search(target, true, true);
+        return steps && { steps, target, interact: target };
+      }
+      const box = this.blockAt(target.x, target.y) !== -1;
       const approach = box || (target.kind && !floor(target));
-      if (!approach && !this.open(target.x, target.y)) return this.bump(target);
+      if (!approach && !this.open(target.x, target.y)) return null;
       // Prefer a route that won't accidentally step on another puzzle switch.
       const steps = this.search(target, approach, true) || this.search(target, approach, false);
-      if (!steps) return this.bump(target);
-      this.route = { steps, target, interact: approach && !box ? target : null };
-      this.pulse = { ...target, time: this.clock };
+      return steps && { steps, target, interact: approach && !box ? target : null };
     }
     search(target, approach, avoidPads) {
       const root = { x: this.s.x, y: this.s.y },
@@ -316,6 +406,56 @@
       return null;
     }
 
+    // Follow the last completed step, including corners, without blocking or activating a tile.
+    drawFollower(t, motion) {
+      const kind = this.hooks.companion?.();
+      if (!kind || !window.FieldArt) return;
+      const s = this.s;
+      if (!this.follower) {
+        const [dx, dy] = directions[s.dir] || directions.down;
+        const options = [[-dx, -dy], ...Object.values(directions)];
+        const spot = options.find(([a, b]) => {
+          const x = s.x + a,
+            y = s.y + b;
+          return this.open(x, y) && !this.tiles.has(key(x, y)) && !this.secretAt(x, y);
+        });
+        if (!spot) return;
+        this.follower = { x: s.x + spot[0], y: s.y + spot[1], dir: face(-spot[0], -spot[1]) };
+      }
+      const p = this.follower;
+      const part = this.move && motion ? Math.max(0, (this.move.elapsed / this.move.duration - 0.2) / 0.8) : 0;
+      const x = Math.round(xy(p.x) + (s.x - p.x) * SIZE * part);
+      // Quill's crest reaches above the tile. Leave a little room behind it on southbound steps.
+      const gap = p.dir === 'down' ? 7 : 0;
+      const nextGap = this.move?.dy === 1 ? 7 : 0;
+      const y = Math.max(8, Math.round(xy(p.y) - gap + ((s.y - p.y) * SIZE + gap - nextGap) * part));
+      window.FieldArt.draw(this.ctx, kind, x, y, { t, dir: p.dir });
+    }
+    drawFinds(t, motion) {
+      const g = this.ctx;
+      if (window.FieldArt) {
+        for (const item of this.finds) {
+          if (!this.open(item.x, item.y)) continue;
+          const x = xy(item.x),
+            y = xy(item.y);
+          window.FieldArt.draw(g, item.kind, x, y, { t, active: false });
+        }
+      }
+      if (motion && this.pickupFlash) {
+        const p = this.pickupFlash;
+        const u = (this.clock - p.time) / 460;
+        if (u >= 1) return;
+        g.fillStyle = u < 0.6 ? '#fff8a3' : '#ffffff';
+        for (let i = 0; i < 7; i++) {
+          const a = (-Math.PI * i) / 6;
+          const x = p.x + Math.round(Math.cos(a) * (10 + 10 * u));
+          const y = p.y - 3 + Math.round(Math.sin(a) * (13 + 10 * u) - 8 * u);
+          const r = u < 0.7 ? 1 : 0;
+          g.fillRect(x - r, y, 2 * r + 1, 1);
+          g.fillRect(x, y - r, 1, 2 * r + 1);
+        }
+      }
+    }
     // The terrain is immutable. All interactive actors and trail hints are composited above it.
     paint() {
       const g = this.ctx,
@@ -331,6 +471,8 @@
       g.drawImage(this.base, 0, 0);
       window.Terrain.animate(g, this.area, t, motion);
       this.markers = [];
+      // One snapshot for artwork, hit-testing and label occlusion. Pickups never block paths.
+      this.finds = hooks.secrets?.(this.area.id) || [];
       const actors = [],
         labels = [];
       for (const obj of this.objects) {
@@ -352,26 +494,30 @@
           active: this.tiles.get(key(x, y))?.kind === 'pad',
         });
       });
-      if (this.route) {
+      const path = this.route || this.preview;
+      if (path) {
         let x = m?.x ?? s.x,
           y = m?.y ?? s.y;
-        for (const dir of this.route.steps) {
+        const size = this.preview ? 2 : 3;
+        for (const dir of path.steps) {
           const [a, b] = directions[dir];
           x += a;
           y += b;
           g.fillStyle = '#11345599';
-          g.fillRect(xy(x) - 2, xy(y) - 2, 5, 5);
-          g.fillStyle = '#fffbd2';
-          g.fillRect(xy(x) - 1, xy(y) - 1, 3, 3);
+          g.fillRect(xy(x) - 2, xy(y) - 2, size + 2, size + 2);
+          g.fillStyle = this.preview ? '#c2ffff' : '#fffbd2';
+          g.fillRect(xy(x) - 1, xy(y) - 1, size, size);
         }
       }
+      this.drawFinds(t, motion);
+      this.drawFollower(t, motion);
       actors.sort((a, b) => a.y - b.y);
       for (const actor of actors) {
         window.Sprites.draw(g, actor.kind, actor.x, actor.y, { t, active: actor.active });
       }
-      if (this.route || (this.pulse && this.clock - this.pulse.time < 320)) {
-        const target = this.route?.target || this.pulse;
-        this.reticle(xy(target.x), xy(target.y), target.bad, t);
+      if (path || (this.pulse && this.clock - this.pulse.time < 320)) {
+        const target = path?.target || this.pulse;
+        this.reticle(xy(target.x), xy(target.y), target.bad, t, !!this.preview);
       }
       if (motion && this.dust && this.clock - this.dust.time < 145) {
         const r = Math.floor((this.clock - this.dust.time) / 35);
@@ -399,9 +545,9 @@
       g.fillRect(-5, -2, 6, 1);
       g.restore();
     }
-    reticle(x, y, bad, t) {
+    reticle(x, y, bad, t, preview) {
       const g = this.ctx;
-      const size = 9 + Math.round(Math.sin(t * 9));
+      const size = preview ? 8 : 9 + Math.round(Math.sin(t * 9));
       for (const i of [-1, 1])
         for (const j of [-1, 1]) {
           const a = x + i * size,
@@ -409,7 +555,7 @@
           g.fillStyle = '#102239';
           g.fillRect(a - (i > 0 ? 5 : 1), b - 1, 7, 4);
           g.fillRect(a - 1, b - (j > 0 ? 5 : 1), 4, 7);
-          g.fillStyle = bad ? '#ff6c5c' : '#fff78d';
+          g.fillStyle = bad ? '#ff6c5c' : preview ? '#98ffff' : '#fff78d';
           g.fillRect(a - (i > 0 ? 4 : 0), b, 5, 2);
           g.fillRect(a, b - (j > 0 ? 4 : 0), 2, 5);
         }
@@ -417,6 +563,7 @@
     badge({ obj, text, x, y, active }, t, px, py) {
       const g = this.ctx;
       const exit = obj.kind === 'exit';
+      const focused = this.preview?.target === obj;
       const bob = exit ? 0 : Math.round(Math.sin(t * 3 + obj.x) * 1.2);
       g.font = /[\u3400-\u9fff]/u.test(text)
         ? '12px SimSun,"Microsoft YaHei",sans-serif'
@@ -427,7 +574,7 @@
         h = 17;
       const left = Math.max(2, Math.min(this.canvas.width - w - 2, x - Math.floor(w / 2)));
       const height = { exit: 11, pad: 11, beacon: 34, boat: 24, house: 38 }[obj.kind] || 21;
-      let top = Math.max(1, y - height - h + bob);
+      let top = Math.max(1, y - height - h);
       if (obj.to === 'beacon') top = y - 89;
       const near = px > left - 6 && px < left + w + 6 && py > top - 6 && py < top + h + 13;
       if (
@@ -443,9 +590,17 @@
         top = y + 11;
         if (top + h >= this.canvas.height || (py > top - 6 && py < top + h + 13)) return;
       }
-      this.markers.push({ x: left, y: top, w, h, obj });
+      if (
+        this.finds.some(
+          (o) => xy(o.x) > left - 8 && xy(o.x) < left + w + 8 && xy(o.y) > top - 8 && xy(o.y) < top + h + 11,
+        )
+      )
+        return;
+      // Keep a stable hitbox as the banner bobs by one pixel.
+      this.markers.push({ x: left, y: top - 1, w, h: h + 2, obj });
+      top = Math.max(1, top + bob);
       const ink = '#12223c';
-      const color = exit ? ink : active ? '#8bffd7' : text === '!' ? '#ffda48' : '#fff4ce';
+      const color = focused ? '#9cfafa' : active ? '#8bffd7' : text === '!' ? '#ffda48' : '#fff4ce';
       g.fillStyle = ink;
       g.fillRect(left + 2, top, w - 4, h);
       g.fillRect(left, top + 2, w, h - 4);
@@ -455,14 +610,14 @@
         g.fillRect(x - 2, top + h + 1, 5, 1);
         g.fillRect(x - 1, top + h + 2, 3, 1);
       }
-      g.fillStyle = exit ? '#fff6ca' : color;
+      g.fillStyle = exit && !focused ? '#fff6ca' : color;
       g.fillRect(left + 2, top + 1, w - 4, h - 2);
       g.fillRect(left + 1, top + 2, w - 2, h - 4);
-      if (exit) {
+      if (exit && !focused) {
         g.fillStyle = ink;
         g.fillRect(left + 2, top + 2, w - 4, h - 4);
       }
-      g.fillStyle = exit ? '#fff9da' : ink;
+      g.fillStyle = exit && !focused ? '#fff9da' : ink;
       g.fillText(text, left + Math.floor(w / 2), top + 9);
     }
   };

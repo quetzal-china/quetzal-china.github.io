@@ -1,4 +1,4 @@
-// One project, one island. All data below are small, fictional exercises.
+// Standalone island trials. The data below belong to fictional exercises.
 (() => {
   'use strict';
   const sum = (numbers) => numbers.reduce((total, n) => total + n, 0);
@@ -58,7 +58,6 @@
 
     return {
       harbor: {
-        repo: 'KnowledgeHub',
         icon: 'map',
         name: t('风铃港的收信箱', 'The island inbox'),
         prompt: t(
@@ -96,7 +95,6 @@
         ),
       },
       grove: {
-        repo: 'cgscope-mcp',
         icon: 'feather',
         name: t('回声林的内存迷阵', 'Memory in the grove'),
         prompt: t(
@@ -135,7 +133,6 @@
         ),
       },
       ruins: {
-        repo: 'elevator_system_for_ros2',
         icon: 'key',
         name: t('潮汐遗迹的升降梯', 'Lift in the ruins'),
         prompt: t(
@@ -175,7 +172,6 @@
         ),
       },
       summit: {
-        repo: 'bohr-research-skills',
         icon: 'lens',
         name: t('星落峰的观测簿', 'A wind log on the peak'),
         prompt: t(
@@ -211,7 +207,6 @@
         ),
       },
       beacon: {
-        repo: 'InstantMath',
         icon: 'bell',
         name: t('灯芯的算式', 'The lantern formula'),
         prompt: t(
@@ -253,7 +248,6 @@
         ),
       },
       voyage: {
-        repo: 'bohr-curve-digitize-skill',
         icon: 'star',
         name: t('逐星海的潮位图', 'Reading the tide'),
         prompt: t(
@@ -300,7 +294,10 @@
   }
 
   window.CodeTrial = class CodeTrial {
-    constructor(container, { id, lang = 'zh', complete = () => {}, close = () => {}, motion = () => true }) {
+    constructor(
+      container,
+      { id, lang = 'zh', related = null, complete = () => {}, close = () => {}, motion = () => true },
+    ) {
       const t = (zh, en) => (lang === 'en' ? en : zh);
       const trial = challenges(t)[id];
       if (!trial) throw new RangeError('Unknown island');
@@ -311,12 +308,9 @@
       el.innerHTML = `
         <div class="tr-heading">
           <canvas width="22" height="22" aria-hidden="true"></canvas>
-          <h3>${trial.name}</h3>
-          <a href="https://github.com/quetzal-china/${trial.repo}" target="_blank" rel="noopener noreferrer">
-            <span>${trial.repo}</span> GitHub ↗
-          </a>
+          <h3></h3>
         </div>
-        <p class="tr-prompt">${trial.prompt}</p>
+        <p class="tr-prompt"></p>
         <div class="tr-board"></div>
         <div class="tr-msg" aria-live="polite" role="status"></div>
         <div class="tr-controls">
@@ -325,6 +319,9 @@
           ${button('reset', t('重置', 'Reset'))}
           ${button('submit', t('验证答案', 'Check'))}
         </div>`;
+      el.querySelector('h3').textContent = trial.name;
+      el.querySelector('.tr-prompt').textContent = trial.prompt;
+      if (related) el.querySelector('.tr-heading').append(related);
       container.replaceChildren(el);
       const canvas = el.querySelector('canvas');
       window.Sprites?.draw(canvas.getContext('2d'), trial.icon, 11, 11, { t: 0, shadow: false });

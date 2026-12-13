@@ -1,0 +1,112 @@
+.bell-inn {
+  display: block;
+  container-type: inline-size;
+  color: var(--ink, #14243e);
+  background: var(--cream, #fff8df);
+  font: 400 18px/1.5 var(--game, var(--serif, serif));
+}
+.bell-inn .bell-room {
+  position: relative;
+  border-bottom: 3px solid var(--ink, #14243e);
+}
+.bell-inn canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  image-rendering: pixelated;
+}
+.bell-inn .bell-hit {
+  position: absolute;
+  background: none;
+  border: 0;
+  touch-action: manipulation;
+  appearance: none;
+}
+.bell-inn .bell-message {
+  margin: 14px 18px;
+  min-height: 5.05em;
+}
+.bell-inn .bell-message strong {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #934024;
+  font: inherit;
+}
+.bell-inn .bell-message strong::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  transform: rotate(45deg);
+  border: 2px solid #934024;
+  background: #ffdb52;
+  margin-left: 3px;
+}
+.bell-inn .bell-message strong::after {
+  content: '';
+  flex: 1;
+  height: 3px;
+  background: repeating-linear-gradient(to right, #cea466 0 4px, transparent 4px 10px);
+}
+.bell-inn .bell-message p {
+  margin: 6px 0;
+  font: inherit;
+}
+.bell-inn .bell-choices {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0 18px;
+  padding-bottom: 21px;
+}
+.bell-inn .bell-choices button {
+  display: flex;
+  min-height: 46px;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 4px 7px;
+  font: inherit;
+  color: inherit;
+  background: #fffdf1;
+  border: 2px solid var(--ink, #14243e);
+  border-radius: 3px;
+  box-shadow:
+    inset 0 -4px #e5c898,
+    0 3px var(--ink, #14243e);
+}
+.bell-inn .bell-choices button.bell-active,
+.bell-inn .bell-choices button.bell-hover {
+  background: #ffda56;
+  box-shadow:
+    inset 0 3px #fff4a1,
+    inset 0 -4px #ee9935,
+    0 3px var(--ink, #14243e);
+}
+.bell-inn .bell-choices button:active {
+  transform: translateY(2px);
+}
+.bell-inn .bell-choices button:focus-visible {
+  outline: 3px solid #0a7cca;
+  outline-offset: 2px;
+}
+@container (max-width:500px) {
+  .bell-inn .bell-message {
+    margin: 10px 12px;
+    min-height: 7em;
+    font-size: 16px;
+  }
+  .bell-inn .bell-choices {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 9px;
+    margin: 0 12px;
+    font-size: 16px;
+    padding-bottom: 16px;
+  }
+  .bell-inn .bell-choices button {
+    grid-column: span 2;
+    min-height: 43px;
+  }
+  .bell-inn .bell-choices button:nth-child(n + 4) {
+    grid-column: span 3;
+  }
+}

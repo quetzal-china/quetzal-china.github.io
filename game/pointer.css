@@ -1,0 +1,138 @@
+/* pointer.js sets the class only for fine pointers with normal contrast. */
+:root.quill-pointer,
+:root.quill-pointer dialog,
+:root.quill-pointer dialog::backdrop {
+  cursor: var(--quill-normal, default);
+}
+:root.quill-pointer :where(button, a[href], summary, [role='button'], [role='link']) {
+  cursor: var(--quill-hand, pointer);
+}
+:root.quill-pointer .playfield {
+  cursor: var(--quill-walk, crosshair);
+}
+:root.quill-pointer
+  :is(
+    .qt-atlas,
+    .at-island,
+    :where(.sailing) .playfield,
+    :where(.place).skiff,
+    :where(.place).trees,
+    :where(.place).lamp
+  ) {
+  cursor: var(--quill-travel, crosshair);
+}
+:root.quill-pointer :is(:where(.epilogue) canvas, :where(.place).cottage, :where(.place).blooms) {
+  cursor: var(--quill-inspect, zoom-in);
+}
+:root.quill-pointer :is(.tide-view, :where(.place).dinghy) {
+  cursor: var(--quill-fish, crosshair);
+}
+:root.quill-pointer [data-action='bird'] {
+  cursor: var(--quill-talk, pointer);
+}
+:root.quill-pointer :is(a[target='_blank'], a[href^='http'], a[href^='mailto:']) {
+  cursor: var(--quill-link, alias);
+}
+
+/* Explicit roles take precedence, also when the game changes tiles on hover. */
+:root.quill-pointer body [data-cursor='normal'] {
+  cursor: var(--quill-normal, default);
+}
+:root.quill-pointer body [data-cursor='walk'] {
+  cursor: var(--quill-walk, crosshair);
+}
+:root.quill-pointer body [data-cursor='hand'] {
+  cursor: var(--quill-hand, pointer);
+}
+:root.quill-pointer body [data-cursor='talk'] {
+  cursor: var(--quill-talk, pointer);
+}
+:root.quill-pointer body [data-cursor='inspect'] {
+  cursor: var(--quill-inspect, zoom-in);
+}
+:root.quill-pointer body [data-cursor='travel'] {
+  cursor: var(--quill-travel, crosshair);
+}
+:root.quill-pointer body [data-cursor='push'] {
+  cursor: var(--quill-push, grab);
+}
+:root.quill-pointer body [data-cursor='fish'] {
+  cursor: var(--quill-fish, crosshair);
+}
+:root.quill-pointer body [data-cursor='link'] {
+  cursor: var(--quill-link, alias);
+}
+:root.quill-pointer body :is(button:disabled, [aria-disabled='true']) {
+  cursor: not-allowed;
+}
+:root.quill-pointer :is([contenteditable]:not([contenteditable='false']), textarea, [role='textbox']) {
+  cursor: text;
+}
+
+/* Four small stars, clipped to the current window. The layer never hits
+   the accessibility tree, scrolls its parent or intercepts a pointer. */
+.quill-burst {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  z-index: 1000;
+}
+dialog > .quill-burst {
+  position: absolute;
+}
+.quill-burst > i {
+  position: absolute;
+  top: var(--tap-y);
+  left: var(--tap-x);
+  width: 3px;
+  height: 3px;
+  background: #fffbe1;
+  color: #ffcf38;
+  box-shadow:
+    0 -3px,
+    0 3px,
+    -3px 0,
+    3px 0,
+    0 5px #182a4e99;
+  animation: quill-pop 205ms steps(6) both;
+}
+.quill-burst > i:nth-child(1) {
+  --dx: -17px;
+  --dy: -16px;
+}
+.quill-burst > i:nth-child(2) {
+  --dx: 15px;
+  --dy: -21px;
+  color: #64ffdb;
+}
+.quill-burst > i:nth-child(3) {
+  --dx: 21px;
+  --dy: 10px;
+}
+.quill-burst > i:nth-child(4) {
+  --dx: -11px;
+  --dy: 16px;
+  color: #64ffdb;
+}
+@keyframes quill-pop {
+  from {
+    transform: translate(calc(var(--dx) * 0.32), calc(var(--dy) * 0.32));
+  }
+  65% {
+    opacity: 1;
+  }
+  to {
+    transform: translate(var(--dx), var(--dy));
+    opacity: 0;
+  }
+}
+:root.still .quill-burst {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .quill-burst {
+    display: none;
+  }
+}
