@@ -88,7 +88,7 @@
     const numbers = {};
     const stockLabels = {};
     const growth = button('', 'bay-progress', () => go('forge'));
-    const destinations = { coin: 'market', berry: 'farm', flax: 'farm', ore: 'cave', gem: 'cave' };
+    const destinations = Object.fromEntries(keys.map((key) => [key, materials[key][2]]));
     const tally = () => progress(game);
     let venue,
       view,
@@ -204,6 +204,7 @@
         else if (next !== 'home') toast(title(next));
         return;
       }
+      if (next !== 'home' && !IslandFeatures.ensure(next, () => go(next, opts))) return;
       const was = venue;
       const cycle = ++revision;
       view?.destroy?.();
@@ -289,6 +290,7 @@
       },
       true,
     );
+    dialog.pause = (paused) => view?.pause?.(paused);
     dialog.destroy = () => {
       closed = true;
       revision++;

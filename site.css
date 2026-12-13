@@ -1,6 +1,12 @@
 @font-face {
   font-family: Fusion;
+  src: url(assets/fonts/islands-ui.woff2) format('woff2');
+  font-display: swap;
+}
+@font-face {
+  font-family: FusionFull;
   src: url(assets/fonts/fusion-pixel.woff2) format('woff2');
+  unicode-range: U+2E80-9FFF, U+AC00-D7AF, U+F900-FAFF, U+20000-323AF;
   font-display: swap;
 }
 @font-face {
@@ -25,10 +31,11 @@
   --ink: #14243e;
   --cream: #fff8df;
   --yellow: #ffd451;
-  --game: Fusion, Manrope, 'Microsoft YaHei', sans-serif;
-  --pixel: Jersey, Fusion, monospace;
+  --game: Fusion, FusionFull, Manrope, 'Microsoft YaHei', sans-serif;
+  --pixel: Jersey, Fusion, FusionFull, monospace;
   --sans: 'OpenAI Sans', Manrope, 'Segoe UI', sans-serif;
-  --serif: Fusion, 'FangSong_GB2312', 'FangSong GBK', FangSong, STFangsong, 'Songti SC', IslandSong, serif;
+  --serif:
+    Fusion, FusionFull, 'FangSong_GB2312', 'FangSong GBK', FangSong, STFangsong, 'Songti SC', IslandSong, serif;
   --edge: clamp(22px, 4.2vw, 94px);
   --pad: clamp(23px, 4.1vh, 60px);
   color: var(--ink);
@@ -1455,5 +1462,73 @@ noscript {
   .nav button,
   .nav:lang(en) button {
     font-size: 13px;
+  }
+}
+
+/* The radio switch is always visible, even before tuning in. */
+.sound button.radio-switch {
+  margin: 0 5px 0 3px;
+  padding: 0 10px 0 13px;
+  color: #ffda67;
+  position: relative;
+  letter-spacing: 0.05em;
+  font: 24px/1 var(--pixel);
+}
+.sound .radio-switch:before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 23%;
+  bottom: 23%;
+  width: 2px;
+  background: #8bcdec73;
+}
+.sound .radio-switch:hover {
+  color: #fffdf1;
+}
+@media (max-width: 750px) {
+  .hud.sound button.radio-switch {
+    font: 20px/1 var(--pixel);
+    padding: 0 6px 0 9px;
+    margin: 0 2px;
+  }
+  .hud.sound .listen {
+    gap: 6px;
+  }
+  .hud.sound button {
+    padding-inline: 6px;
+  }
+}
+@media (max-width: 400px) {
+  .hud.sound .music {
+    display: none;
+  }
+  .hud.sound .listen {
+    gap: 5px;
+  }
+  .hud.sound button {
+    padding-inline: 5px;
+  }
+  .hud.sound button + button {
+    padding-left: 4px;
+  }
+  .hud.weather button {
+    padding-inline: 5px;
+  }
+}
+@media (max-width: 343px) {
+  .hud.sound .song {
+    font-size: 17px;
+  }
+  .hud.weather {
+    gap: 2px;
+    padding-inline: 4px;
+  }
+  .hud.sound button.radio-switch {
+    padding-inline: 6px 3px;
+    font-size: 18px;
+  }
+  .hud.sound .listen {
+    padding-right: 3px;
   }
 }

@@ -4,7 +4,7 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const root = path.join(__dirname, '..');
 global.window = {};
-require('../game/atlas.js');
+require('../game/maps.js');
 require('../works.js');
 require('../content.js');
 require('../content-model.js');
@@ -46,7 +46,7 @@ for (const entry of list(source.identity?.contacts)) assert(content.url(entry.ur
 const htmlFile = path.join(root, 'index.html');
 const html = fs.readFileSync(htmlFile, 'utf8');
 for (const [, ref] of html.matchAll(/(?:href|src)="([^"]+)"/g)) {
-  if (!ref.includes(':')) assert(fs.existsSync(path.join(root, ref)), 'Missing ' + ref);
+  if (!ref.includes(':')) assert(fs.existsSync(path.join(root, ref.split('?')[0])), 'Missing ' + ref);
 }
 
 // Social cards often read raw HTML without running scripts.

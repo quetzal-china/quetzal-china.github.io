@@ -707,7 +707,9 @@
         undo = get('.bc-undo'),
         note = get('p'),
         use = get('.bc-use');
-      const at = (i) => Object.keys(data.placed).find((k) => data.placed[k] === i);
+      // The layout changes only on placement, stowing or undo.
+      const cells = new Array(COLS * ROWS);
+      const at = (i) => cells[i];
       const owned = () => Array.from(records.values()).filter(isOwned).length;
       const names = [t('晴昼', 'Day'), t('落日', 'Dusk'), t('星夜', 'Night')];
       const unlock = {
@@ -731,7 +733,7 @@
         if (!frames.has(key)) frames.set(key, furniture(id, (index * Math.PI) / 16));
         return frames.get(key);
       }
-      function draw() {
+      function draw(updateHighlights = true) {
         const { g, box } = pen;
         g.drawImage(painted, 0, 0);
         for (let i = 0; i < 10; i++) {
@@ -765,6 +767,7 @@
           g.drawImage(cache.get(drag.id), drag.x - 24, drag.y - 24);
           g.globalAlpha = 1;
         }
+        if (!updateHighlights) return;
         for (let i = 0; i < grid.children.length; i++) {
           const tile = grid.children[i];
           tile.classList.toggle('bc-target', hovering === i);
@@ -799,6 +802,8 @@
         note.textContent = message || line;
       }
       function refresh(message) {
+        cells.fill(undefined);
+        for (const [id, index] of Object.entries(data.placed)) cells[index] = id;
         get('.bc-caption span').textContent = owned() + ' / ' + records.size;
         undo.disabled = !previous;
         light.textContent = names[skyKeys.indexOf(data.sky)];
@@ -893,16 +898,13 @@
         if (selected && isOwned(records.get(selected))) arrange(selected, i);
         else select(at(i));
       }
-      use.onclick = () => {
+      use.onclick = (event) => {
         const item = records.get(selected);
         if (!item) return;
-        if (isOwned(item)) {
+        if (isOwned(item) || typeof item.cost !== 'number') {
           if (valid(data.placed[selected])) arrange(selected, null);
           else select('');
-          return;
-        }
-        if (typeof item.cost !== 'number') {
-          select('');
+          if (!event.detail) list.querySelector('[data-furniture="' + item.id + '"]').focus();
           return;
         }
         if (ctx.trade({ coin: item.cost }, {})) {
@@ -910,6 +912,7 @@
           ctx.save();
           ctx.chime('win');
           refresh(t('买下了', 'Bought ') + item.name + t('，点地板放下吧。', '. Pick a tile.'));
+          if (!event.detail) grid.children[cells.indexOf(undefined)]?.focus();
         } else {
           ctx.chime('fail');
           tell(
@@ -956,14 +959,15 @@
         ctx.save();
         refresh();
       };
-      let suppress = 0;
       function draggable(node, id, act) {
         node.type = 'button';
+        let dragged = false;
         node.onclick = (e) => {
-          if (e.detail > 0 && performance.now() < suppress) return;
-          act();
+          if (dragged && e.detail > 0) return;
+          act(e);
         };
         node.onpointerdown = (e) => {
+          dragged = false;
           const key = id();
           if (!key || !isOwned(records.get(key)) || e.button !== 0 || !e.isPrimary) return;
           drag = { id: key, token: e.pointerId, x0: e.clientX, y0: e.clientY, moving: false };
@@ -986,7 +990,7 @@
           const held = drag;
           drag = null;
           if (!held.moving) return;
-          suppress = performance.now() + 320;
+          dragged = true;
           if (valid(hovering)) arrange(held.id, hovering);
           hovering = null;
           draw();
@@ -1006,6 +1010,11 @@
         };
         tile.onkeydown = (e) => {
           if (!ctx.active()) return;
+          if (e.key === 'Delete' && at(i)) {
+            e.preventDefault();
+            arrange(at(i), null);
+            return;
+          }
           const d = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -COLS, ArrowDown: COLS }[e.key];
           if (!d) return;
           e.preventDefault();
@@ -1039,18 +1048,39 @@
         draggable(
           card,
           () => id,
-          () => select(id),
+          (event) => {
+            select(id);
+            if (event.detail || !selected) return;
+            if (isOwned(records.get(id))) grid.children[data.placed[id] ?? cells.indexOf(undefined)]?.focus();
+            else use.focus();
+          },
         );
         list.append(card);
       }
       refresh();
-      this.timer = setInterval(() => {
-        if (!ctx.active() || !ctx.motion() || drag) return;
+      const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+      const tick = () => {
+        if (drag || !ctx.active()) return;
         clock += 0.16;
-        draw();
-      }, 160);
+        draw(false);
+      };
+      const sync = () => {
+        clearInterval(this.timer);
+        if (this.paused || document.hidden || !el.isConnected) return;
+        if (ctx.motion() && !reduced.matches) this.timer = setInterval(tick, 160);
+      };
+      this.pause = (paused) => {
+        this.paused = paused;
+        if (paused) drag = hovering = null;
+        else draw();
+        sync();
+      };
+      this.events = new AbortController();
+      reduced.addEventListener('change', sync, { signal: this.events.signal });
+      sync();
     }
     destroy() {
+      this.events.abort();
       clearInterval(this.timer);
       this.root.remove();
     }

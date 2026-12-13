@@ -354,7 +354,6 @@
       const el = targets[i];
       if (!el) return;
       const label = pick(page.title) + (found[page.sky] === true ? site.t(' · 重读', ' · Revisit') : '');
-      el.title = label;
       el.setAttribute('aria-label', label);
       el.classList.toggle('sky-saved', found[page.sky] === true);
     });
@@ -405,7 +404,10 @@
     function render() {
       const p = pages[current],
         known = found[p.sky] === true;
-      for (const [i, b] of [...tabs.children].entries()) b.setAttribute('aria-pressed', String(i === current));
+      for (const [i, b] of [...tabs.children].entries()) {
+        b.setAttribute('aria-pressed', String(i === current));
+        b.tabIndex = i === current ? 0 : -1;
+      }
       reading.replaceChildren(
         node('h3', '', known ? pick(p.title) : t('寻物线索', 'A clue')),
         node('p', '', pick(known ? p.note : p.hint)),
@@ -421,20 +423,42 @@
         actions.append(save);
       } else if (known) {
         const next = node('button', 'mini gold', t('下一条线索', 'Next clue'));
-        next.onclick = () => tabs.children[others].click();
+        next.onclick = () => select(others);
         actions.append(next);
       } else {
         const visit = node('button', 'mini gold', t('回首页寻找', 'Find on title screen'));
-        visit.onclick = () => {
+        visit.onclick = async () => {
           d.close();
           while (site.top()) site.top().close();
           if (document.querySelector('.postcard')) document.querySelector('.return-home')?.click();
-          site.sky(p.sky);
+          // A newer sky or user action takes priority while the requested scene loads.
+          const anchor = document.activeElement;
+          const ready = await site.sky(p.sky);
+          if (
+            ready === false ||
+            site.top() ||
+            document.documentElement.dataset.sky !== p.sky ||
+            document.activeElement !== anchor ||
+            document.hidden
+          )
+            return;
           targets[current]?.focus({ preventScroll: true });
         };
         actions.append(visit);
       }
     }
+    function select(i) {
+      current = i;
+      render();
+      tabs.children[i].focus({ preventScroll: true });
+    }
+    tabs.onkeydown = (e) => {
+      const n = pages.length;
+      const dest = { ArrowLeft: (current + n - 1) % n, ArrowRight: (current + 1) % n, Home: 0, End: n - 1 };
+      if (e.altKey || e.ctrlKey || e.metaKey || !Object.hasOwn(dest, e.key)) return;
+      e.preventDefault();
+      select(dest[e.key]);
+    };
     pages.forEach((p, i) => {
       const b = node('button', 'ks-stamp');
       b.dataset.time = p.sky;
@@ -447,13 +471,10 @@
       if (got) frame.append(motif(i));
       else frame.append(node('b', 'ks-question', '?'));
       b.append(frame, node('span', 'ks-label', pick(p.label)));
-      b.onclick = () => {
-        current = i;
-        render();
-      };
+      b.onclick = () => select(i);
       tabs.append(b);
     });
-    render();
+    select(current);
   }
   function mount() {
     if (mounted) return;
@@ -468,6 +489,8 @@
       target.append(motif(index));
       if (index === 0) target.append(motif(0, true));
       target.onclick = () => {
+        if (document.documentElement.dataset.sky !== sky || host.classList.contains('postcard') || site.top())
+          return;
         if (found[sky] !== true) {
           found[sky] = true;
           site.write('sky1', found);
@@ -480,10 +503,13 @@
       host.append(target);
     });
     refresh();
-    new MutationObserver(refresh).observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ['lang'],
-    });
+    new MutationObserver((records) => {
+      if (records.some((r) => r.attributeName === 'lang')) refresh();
+      if (targets.includes(document.activeElement) && !site.top()) {
+        const next = pages.findIndex((p) => p.sky === document.documentElement.dataset.sky);
+        targets[next]?.focus({ preventScroll: true });
+      }
+    }).observe(document.documentElement, { attributeFilter: ['lang', 'data-sky'] });
   }
   window.SkyKeepsakes = { mount, album, count, reset };
 })();

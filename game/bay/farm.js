@@ -123,7 +123,8 @@
     }
     box(night ? '#134675' : '#188bc6', 0, 37, W, 16);
     box(night ? '#136188' : '#1fbecf', 0, 46, W, 8);
-    for (let i = 0; i < 165; i++) box(pick(['#80efff', '#c5fff9', '#3583b7']), rnd(W), 38 + rnd(16), 1 + rnd(6));
+    for (let i = 0; i < 165; i++)
+      box(pick(['#80efff', '#c5fff9', '#3583b7']), rnd(W), 38 + rnd(16), 1 + rnd(6));
     for (const x of [144, 195, 303]) {
       box(blue, x, 43, 7, 2);
       box(ink, x + 3, 37, 1, 6);
@@ -296,12 +297,13 @@
     box(cream, 284, 107, 6);
     if (night || dusk || wet) {
       box(night ? '#0c194f66' : dusk ? '#dc524621' : '#286c9d21', 0, 0, W, H);
-      if (night) for (const x of [83, 105, 249]) box('#ffdb67', x, x === 249 ? 43 : 49, x === 249 ? 3 : 5, 5);
+      if (night)
+        for (const x of [83, 105, 249]) box('#ffdb67', x, x === 249 ? 43 : 49, x === 249 ? 3 : 5, 5);
     }
     return bitmap;
   }
 
-  function paintPlot(g, i, bed, raining, bloom, t) {
+  function paintPlot(g, i, bed, raining, bloom) {
     const x = X(i),
       y = Y(i),
       wet = !ripe(bed) && (raining || bed?.wet);
@@ -423,13 +425,6 @@
       rect('#fcffff', 31, 5, 1, 2);
     }
     if (ripe(bed)) {
-      for (const p of [0, 1]) {
-        const a = p ? 35 : 3,
-          b = p ? 10 : 4;
-        const k = 1 + (Math.floor(t * 3 + p) % 2);
-        rect('#ffeda0', a - k, b, k * 2 + 1);
-        rect('#fffbd0', a, b - k - 1, 1, k * 2 + 3);
-      }
       if (bloom)
         for (const a of [3, 32]) {
           rect('#c03863', a, 20, 4, 3);
@@ -451,7 +446,13 @@
           const x = Math.round(251 + cos * d - sin * w),
             y = Math.round(36 + sin * d + cos * w);
           g.fillStyle =
-            !w || d === len || w === 5 ? '#5b3332' : d % 5 === 1 ? '#ce8051' : mill ? '#fff4b8' : '#e6bd7d';
+            !w || d === len || w === 5
+              ? '#5b3332'
+              : d % 5 === 1
+                ? '#ce8051'
+                : mill
+                  ? '#fff4b8'
+                  : '#e6bd7d';
           g.fillRect(x, y, 2, 2);
         }
       }
@@ -464,14 +465,24 @@
     g.fillRect(250, 35, 3, 3);
   }
 
-  function drawScene(canvas, base, farm, ctx, t) {
+  function drawScene(canvas, field, farm, ctx, t) {
     const g = canvas.getContext('2d'),
       sky = weather(farm.day);
     g.imageSmoothingEnabled = false;
-    g.drawImage(base, 0, 0);
-    paintMill(g, t, ctx.state.built.mill);
-    const bloom = farm.rare ? new Set() : rareBloom(farm.plots);
-    for (let i = 0; i < 8; i++) paintPlot(g, i, farm.plots[i], sky === 1, bloom.has(i), t);
+    g.drawImage(field, 0, 0);
+    if (ctx.state.built.mill) paintMill(g, t, true);
+    for (let i = 0; i < 8; i++) {
+      if (!ripe(farm.plots[i])) continue;
+      for (let p = 0; p < 2; p++) {
+        const a = X(i) + (p ? 35 : 3),
+          b = Y(i) + (p ? 10 : 4);
+        const k = 1 + (Math.floor(t * 3 + p) % 2);
+        g.fillStyle = '#ffeda0';
+        g.fillRect(a - k, b, k * 2 + 1, 1);
+        g.fillStyle = '#fffbd0';
+        g.fillRect(a, b - k - 1, 1, k * 2 + 3);
+      }
+    }
     if (window.Sprites) Sprites.draw(g, 'hero', 79, 101, { t, dir: 'right' });
     for (let i = 0; i < 7; i++) {
       const x = 140 + ((i * 29) % 73),
@@ -563,12 +574,27 @@
           bouquets: 0,
         });
         ctx.save();
+      } else {
+        // Recover individual invalid beds without discarding the rest of a saved crop.
+        const f = this.f;
+        if (!Number.isSafeInteger(f.day) || f.day < 1) f.day = 1;
+        if (!['berry', 'flax'].includes(f.seed)) f.seed = 'berry';
+        if (!Number.isSafeInteger(f.bouquets) || f.bouquets < 0) f.bouquets = 0;
+        let water = 4;
+        f.plots = f.plots.map((bed) => {
+          if (!bed || !['flax', 'berry'].includes(bed.kind) || ![0, 1, 2, 3].includes(bed.age))
+            return null;
+          const wet = bed.wet === true && !ripe(bed) && weather(f.day) !== 1 && water > 0;
+          if (wet) water--;
+          return { kind: bed.kind, age: bed.age, wet };
+        });
       }
       const { t } = ctx;
       const root = (this.root = make('section', 'bf-farm'));
       root.setAttribute('aria-label', t('星灯田', 'Lamp Farm'));
       const scene = (this.scene = make('div', 'bf-scene'));
       this.art = makeCanvas();
+      this.field = makeCanvas();
       const land = make('div', 'bf-land');
       land.append(this.art);
       this.beds = [];
@@ -661,7 +687,6 @@
           e.preventDefault();
           e.stopPropagation();
           this.toggle(false);
-          this.guide.focus();
           return;
         }
         if (node?.matches('input,textarea,select')) return;
@@ -690,25 +715,50 @@
       };
       document.addEventListener('keydown', this.keys, true);
       this.render();
-      // Only the sails, waves and weather need a low-rate ambient tick.
-      this.timer = setInterval(() => {
-        if (!ctx.active()) return;
-        if (ctx.motion() && this.book.hidden) this.draw(performance.now() / 1000);
-        else if (this.moving) this.draw(0);
-      }, 110);
+      this.controller = new AbortController();
+      const { signal } = this.controller;
+      this.sync = () => {
+        if (!this.alive || !this.inView || !this.book.hidden || !ctx.active() || !ctx.motion()) {
+          clearInterval(this.timer);
+          this.timer = null;
+          return;
+        }
+        if (this.timer == null)
+          this.timer = setInterval(() => {
+            if (ctx.active() && ctx.motion()) this.draw(performance.now() / 1000);
+            else this.sync();
+          }, 110);
+      };
+      this.visibility = new IntersectionObserver(([entry]) => {
+        this.inView = entry.isIntersecting && entry.intersectionRatio > 0;
+        this.sync();
+      });
+      this.visibility.observe(this.art);
+      // A modal may be removed before its toggle event bubbles, with no focus target to restore.
+      this.dialogs = new MutationObserver(this.sync);
+      this.dialogs.observe(document.body, { childList: true });
+      document.addEventListener('visibilitychange', this.sync, { signal });
+      document.addEventListener('toggle', this.sync, { signal, capture: true });
+      document.addEventListener('focusin', this.sync, { signal });
+      matchMedia('(prefers-reduced-motion:reduce)').addEventListener('change', this.sync, { signal });
     }
     draw(t) {
-      this.moving = !!t;
-      drawScene(this.art, this.base, this.f, this.ctx, t);
+      drawScene(this.art, this.field, this.f, this.ctx, t);
     }
     toggle(open = this.book.hidden) {
       const { t, state } = this.ctx;
+      const focusInBook = this.book.contains(document.activeElement);
+      if (open)
+        this.guideReturn = this.root.contains(document.activeElement)
+          ? document.activeElement
+          : this.guide;
       this.guide.setAttribute('aria-expanded', String(open));
       this.book.hidden = !open;
       this.land.inert = open;
       this.guide.inert = open;
+      this.sync();
       if (!open) {
-        if (this.book.contains(document.activeElement)) this.guide.focus({ preventScroll: true });
+        if (focusInBook) this.guideReturn.focus({ preventScroll: true });
         return;
       }
       const text = [
@@ -747,7 +797,10 @@
         text.splice(
           -1,
           0,
-          t('花开四角 · 收获过 ' + this.f.bouquets + ' 回。', 'Crossblooms gathered · ' + this.f.bouquets),
+          t(
+            '花开四角 · 收获过 ' + this.f.bouquets + ' 回。',
+            'Crossblooms gathered · ' + this.f.bouquets,
+          ),
         );
       this.book.replaceChildren(head, ...text.map((str) => make('p', '', str)));
       const done = make('button', 'bf-close', t('回田里', 'Back to the fields'));
@@ -772,7 +825,9 @@
         this.commit();
       } else if (ripe(bed)) this.harvest([i]);
       else if (weather(f.day) === 1)
-        this.render(t('雨水已浇透了田，点下一日便好。', 'Rain watered the whole field. Choose Next day.'));
+        this.render(
+          t('雨水已浇透了田，点下一日便好。', 'Rain watered the whole field. Choose Next day.'),
+        );
       else if (bed.wet || this.pours()) {
         bed.wet = !bed.wet;
         this.commit(bed.wet ? this.growth(i) : '');
@@ -806,13 +861,17 @@
         f.seed = action;
         this.commit(
           f.plots.some((b) => !b)
-            ? t('点空地播种，两种苗挨着长得快。', 'Tap an empty bed. Neighbors of different kinds grow faster.')
+            ? t(
+                '点空地播种，两种苗挨着长得快。',
+                'Tap an empty bed. Neighbors of different kinds grow faster.',
+              )
             : '',
         );
       } else if (action === 'water') {
         if (weather(f.day) === 1) return;
         const slots = this.thirsty().sort(
-          (i, j) => f.plots[j].age + boost(f.plots, j, f.day) - (f.plots[i].age + boost(f.plots, i, f.day)),
+          (i, j) =>
+            f.plots[j].age + boost(f.plots, j, f.day) - (f.plots[i].age + boost(f.plots, i, f.day)),
         );
         if (!this.pours() || !slots.length)
           f.plots.forEach((b) => {
@@ -888,13 +947,16 @@
         raining = w === 1;
       const day = t(seasonName + ' · 第 ' + f.day + ' 日', seasonName + ' · Day ' + f.day);
       this.date.textContent = day;
-      this.forecast.replaceChildren(
-        badge(w),
-        t(...skies[w]),
-        make('span', '', '›'),
-        badge((w + 1) % 3),
-        t(...skies[(w + 1) % 3]),
-      );
+      if (this.weather !== w) {
+        this.weather = w;
+        this.forecast.replaceChildren(
+          badge(w),
+          t(...skies[w]),
+          make('span', '', '›'),
+          badge((w + 1) % 3),
+          t(...skies[(w + 1) % 3]),
+        );
+      }
       this.forecast.title = t('今日和明日天色', 'Today and tomorrow');
       const sky = this.ctx.sky();
       const key = [season(f.day), w, sky, state.built.mill].join('.');
@@ -902,7 +964,18 @@
         this.base = landscape(f.day, sky, state.built.mill);
         this.key = key;
       }
-      this.draw(this.ctx.motion() ? performance.now() / 1000 : 0);
+      const bloom = f.rare ? new Set() : rareBloom(f.plots);
+      // Repaint soil and crops on edits only. The ambient frames reuse the resulting bitmap.
+      const fieldKey = [key, f.rare, ...f.plots.map((b) => b && b.kind + b.age + b.wet)].join('/');
+      if (this.fieldKey !== fieldKey) {
+        this.fieldKey = fieldKey;
+        const brush = this.field.getContext('2d');
+        brush.drawImage(this.base, 0, 0);
+        if (!state.built.mill) paintMill(brush, 0, false);
+        for (let i = 0; i < 8; i++) paintPlot(brush, i, f.plots[i], raining, bloom.has(i));
+        this.draw(this.ctx.motion() ? performance.now() / 1000 : 0);
+      }
+      const focus = document.activeElement;
       const b = this.buttons,
         num = f.plots.filter(ripe).length,
         water = this.pours(),
@@ -921,7 +994,7 @@
       b.pick.disabled = !num;
       b.pick.lastChild.textContent = t('收获', 'Pick') + (num ? ' ' + num : '');
       b.next.lastChild.textContent = t('下一日 ›', 'Next day ›');
-      const rare = !f.rare && rareBloom(f.plots).size;
+      const rare = bloom.size;
       for (const [i, bed] of f.plots.entries()) {
         const tile = this.beds[i];
         const desc = !bed
@@ -964,16 +1037,27 @@
                   'Rain waters every bed. Fill any empty ones, then choose Next day.',
                 )
               : water < 4
-                ? t('带水滴的苗明天就会长高。点下一日吧。', 'Watered sprouts will grow. Choose Next day.')
+                ? t(
+                    '带水滴的苗明天就会长高。点下一日吧。',
+                    'Watered sprouts will grow. Choose Next day.',
+                  )
                 : t(
                     '按浇水，或点苗分配四瓢水。今天' + item(w === 0 ? 'berry' : 'flax') + '多长一格。',
-                    'Water up to four beds. ' + item(w === 0 ? 'berry' : 'flax') + ' gains one extra pip today.',
+                    'Water up to four beds. ' +
+                      item(w === 0 ? 'berry' : 'flax') +
+                      ' gains one extra pip today.',
                   );
       this.message.textContent = text || status;
+      if ((focus === b.pick || focus === b.water) && focus.disabled) {
+        (sown ? b.next : b[f.seed]).focus({ preventScroll: true });
+      }
     }
     destroy() {
       this.alive = false;
       clearInterval(this.timer);
+      this.visibility.disconnect();
+      this.dialogs.disconnect();
+      this.controller.abort();
       document.removeEventListener('keydown', this.keys, true);
       this.root.onclick = null;
       this.root.remove();

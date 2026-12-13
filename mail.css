@@ -132,7 +132,12 @@
 }
 .mail-station .mail-filter:active {
   box-shadow: inset 0 3px #875b332b;
-  transform: translateY(3px);
+}
+.mail-station .mail-filter:focus-visible {
+  outline-offset: 1px;
+}
+.mail-station .mail-filter:focus-visible:not([aria-pressed='true']) {
+  background: #fff0be;
 }
 .mail-count {
   font: 400 25px/1 var(--mail-pixel);
@@ -225,6 +230,7 @@
 }
 .mail-station .mail-letter:focus-visible {
   outline-offset: -4px;
+  background: #fff0be;
 }
 .mail-hour {
   font: 400 25px/1 var(--mail-pixel);
@@ -244,6 +250,21 @@
   color: var(--mail-type);
   text-align: center;
   font: 400 16px/1.2 var(--mail-game);
+  box-shadow: inset 0 -2px #14243e1e;
+  clip-path: polygon(
+    0 3px,
+    3px 3px,
+    3px 0,
+    calc(100% - 3px) 0,
+    calc(100% - 3px) 3px,
+    100% 3px,
+    100% calc(100% - 3px),
+    calc(100% - 3px) calc(100% - 3px),
+    calc(100% - 3px) 100%,
+    3px 100%,
+    3px calc(100% - 3px),
+    0 calc(100% - 3px)
+  );
 }
 .mail-thread {
   gap: 10px;
@@ -296,12 +317,22 @@
     17% 17%
   );
 }
+@media (prefers-reduced-motion: no-preference) {
+  :root:not(.still) .mail-filter:active {
+    transform: translateY(3px);
+  }
+}
+@media (prefers-reduced-motion: no-preference) and (hover: hover) and (pointer: fine) {
+  :root:not(.still) .mail-letter .mail-art {
+    transition: transform 120ms steps(2);
+  }
+  :root:not(.still) .mail-letter:hover .mail-art {
+    transform: translateY(-2px);
+  }
+}
 @media (hover: hover) {
   .mail-station .mail-letter:hover {
     background: #fff0be;
-  }
-  .mail-letter:hover .mail-flag .mail-art {
-    transform: translateY(-2px);
   }
   .mail-letter:hover .mail-open {
     color: var(--mail-ink);
@@ -309,6 +340,10 @@
   .mail-station .mail-filter:hover:not([aria-pressed='true']) {
     background: #fff0be;
   }
+}
+.mail-station .mail-letter:active {
+  background: #ffe08b;
+  box-shadow: inset 0 3px #875b332b;
 }
 @container mail (max-width:760px) {
   .mail-station .mail-filter {
@@ -432,8 +467,8 @@
   }
 }
 @container mail (max-width:370px) {
-  .mail-station .mail-filter {
-    font-size: 16px;
+  .mail-station .mail-filter:lang(en) {
+    font-size: 15px;
   }
   .mail-filters {
     gap: 5px;

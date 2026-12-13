@@ -226,13 +226,18 @@
 }
 .pf .st-link {
   position: absolute;
-  top: 7px;
+  top: 3px;
   right: 5px;
   display: flex;
   align-items: center;
   justify-content: center;
   width: 46px;
-  height: 35px;
+  height: 44px;
+  /* Keep the touch target large while the ink stays clear of the corner
+     notches above and both status stamps below. */
+  border: solid transparent;
+  border-width: 5px 3px;
+  background-clip: padding-box;
   gap: 3px;
   font-size: 19px;
   color: #345369;
@@ -241,37 +246,47 @@
   font-size: 10px;
 }
 .pf .st-link:focus-visible {
-  outline-offset: -4px;
+  outline-offset: -5px;
+  background-color: #ceecff;
+  color: var(--st-ink);
 }
 .pf .st-face:focus-visible {
-  outline-offset: 1px;
+  outline-offset: 2px;
 }
 .st-card:focus-within {
   z-index: 1;
 }
 @media (hover: hover) and (pointer: fine) {
-  .st-card:has(.st-face:hover):after {
+  .st-card:has(button.st-face:hover):after {
     background: #fff2bd;
     box-shadow: inset 0 -4px #f4c967;
   }
-  .st-card:has(.st-link:hover) .st-link {
+  .pf .st-link:hover {
     color: var(--st-paper);
-    background: var(--st-ink);
+    background-color: var(--st-ink);
   }
 }
 @media (prefers-reduced-motion: no-preference) and (hover: hover) and (pointer: fine) {
-  .st-face .st-pixel {
+  :root:not(.still) .st-face .st-pixel {
     transition: transform 0.15s steps(3);
   }
-  button.st-face:hover .st-tile .st-pixel {
+  :root:not(.still) button.st-face:hover .st-tile .st-pixel {
     transform: translateY(-3px);
   }
-  button.st-face:active .st-tile .st-pixel {
+  :root:not(.still) button.st-face:active .st-tile .st-pixel {
     transform: translateY(2px);
   }
 }
 .st-card:has(.st-face:focus-visible):after {
   background: #fff0af;
+}
+.st-card:has(button.st-face:active):after {
+  background: #ffe393;
+  box-shadow: inset 0 4px #ddaa46;
+}
+.pf .st-link:active {
+  background-color: var(--st-ink);
+  color: var(--st-paper);
 }
 .st-note {
   display: flex;
@@ -318,6 +333,7 @@
 .st-note .st-pr,
 .st-note .st-source {
   padding: 5px 9px;
+  min-height: 37px;
   border: 2px solid var(--st-ink);
   box-shadow: 0 2px var(--st-ink);
   justify-content: center;
@@ -338,11 +354,25 @@
 .st-note .arrow {
   font-size: 11px;
 }
-.st-note a:hover {
+.st-note :is(a:hover, a:focus-visible) {
   background: #ffec94;
 }
+.st-note a:focus-visible {
+  outline: 3px solid #0a71d2;
+  outline-offset: 2px;
+}
 .st-note a:active {
-  transform: translateY(2px);
+  box-shadow: inset 0 3px #14243e36;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not(.still) .st-note a:active {
+    transform: translateY(2px);
+  }
+}
+@media (pointer: coarse) {
+  .st-note .st-pr {
+    min-height: 44px;
+  }
 }
 @container (max-width:893px) {
   .pf .st-grid {
@@ -373,8 +403,10 @@
     gap: 3px;
   }
   .st-face .st-seal {
-    font-size: 13px;
     padding-inline: 5px;
+  }
+  .st-status:has(> :nth-child(3)) .st-seal:lang(en) {
+    font-size: 13px;
   }
 }
 @container stamp (max-width:350px) {

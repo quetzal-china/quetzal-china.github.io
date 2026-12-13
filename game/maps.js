@@ -177,3 +177,13 @@ window.Isles = {
     ],
   },
 };
+
+// The landing page can name an island without initializing the full chart.
+window.IslandLabels = {
+  harbor: ['风铃港', 'Bellport'],
+  grove: ['回声林', 'Echo Grove'],
+  ruins: ['潮汐遗迹', 'Tidal Ruins'],
+  summit: ['星落峰', 'Starfall Peak'],
+  beacon: ['灯塔之心', 'Beacon Core'],
+  voyage: ['逐星海', 'Starwake Sea'],
+};
