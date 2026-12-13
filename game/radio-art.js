@@ -275,131 +275,13 @@
     for (let y = 133; y < 180; y += 11) p(g, '#51273aa8', 0, y, 320, 1);
   }
 
-  function bird(g) {
-    // Headphones sit behind the far side of the crown.
-    const teal = '#006777',
-      mid = '#00b492',
-      bright = '#32e6aa',
-      jade = '#a0efac';
-    oval(g, ink, 91, 90, 34, 33);
-    oval(g, '#54364c', 91, 90, 32, 31);
-    oval(g, amber, 91, 90, 31, 30);
-    g.globalCompositeOperation = 'destination-out';
-    oval(g, ink, 91, 91, 29, 28);
-    p(g, ink, 56, 82, 72, 45);
-    g.globalCompositeOperation = 'source-over';
-    // The far earpad disappears behind the head.
-    oval(g, ink, 116, 84, 7, 8);
-    oval(g, '#c35734', 118, 83, 4, 7);
-    for (const [x, y] of [
-      [54, 143],
-      [63, 145],
-    ]) {
-      line(g, ink, x, y, 76, 132, 5);
-      line(g, teal, x + 1, y + 1, 77, 133, 3);
-      line(g, bright, x + 2, y + 1, 78, 133);
-    }
-    for (const x of [90, 102]) {
-      p(g, ink, x, 141, 10, 6);
-      p(g, amber, x + 2, 142, 7, 4);
-      p(g, gold, x + 6, 144, 3);
-    }
-    oval(g, ink, 92, 128, 24, 18);
-    oval(g, teal, 92, 128, 22, 17);
-    oval(g, mid, 95, 126, 20, 16);
-    oval(g, '#e28950', 102, 128, 14, 16);
-    oval(g, '#fff1bc', 103, 126, 13, 15);
-    // Ruby scarf and its shadow.
-    line(g, ink, 83, 112, 62, 124, 9);
-    line(g, '#9e2742', 82, 112, 63, 125, 7);
-    line(g, '#ff5035', 80, 113, 63, 124, 3);
-    oval(g, ink, 95, 114, 23, 8);
-    oval(g, '#b32239', 95, 114, 22, 7);
-    oval(g, '#f34a2a', 92, 113, 24, 5);
-    p(g, '#ff9051', 101, 116, 10, 1);
-    oval(g, ink, 81, 117, 6);
-    oval(g, '#b22139', 81, 117, 5);
-    oval(g, '#f44428', 82, 115, 4, 3);
-    p(g, '#ff9459', 82, 113, 3);
-
-    oval(g, ink, 95, 89, 26, 24);
-    oval(g, teal, 95, 89, 24, 23);
-    oval(g, mid, 97, 87, 23, 21);
-    oval(g, bright, 100, 85, 20, 18);
-    oval(g, jade, 104, 83, 15, 15);
-    oval(g, bright, 99, 87, 19, 17);
-    oval(g, mid, 95, 90, 20, 17);
-    for (const [x, y, w] of [
-      [86, 75, 6],
-      [94, 71, 4],
-      [96, 75, 8],
-      [109, 75, 3],
-      [106, 78, 4],
-      [100, 81, 3],
-      [91, 79, 5],
-    ]) {
-      p(g, bright, x, y, w, 2);
-      p(g, jade, x + 1, y, w - 2);
-    }
-    for (const [x, y] of [
-      [89, 62],
-      [80, 67],
-      [74, 71],
-    ]) {
-      line(g, ink, x, y, x + 10, y + 6, 5);
-      line(g, bright, x + 1, y + 1, x + 10, y + 6, 3);
-      line(g, jade, x + 1, y + 1, x + 6, y + 4);
-    }
-    // Bright face and eye, with a tiny sun reflection.
-    oval(g, '#ffb875', 106, 100, 12, 11);
-    oval(g, '#fff0bb', 109, 99, 11, 10);
-    oval(g, '#fff6c9', 113, 95, 7, 10);
-    oval(g, '#ffe29e', 97, 100, 9, 7);
-    oval(g, '#fff6c9', 98, 99, 8, 6);
-    p(g, '#fa7954', 94, 98, 7, 2);
-    p(g, '#ff9470', 96, 100, 3, 1);
-    oval(g, ink, 107, 91, 5, 7);
-    p(g, ink, 106, 84, 7, 2);
-    oval(g, '#18475c', 107, 94, 3, 2);
-    p(g, '#19b5ad', 106, 95, 4, 1);
-    p(g, '#ffffff', 105, 86, 3, 3);
-    p(g, '#ffffff', 109, 90, 1, 1);
-    // Beak.
-    for (let i = 0; i < 9; i++) {
-      const w = round(13 - Math.abs(i - 4) * 2);
-      p(g, ink, 117, 91 + i, w);
-      if (i > 0 && i < 8) p(g, i <= 4 ? gold : '#ed7428', 118, 91 + i, w - 3);
-    }
-    p(g, cream, 120, 93, 4);
-    p(g, ink, 118, 96, 10);
-    // Deep navy leather pads, gilt brass covers, teal jewel.
-    oval(g, ink, 72, 92, 15, 16);
-    oval(g, '#543652', 72, 92, 13, 14);
-    oval(g, '#27233e', 70, 92, 12, 14);
-    oval(g, ink, 67, 92, 11, 12);
-    oval(g, '#ab5338', 67, 92, 10, 11);
-    oval(g, gold, 66, 91, 9, 10);
-    oval(g, amber, 66, 92, 9, 9);
-    oval(g, '#723337', 66, 92, 7, 8);
-    oval(g, ink, 66, 92, 6, 7);
-    p(g, '#50516c', 62, 88, 3, 2);
-    for (let y = -4; y <= 4; y++) {
-      const w = 3 - Math.floor(Math.abs(y) * 0.75);
-      p(g, bright, 66 - w, 92 + y, 1 + 2 * w);
-    }
-    p(g, cream, 65, 91, 2, 2);
-    p(g, ink, 58, 75, 8, 7);
-    p(g, amber, 59, 76, 6, 4);
-    p(g, gold, 59, 76, 2, 4);
-    // Wing resting on the console.
-    oval(g, ink, 83, 132, 13, 10);
-    oval(g, teal, 83, 132, 12, 8);
-    oval(g, mid, 85, 130, 10, 7);
-    p(g, bright, 87, 124, 5, 2);
-    for (let i = 0; i < 3; i++) {
-      line(g, teal, 82 + i * 4, 135, 86 + i * 4, 131);
-      p(g, bright, 83 + i * 4, 133, 2);
-    }
+  // Flat pixel silhouette sampled from the supplied 104 × 65 reference.
+  function hostSprite(g, x, y) {
+    const orange = '#f06f4f';
+    p(g, orange, x + 17, y, 70, 49);
+    p(g, orange, x, y + 18, 104, 16);
+    for (const leg of [17, 35, 60, 78]) p(g, orange, x + leg, y + 49, 9, 16);
+    for (const eye of [26, 70]) p(g, '#000000', x + eye, y + 9, 8, 8);
   }
 
   function dial(g, x, y, r = 5) {
@@ -492,28 +374,6 @@
     p(g, ink, 152, 100, 5, 3);
   }
 
-  function cable(g) {
-    const points = [
-      [65, 102],
-      [65, 109],
-      [61, 114],
-      [55, 117],
-      [51, 122],
-      [50, 130],
-      [52, 136],
-      [59, 140],
-      [70, 141],
-      [79, 143],
-      [83, 149],
-    ];
-    for (let i = 1; i < points.length; i++) {
-      line(g, ink, ...points[i - 1], ...points[i], 2);
-    }
-    p(g, amber, 65, 105, 2, 3);
-    p(g, '#82494d', 50, 125, 1, 5);
-    p(g, amber, 83, 146, 2, 2);
-  }
-
   function table(g) {
     // Twin vinyl decks.
     for (const x of [5, 224]) {
@@ -593,21 +453,16 @@
     p(g, gold, x - 10, y - 14, 14);
   }
 
-  let room, host, desk;
+  let room, desk;
   function init() {
     const a = layer(),
-      b = layer(),
       c = layer();
     view(a);
     studio(a);
-    // Velveteen stool.
-    oval(a, ink, 82, 122, 33, 19);
-    oval(a, '#8b2b47', 82, 122, 31, 17);
-    oval(a, '#c04b3d', 79, 119, 26, 14);
-    oval(a, '#852c43', 77, 121, 23, 12);
     plant(a, 23, 138);
     plant(a, 301, 134);
-    bird(b);
+    oval(a, '#492038a8', 80, 140, 39, 4);
+    p(a, '#6b2e4075', 47, 139, 69, 2);
     radio(c);
     microphone(c);
     // A little steaming mug beside the tuner.
@@ -627,7 +482,6 @@
     oval(c, wood, 291, 130, 8, 1);
     table(c);
     room = a.canvas;
-    host = b.canvas;
     desk = c.canvas;
   }
 
@@ -648,16 +502,7 @@
       p(g, j % 3 ? cream : gold, x + 2 * Math.sin(j + t * 2), y, 2 + Math.sin(t * 3 + j));
     }
     glow(g, gold, 223, 34, 8 + round(sway * 3));
-    const dy = round(sway * 0.77);
-    g.drawImage(host, 0, dy);
-    cable(g);
-    if (t % 5.3 > 5.12) {
-      oval(g, '#fff6c9', 107, 91 + dy, 6, 8);
-      p(g, '#fff6c9', 109, 84 + dy, 5, 3);
-      p(g, ink, 103, 92 + dy, 9, 2);
-      p(g, ink, 102, 91 + dy, 2, 2);
-      p(g, ink, 111, 91 + dy, 2, 2);
-    }
+    hostSprite(g, 28, 74 + round(sway * 0.85));
     g.drawImage(desk, 0, 0);
     for (const x of [43, 262]) {
       const angle = t * 3.5 + x;
@@ -682,11 +527,20 @@
     for (let i = 0; i < 21; i++) {
       const x = ((i * 193) % 296) + 11 + Math.sin(t + i) * 2;
       const y = 27 + ((i * 7 + 1.8 * t) % 116);
-      if (x > 76 && x < 140 && y > 67) continue;
+      if (x > 23 && x < 140 && y > 67) continue;
       g.globalAlpha = 0.34 + Math.sin(t + i) * 0.33;
       p(g, cream, x, y, i % 6 ? 1 : 2);
     }
     g.restore();
   }
-  window.RadioArt = { draw };
+  function badge() {
+    const icon = document.createElement('canvas');
+    icon.width = 104;
+    icon.height = 65;
+    icon.className = 'radio-badge';
+    icon.setAttribute('aria-hidden', 'true');
+    hostSprite(icon.getContext('2d'), 0, 0);
+    return icon;
+  }
+  window.RadioArt = { draw, badge };
 })();

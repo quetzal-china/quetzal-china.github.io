@@ -126,22 +126,24 @@
     $('.listen').setAttribute('aria-pressed', music);
     label($('.listen'), music ? t('暂停音乐', 'Pause music') : t('播放音乐', 'Play music'));
   }
-  async function sound(on) {
+  async function sound(on, immediate = false) {
     music = on;
     syncMusic();
     const request = ++rev;
     if (!on) {
-      airwaves.stop();
-      return;
+      airwaves.stop(immediate);
+      return false;
     }
     try {
       await airwaves.play(track);
+      return request === rev && music;
     } catch {
       if (request === rev) {
         music = false;
         syncMusic();
         toast(t('此浏览器无法播放音乐', 'Audio unavailable'));
       }
+      return false;
     }
   }
   function cycle() {
@@ -484,7 +486,13 @@
       write('options', config);
       translate();
     },
-    radio: () => openIslandRadio(() => sound(false)),
+    radio: () =>
+      openIslandRadio({
+        set: (on) => sound(on, true),
+        playing: () => music,
+        title: () => tracks[track],
+        prepare: () => airwaves.prepare(),
+      }),
     music: () => sound(!music),
     next() {
       track = (track + 1) % 3;
