@@ -14,18 +14,18 @@
   <link rel="icon" href="assets/quetzal.svg" type="image/svg+xml">
   <link rel="preload" as="image" href="assets/art/day.webp">
   <!-- entry -->
-  <link rel="stylesheet" href="assets/entry.css?v=0f249e3d0e3c160d">
+  <link rel="stylesheet" href="assets/entry.css?v=d144f35fc75fe5cf">
   <script defer src="works.js"></script>
   <script defer src="content.js"></script>
-  <script defer src="assets/entry.js?v=8fd12a068b765069"></script>
+  <script defer src="assets/entry.js?v=cd06665291bcc6b2"></script>
   <!-- /entry -->
 </head>
 <body>
   <div class="island-page">
     <div class="seascape">
       <img width="1672" height="941" class="sky sky-day" src="assets/art/day.webp" fetchpriority="high" alt="">
-      <img width="1672" height="941" class="sky sky-sunset" data-src="assets/art/sunset.webp" alt="">
-      <img width="1672" height="941" class="sky sky-night" data-src="assets/art/night.webp" alt="">
+      <img width="1672" height="941" class="sky sky-sunset" src="assets/art/sunset.webp" fetchpriority="low" alt="">
+      <img width="1672" height="941" class="sky sky-night" src="assets/art/night.webp" fetchpriority="low" alt="">
       <div class="breeze" aria-hidden="true"></div>
       <button class="place lamp" data-action="atlas" data-title="群岛地图|Island map"><span>!</span></button>
       <button class="place skiff" data-action="sail" data-title="小船 · 逐星海|Sail the Starwake Sea"></button>
@@ -39,7 +39,7 @@
       <button class="brand" data-action="bird" data-title="认识信使阿翎|Meet Quill"><i data-icon="bird"></i><span></span></button>
       <nav class="frame nav" aria-label="主菜单">
         <button data-action="home" class="selected" data-title="主页 · 隐藏菜单欣赏海景|Home · Hide menu to view the coast"><i data-icon="house"></i><span data-en="Home">首页</span></button>
-        <!-- Optional modules and game shortcuts are added by site.js. -->
+        <!-- site.js fills in the configured pages and game shortcuts. -->
       </nav>
       <div class="options">
         <button class="frame square lang" data-action="language" data-title="切换至英文|Switch to Chinese">EN</button>

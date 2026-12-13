@@ -92,6 +92,8 @@
     const tally = () => progress(game);
     let venue,
       view,
+      arrival,
+      harborTime = 0,
       revision = 0,
       closed = false;
     for (const key of keys) {
@@ -170,7 +172,13 @@
       const text = el(
         'p',
         '',
-        t(...(state.festival.won ? BayStory.ending : state.built.lantern ? BayStory.festival : BayStory.intro)),
+        t(
+          ...(state.festival.won
+            ? BayStory.ending
+            : state.built.lantern
+              ? BayStory.festival
+              : BayStory.intro),
+        ),
       );
       const visits = [...BayStory.visits];
       let i = 0;
@@ -204,9 +212,11 @@
         else if (next !== 'home') toast(title(next));
         return;
       }
-      if (next !== 'home' && !IslandFeatures.ensure(next, () => go(next, opts))) return;
       const was = venue;
       const cycle = ++revision;
+      // Keep the walkers and mill at their last phase when returning to town.
+      if (was === 'home') harborTime = view.time;
+      arrival?.cancel();
       view?.destroy?.();
       venue = next;
       view = null;
@@ -228,7 +238,7 @@
         icon: glyph,
         costs,
         plans,
-        options: opts,
+        options: venue === 'home' ? { harborTime } : opts,
         sky: () => document.documentElement.dataset.sky || 'day',
         active: () => cycle === revision && !closed && site.top() === dialog && !document.hidden,
         save: () => {
@@ -256,7 +266,7 @@
         const focus = venue === 'home' ? content.querySelector('[data-venue="' + was + '"]') : back;
         focus?.focus({ preventScroll: true });
         if (motion())
-          screen.animate(
+          arrival = screen.animate(
             [
               { opacity: 0.5, transform: 'translateY(4px)' },
               { opacity: 1, transform: 'none' },
@@ -270,6 +280,11 @@
     dialog.el.addEventListener(
       'keydown',
       (e) => {
+        // Holding Enter after the focus change must not immediately press Back.
+        if (e.repeat && e.key === 'Enter' && e.target === back) {
+          e.preventDefault();
+          return;
+        }
         if (e.key !== 'Escape' || e.isComposing || site.top() !== dialog) return;
         e.preventDefault();
         e.stopPropagation();
@@ -290,10 +305,15 @@
       },
       true,
     );
-    dialog.pause = (paused) => view?.pause?.(paused);
+    dialog.pause = (paused) => {
+      if (paused && arrival?.playState === 'running') arrival.pause();
+      else if (!paused && arrival?.playState === 'paused') arrival.play();
+      view?.pause?.(paused);
+    };
     dialog.destroy = () => {
       closed = true;
       revision++;
+      arrival?.cancel();
       view?.destroy?.();
       persist();
     };

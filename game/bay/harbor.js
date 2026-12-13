@@ -1144,7 +1144,7 @@
   class BayHarbor {
     constructor(container, game) {
       this.game = game;
-      this.time = 0;
+      this.time = game.options?.harborTime ?? 0;
       this.splashes = [];
       this.visible = true;
       this.paused = false;
@@ -1286,7 +1286,6 @@
       this.syncAnimation();
     }
     syncAnimation() {
-      clearTimeout(this.delay);
       cancelAnimationFrame(this.frame);
       this.frame = null;
       this.suspended =
@@ -1294,8 +1293,7 @@
       this.moving = !this.suspended && !this.reduced.matches && this.game.motion();
       this.root.classList.toggle('bh-still', !this.moving);
       if (this.suspended) return;
-      this.previous = performance.now();
-      this.wake = this.previous + 4000;
+      this.previous = null;
       this.resize();
       if (!this.hero) return;
       if (!this.moving) {
@@ -1309,24 +1307,24 @@
     }
     requestPaint() {
       if (!this.moving || this.frame != null) return;
-      clearTimeout(this.delay);
       this.frame = requestAnimationFrame((now) => {
         this.frame = null;
         if (!this.game.active() || document.hidden || !this.game.motion()) return this.syncAnimation();
-        // A newly mounted scene can be constructed after the frame timestamp.
-        const dt = Math.max(0, Math.min(0.16, (now - this.previous) * 0.001));
+        // The town runs at display cadence. Never count the time spent
+        // behind another panel towards a resident's walk or Quill's flight.
+        const dt = Math.min(0.09, (now - (this.previous ?? now)) * 0.001);
         this.previous = now;
         this.time += dt;
         const hero = this.hero;
         const dx = hero.tx - hero.x,
           dy = hero.ty - hero.y;
         hero.hovering = Math.hypot(dx, dy) > 1;
-        const alpha = Math.min(1, dt * 8);
+        // Match the original approach speed independently of refresh rate.
+        const alpha = 1 - Math.exp(-10.2 * dt);
         hero.x += dx * alpha;
         hero.y += dy * alpha;
         paint(this);
-        const active = hero.hovering || this.splashes.length || now < this.wake;
-        this.delay = setTimeout(() => this.requestPaint(), active ? 40 : 105);
+        this.requestPaint();
       });
     }
     fly(x, y) {
@@ -1340,7 +1338,6 @@
         hero.hovering = false;
         paint(this);
       } else {
-        this.wake = performance.now() + 3000;
         this.requestPaint();
       }
     }
@@ -1357,6 +1354,8 @@
         W = Math.round((width / height) * H);
       this.root.style.height = height + 'px';
       this.root.classList.toggle('bh-portrait', compact);
+      this.root.style.setProperty('--bh-unit', height / H + 'px');
+      if (this.town?.W === W && this.town.H === H) return;
       const { built } = this.game.state;
       const key = [W, H, compact, built.mill, built.arch, built.lantern, built.bridge].join(',');
       if (cachedTown?.key !== key) cachedTown = { key, art: town(W, H, compact, { ...built }) };
@@ -1370,7 +1369,6 @@
         Y = y + (focused ? 6 : 10);
       this.hero = { x: X, y: Y, tx: X, ty: Y };
       this.splashes.length = 0;
-      this.root.style.setProperty('--bh-unit', height / H + 'px');
       for (const [id, button] of Object.entries(this.buttons)) {
         const [X, Y] = this.town.anchors[id];
         button.style.left = (X / W) * 100 + '%';

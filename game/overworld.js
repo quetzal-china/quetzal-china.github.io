@@ -4,8 +4,7 @@
   const W = 32,
     H = 18,
     SIZE = 16;
-  const STEP_FRAME = 1000 / 60; // Keep walking smooth even on high-refresh displays.
-  const AMBIENT_FRAME = 1000 / 12; // Water and idle sprites use discrete 6–12 Hz poses.
+  const MAX_STEP_CARRY = 1000 / 60;
   const xy = (n) => n * SIZE + SIZE / 2;
   const key = (x, y) => y * W + x;
   const directions = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1] };
@@ -186,11 +185,10 @@
         if (!this.active()) return;
         const motion = this.hooks.motion?.() !== false;
         const moving = this.move;
-        // Keep the phase across refresh intervals (including 90 and 144 Hz panels).
-        if (motion && moving && time + 0.5 < this.nextTick) return this.queue();
-        const due = this.nextTick ?? time;
-        this.nextTick = (moving && time - due < STEP_FRAME ? due : time) + STEP_FRAME;
-        const dt = Math.max(0, time - (this.lastFrame ?? time));
+        // Use the display clock continuously. A long browser stall must not jump
+        // the hero across the screen. Reduced motion uses timed whole-tile steps.
+        const elapsed = Math.max(0, time - (this.lastFrame ?? time));
+        const dt = motion ? Math.min(60, elapsed) : elapsed;
         this.lastFrame = time;
         this.clock += dt;
         this.inFrame = true;
@@ -200,7 +198,7 @@
         if (!this.active()) return;
         if (moving && this.move && this.move !== moving) {
           // Carry fractional frame time across tile boundaries, never a backlog after a stall.
-          this.move.elapsed = Math.min(STEP_FRAME, Math.max(0, moving.elapsed - moving.duration));
+          this.move.elapsed = Math.min(MAX_STEP_CARRY, Math.max(0, moving.elapsed - moving.duration));
         }
         if (motion || !moving || this.move !== moving || this.lastMotion !== motion) this.paint();
         this.schedule();
@@ -212,9 +210,9 @@
     stopFrames() {
       if (this.raf != null) cancelAnimationFrame(this.raf);
       clearTimeout(this.timer);
-      this.raf = this.timer = this.nextTick = this.lastFrame = null;
+      this.raf = this.timer = this.lastFrame = null;
     }
-    // Input preempts the idle timer. Coalesce consecutive events into the next browser frame.
+    // Coalesce input into the next frame, interrupting any reduced-motion delay.
     queue(delay = 0) {
       if (!this.active() || this.inFrame || this.raf != null) return;
       clearTimeout(this.timer);
@@ -224,11 +222,11 @@
     }
     schedule() {
       if (!this.active()) return;
-      if (this.move) {
-        // Without interpolation only the *completion* of a step changes the image.
-        this.queue(this.lastMotion ? 0 : this.move.duration - this.move.elapsed - 6);
-      } else if (this.pending || this.route || this.held || this.pressed.size) this.queue();
-      else if (this.lastMotion) this.queue(AMBIENT_FRAME - 8);
+      // Use the same native rAF cadence for idle scenery, input and movement.
+      // Only a player who opts out of motion can sleep between discrete updates.
+      if (this.lastMotion) this.queue();
+      else if (this.move) this.queue(this.move.duration - this.move.elapsed - 6);
+      else if (this.pending || this.route || this.held || this.pressed.size) this.queue();
       else if (this.pulse && this.clock - this.pulse.time < 320) {
         this.queue(320 - (this.clock - this.pulse.time));
       }
@@ -323,7 +321,9 @@
     }
     refresh() {
       this.clearInput();
-      this.stopFrames();
+      // A portal can swap maps in the middle of advance(). Keep the current
+      // clock there so the first frame in the new area isn't repeated.
+      if (!this.inFrame) this.stopFrames();
       this.move = this.pulse = this.dust = this.pickupFlash = null;
       this.area = window.Isles[this.s.area];
       this.finds = this.hooks.secrets?.(this.area.id) || [];

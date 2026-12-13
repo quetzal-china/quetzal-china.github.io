@@ -37,7 +37,6 @@
     for (const d of stack) d.pause?.(d !== top() || document.hidden);
   }
   function open(title, glyph, size = 'small') {
-    IslandFeatures.cancel();
     const before = top();
     before?.pause?.(true);
     const el = document.createElement('dialog');
@@ -61,7 +60,6 @@
       title: $('h2', el),
       close() {
         if (top() !== d) return;
-        IslandFeatures.cancel();
         d.destroy?.();
         stack.pop();
         el.close();
@@ -164,28 +162,16 @@
       }, 45000);
   }
   let skyRequest = 0;
-  function warmSky(key) {
-    if (!skies.includes(key)) return;
-    const image = $('.sky-' + key);
-    if (image.dataset.src && !image.hasAttribute('src')) image.src = image.dataset.src;
-    return image;
-  }
-  for (const button of $$('button[data-sky]')) {
-    for (const event of ['pointerenter', 'focus'])
-      button.addEventListener(event, () => {
-        if (!navigator.connection?.saveData) warmSky(button.dataset.sky);
-      });
-  }
   async function sky(key) {
     if (!skies.includes(key)) return false;
     const request = ++skyRequest;
-    const image = warmSky(key);
+    const image = $('.sky-' + key);
     if (root.dataset.sky !== key) {
       try {
+        if (image.complete && !image.naturalWidth) image.src = image.getAttribute('src') || image.dataset.src;
         if (!image.complete || !image.naturalWidth) await image.decode();
       } catch {
         if (request !== skyRequest) return false;
-        if (image.dataset.src) image.removeAttribute('src');
         toast(t('天色载入失败，请重试。', 'Sky unavailable. Try again.'));
         cycle();
         return false;
@@ -301,7 +287,12 @@
       title.style.fontSize = (parseFloat(getComputedStyle(title).fontSize) * width) / title.offsetWidth + 'px';
     }
   }
-  document.fonts.ready.then(fitHeading);
+  // Measure after the pixel fonts arrive, including on a cache-cold first visit.
+  function reveal() {
+    fitHeading();
+    root.classList.add('ready');
+  }
+  document.fonts.load('16px Manrope').catch(() => {});
   window.addEventListener('resize', fitHeading);
   function translate() {
     root.lang = t('zh-CN', 'en');
@@ -429,7 +420,7 @@
     }
   }
   function portfolio(page) {
-    if (!Content.modules.includes(page) || !IslandFeatures.ensure(page, () => portfolio(page))) return;
+    if (!Content.modules.includes(page)) return;
     const d = open(Content.label(page, config.lang), symbols[page], 'folio folio-' + page);
     renderPortfolio(d.body, page, config.lang, {
       story: (title, story) => {
@@ -525,7 +516,6 @@
       translate();
     },
     radio: () => {
-      if (!IslandFeatures.ensure('radio', actions.radio)) return;
       openIslandRadio({
         set: (on) => sound(on, true),
         playing: () => music,
@@ -557,6 +547,13 @@
   window.PointerArt?.enable(config.pointer !== false);
   root.classList.toggle('still', !config.motion);
   translate();
+  // Never expose an empty title or a partially built menu. A failed font
+  // request must not prevent access to the controls.
+  const fallback = setTimeout(reveal, 500);
+  Promise.allSettled([document.fonts.load('24px Jersey'), document.fonts.load('18px Fusion')]).then(() => {
+    clearTimeout(fallback);
+    reveal();
+  });
   ambient();
   cycle();
 })();

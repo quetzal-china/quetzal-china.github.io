@@ -52,9 +52,9 @@
 ### 维护入口与玩法
 
 - 名片和作品数据独立加载。改 `content.js` 或 `works.js` 后刷新即可。更新分享标题和摘要见 [内容配置](CONTENT.md)。
-- `features.js` 列出按需加载的本地脚本和样式。新增可选面板时，登记资源，并在入口调用 `IslandFeatures.ensure`。同一个文件只请求一次，加载失败可以重试。可参考 `game/play.js` 的 `courier` 入口。指向按钮或聚焦时只预取本站文件，直播需要主动选择收听。
+- 所有站内界面和三张天色底图随首页加载。新增玩法时按依赖顺序登记在 `tools/pack-site.cjs` 的脚本和样式列表中。导航和游戏按钮不应触发额外脚本、样式或字体下载。只有主动收听直播才会连接 YouTube。
 - 入口和玩法源码变更后，运行 `node tools/pack-site.cjs`，再用 `node tools/pack-site.cjs --check` 确认发布文件与源码一致。打包器只用 Node.js 内置模块，生成的 `assets/entry.js` 与 `assets/entry.css` 随仓库发布。不要手改这两个文件。
-- 常用像素字形在 `assets/fonts/islands-ui.woff2`。改动界面文案后可用 `tools/subset-font.py` 刷新子集。未收录的中文会回退到完整字体。工具说明与依赖版本写在脚本开头。
+- 常用像素字形在 `assets/fonts/islands-ui.woff2`。改动界面文案后运行 `python tools/subset-font.py --check` 检查覆盖范围。若缺字，先运行 `python tools/subset-font.py`，随后重新打包。未收录的中文会回退到完整字体。工具说明与依赖版本写在脚本开头。
 - 存档沿用浏览器中的 `quetzal.save1`。增加持久字段时同步更新 `game/save.js` 的校验和 `tools/verify-save.cjs` 的旧档测试。
 
 | 文件 | 内容 |
@@ -82,5 +82,7 @@ node tools/verify-content.cjs
 node tools/verify-maps.cjs
 node tools/verify-save.cjs
 ```
+
+在已安装 `playwright-core` 和 Edge 的开发环境里，运行 `node tools/verify-interaction.cjs` 可检查首次点击。脚本在独立浏览器会话中等待首页加载，随后断开该会话的网络，确认桌面和模拟触屏首次打开面板、切换天色时不再请求资源。发布后加 `--published` 可核对公开站点。
 
 首页三张海岸底图以及通用模板的备用封面由 AI 辅助生成。地图、角色、界面、作品图标和动画用 HTML、CSS、SVG 与 Canvas 绘制。中文游戏界面使用缝合像素字体 Fusion Pixel，英文标题和数字使用 Jersey 10。字体及其许可见 [assets/fonts](assets/fonts)。
