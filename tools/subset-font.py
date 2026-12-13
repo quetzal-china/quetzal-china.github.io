@@ -2,11 +2,13 @@
 
 Run with Python 3.10+ after editing UI copy. No site scripts are executed.
     python -m pip install fonttools==4.69.1 brotli==1.2.1
+    python tools/subset-font.py --check
     python tools/subset-font.py
 
 Both versions use the original license and notices under assets/fonts/fusion/.
 """
 
+import argparse
 import re
 from html import unescape
 from io import BytesIO
@@ -26,6 +28,8 @@ def ui_characters() -> set[int]:
     # printable ASCII and common punctuation for future menu labels.
     wanted = set(range(0x20, 0x7F))
     wanted.update(map(ord, "\u00a0\u3000。，、；：？！《》〈〉「」『』（）【】“”‘’·…—–｜～￥"))
+    # Intl.DateTimeFormat generates these characters at runtime in the mailbox.
+    wanted.update(map(ord, "年月日星期周一二三四五六天"))
     for ext in (".html", ".css", ".js"):
         paths = [*ROOT.glob("*" + ext), *(ROOT / "game").rglob("*" + ext)]
         for path in paths:
@@ -54,11 +58,26 @@ def rename(font: TTFont) -> None:
 
 
 def main() -> None:
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--check", action="store_true", help="Report missing UI characters without writing any files")
+    args = cli.parse_args()
+
     # Keep the source timestamp so regeneration with the same inputs is stable.
     original = TTFont(SOURCE, recalcTimestamp=False)
     available = set(original.getBestCmap())
     wanted = ui_characters()
     keep = available & wanted
+    if args.check:
+        # Read just the mapping. Checking coverage does not need to decode all
+        # outlines in the full font, which takes much longer than the check.
+        current = TTFont(TARGET).getBestCmap()
+        absent = sorted(keep.difference(current))
+        if absent:
+            codes = " ".join(f"U+{c:04X}" for c in absent)
+            raise SystemExit(f"{TARGET.name} needs rebuilding. Missing: {codes}. Run python tools/subset-font.py")
+        print(f"{TARGET.name} covers all {len(keep):,} UI characters available in the source font.")
+        return
+
     options = subset.Options()
     options.name_legacy = True
     options.name_languages = ["*"]

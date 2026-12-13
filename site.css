@@ -103,6 +103,10 @@ a:focus-visible,
   isolation: isolate;
   user-select: none;
 }
+/* Keep the coast visible while the title and menu are being typeset. */
+html:not(.ready) .island-page :is(.bar, .identity, .dock, .place, .ks-find) {
+  visibility: hidden;
+}
 .seascape {
   position: absolute;
   inset: 0;

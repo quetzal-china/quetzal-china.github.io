@@ -85,8 +85,8 @@ html[data-sky='night'] .island-page:not(.postcard) .ks-night {
   :root:not(.still) .ks-find .sky-pixels {
     transition: scale 0.18s ease;
   }
-  :root:not(.still) .ks-find:focus-visible canvas {
-    scale: 1.15;
+  :root:not(.still) .ks-find:is(:hover, :focus-visible) canvas {
+    scale: 1.25;
   }
 }
 .ks-find:not(.sky-saved)::after,
@@ -214,20 +214,20 @@ html[data-sky='night'] .island-page:not(.postcard) .ks-night {
 }
 @media (prefers-reduced-motion: no-preference) {
   :root:not(.still) .ks-day canvas {
-    animation: ks-bob 1.1s steps(5) 4 alternate;
+    animation: ks-bob 1.1s steps(5) infinite alternate;
   }
   :root:not(.still) .ks-sunset canvas {
-    animation: ks-float 2.1s steps(10) 2 alternate;
+    animation: ks-float 2.1s steps(10) infinite alternate;
   }
   :root:not(.still) .ks-night canvas {
-    animation: ks-twinkle 1.2s steps(6) 4 alternate;
+    animation: ks-twinkle 1.2s steps(6) infinite alternate;
   }
   :root:not(.still) .ks-find::after,
   :root:not(.still) .ks-postcard::after {
-    animation: ks-flash 1.8s steps(5) 2;
+    animation: ks-flash 1.8s steps(5) infinite;
   }
   :root:not(.still) .ks-stamp[aria-pressed='true'] canvas {
-    animation: ks-bob 0.85s steps(5) 4 alternate;
+    animation: ks-bob 0.85s steps(5) infinite alternate;
   }
 }
 

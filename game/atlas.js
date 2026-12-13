@@ -1007,19 +1007,28 @@
     }
     highlight(id) {
       this.hover = id;
-      this.wake = performance.now() + 3000;
       this.paint();
     }
     syncAnimation() {
-      clearTimeout(this.delay);
       cancelAnimationFrame(this.timer);
       this.timer = null;
       this.suspended = this.disposed || this.paused || !this.visible || document.hidden;
       this.running = !this.suspended && this.canAnimate();
+      // Pause existing marker and mail animations in place. Removing their
+      // classes here would restart them on return from every nested panel.
+      if (this.suspended) {
+        if (!this.disposed && !this.held) {
+          this.held = this.root.getAnimations({ subtree: true }).filter((a) => a.playState === 'running');
+          for (const animation of this.held) animation.pause();
+        }
+        return;
+      }
       this.root.classList.toggle('at-still', !this.running);
-      if (this.suspended) return;
-      this.previous = performance.now();
-      this.wake = this.previous + 4000;
+      if (this.running && this.held) {
+        for (const animation of this.held) if (animation.playState === 'paused') animation.play();
+      }
+      this.held = null;
+      this.previous = null;
       if (!this.running) {
         this.ripples.length = 0;
         this.advance(Infinity);
@@ -1032,18 +1041,18 @@
     // are left behind while a nested dialog or another tab covers the chart.
     requestPaint() {
       if (this.disposed || this.suspended || this.timer != null) return;
-      clearTimeout(this.delay);
       this.timer = requestAnimationFrame((now) => {
         this.timer = null;
         if (!this.running) return this.paint();
         if (!this.canAnimate() || document.hidden) return this.syncAnimation();
-        const dt = Math.max(0, Math.min(0.16, (now - this.previous) / 1000));
+        // Keep the chart on the display clock, including when the pointer
+        // rests. Reset the clock on resume so a hidden tab never jumps ahead.
+        const dt = Math.min(0.12, (now - (this.previous ?? now)) / 1000);
         this.previous = now;
         this.clock += dt;
         this.advance(dt * 130);
         this.paint();
-        const moving = this.waypoints?.length || this.ripples.length || now < this.wake;
-        this.delay = setTimeout(() => this.requestPaint(), moving ? 40 : 105);
+        this.requestPaint();
       });
     }
     position() {
@@ -1070,20 +1079,12 @@
         : Math.min(width * 0.00208, height * 0.00439);
       const W = Math.round(width / unit),
         H = Math.round(height / unit);
-      if (
-        this.centers &&
-        W === this.sea.width &&
-        H === this.sea.height &&
-        this.narrow === narrow &&
-        this.unit === unit
-      )
-        return;
-      const hidingShortcut = narrow && [this.compass, this.whale].includes(document.activeElement);
-      this.narrow = narrow;
-      this.unit = unit;
-      this.root.classList.toggle('at-compact', narrow);
       this.root.classList.toggle('at-tiny', width < 322);
       this.root.style.setProperty('--at-size', unit * 112 + 'px');
+      if (this.centers && W === this.sea.width && H === this.sea.height && this.narrow === narrow) return;
+      const hidingShortcut = narrow && [this.compass, this.whale].includes(document.activeElement);
+      this.narrow = narrow;
+      this.root.classList.toggle('at-compact', narrow);
       this.sea.width = W;
       this.sea.height = H;
       this.brush = brush(this.sea);
@@ -1107,6 +1108,8 @@
       }
       this.water = chartCache.water;
       this.courses = chartCache.courses;
+      this.routeLayer = sheet(W, H);
+      this.routeKey = null;
       this.navigate = chartCache.navigate;
       this.waypoints = [];
       this.ripples.length = 0;
@@ -1116,13 +1119,17 @@
         random(H),
         random(70),
       ]);
-      const [x, y] = this.centers[this.position()];
-      Object.assign(this.ship, { x: x + (x > W * 0.4 ? -52 : 52), y: y + 29 });
+      this.berth(this.destination || this.position());
       if (hidingShortcut) this.buttons[this.state.selected || this.position()]?.focus();
       this.paint();
     }
     update(state = {}) {
+      const before = this.position();
       Object.assign(this.state, state);
+      if (this.centers && before !== this.position()) {
+        this.destination = null;
+        this.berth(this.position());
+      }
       const { lang, current, visited = {}, done = {}, challenges = {}, courier, companion } = this.state;
       const en = lang === 'en';
       this.root.setAttribute('aria-label', en ? 'Island chart' : '群岛航海图');
@@ -1176,12 +1183,18 @@
       }
       this.paint();
     }
+    berth(id) {
+      const [x, y] = this.centers[id];
+      this.waypoints = [];
+      Object.assign(this.ship, { x: x + (x > this.sea.width * 0.4 ? -52 : 52), y: y + 29 });
+    }
     sailTo(id) {
       if (!this.centers) return;
       const [x, y] = this.centers[id];
-      this.course(x + (x > this.sea.width * 0.5 ? -51 : 51), y + 28);
+      this.course(x + (x > this.sea.width * 0.5 ? -51 : 51), y + 28, id);
     }
-    course(x, y) {
+    course(x, y, destination = null) {
+      this.destination = destination;
       this.waypoints = this.navigate(this.ship, x, y);
       if (!this.canAnimate()) {
         this.advance(Infinity);
@@ -1216,21 +1229,28 @@
       const { ctx, dot, box, oval } = this.brush;
       const { ship, state, sea, clock: t } = this;
       const pick = this.hover || this.focused || state.selected || state.current;
-      ctx.drawImage(this.water, 0, 0);
-      for (const { from, to, pts } of this.courses) {
-        const active = (from === pick || to === pick) && pick !== 'harbor';
-        // A moving glint travels along the selected route toward its destination.
-        const head = Math.floor(t * 7) % pts.length;
-        for (let i = 0; i < pts.length; i++) {
-          const [x, y] = pts[i];
-          box(x - 1, y - 1, 3, 3, active ? '#653738' : '#067499');
-          box(x - 1, y - 1, 2, 2, active ? '#ffe54a' : white);
-          if (active && this.running && (from === pick ? pts.length - 1 - i : i) === head) {
-            box(x - 2, y, 5, 1, white);
-            box(x, y - 2, 1, 5, white);
+      // The ocean and dotted paths change only when highlighting a new route.
+      if (pick !== this.routeKey) {
+        this.routeKey = pick;
+        const layer = brush(this.routeLayer);
+        layer.ctx.drawImage(this.water, 0, 0);
+        this.activePaths = [];
+        for (const { from, to, pts } of this.courses) {
+          const active = (from === pick || to === pick) && pick !== 'harbor';
+          if (active) this.activePaths.push(from === pick ? pts.slice().reverse() : pts);
+          for (const [x, y] of pts) {
+            layer.box(x - 1, y - 1, 3, 3, active ? '#653738' : '#067499');
+            layer.box(x - 1, y - 1, 2, 2, active ? '#ffe54a' : white);
           }
         }
       }
+      ctx.drawImage(this.routeLayer, 0, 0);
+      if (this.running)
+        for (const pts of this.activePaths) {
+          const [x, y] = pts[Math.floor(t * 7) % pts.length];
+          box(x - 2, y, 5, 1, white);
+          box(x, y - 2, 1, 5, white);
+        }
       for (const [x, y, phase] of this.glints) {
         const r = Math.sin(t * 2.1 + phase);
         if (r > 0.65) {
@@ -1284,6 +1304,7 @@
     }
     destroy() {
       this.disposed = true;
+      this.held = null;
       this.syncAnimation();
       this.listeners.abort();
       this.observer.disconnect();
