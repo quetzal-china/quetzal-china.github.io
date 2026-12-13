@@ -1,0 +1,430 @@
+.window.trip.trip-valley {
+  width: min(1152px, max(760px, (93dvh - 216px) * 1.826));
+}
+.trip-valley .win-body {
+  padding: 0;
+}
+.nv-valley {
+  --nv-ink: #111229;
+  --nv-night: #050616;
+  --nv-mid: #191632;
+  --nv-gold: #ffda80;
+  --nv-mint: #8fffe4;
+  container: nightvale / inline-size;
+  font: 400 17px/1.45 var(--game);
+  text-align: left;
+  color: #f8effc;
+  background: var(--nv-night);
+}
+.nv-valley [hidden] {
+  display: none !important;
+}
+.nv-board {
+  position: relative;
+  isolation: isolate;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.nv-field {
+  width: 100%;
+  display: block;
+  aspect-ratio: 672/368;
+  image-rendering: pixelated;
+  cursor: crosshair;
+  touch-action: manipulation;
+}
+.nv-valley .nv-field:focus-visible {
+  outline: 2px solid var(--nv-mint);
+  outline-offset: -2px;
+}
+.nv-valley .nv-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font: 400 16px/1.15 var(--game);
+  color: #f7eeff;
+  cursor: pointer;
+  touch-action: manipulation;
+  background: #24234a;
+  min-height: 40px;
+  padding: 6px 12px;
+  border: 2px solid #9279b4;
+  box-shadow:
+    0 3px 0 #060717,
+    inset 0 -3px #08091f55;
+}
+.nv-valley .nv-gold {
+  color: var(--nv-ink);
+  background: var(--nv-gold);
+  border-color: #ffefa8;
+}
+.nv-valley .nv-button:focus-visible {
+  outline: 2px solid var(--nv-mint);
+  outline-offset: 2px;
+}
+.nv-valley .nv-button:active:not(.nv-spot) {
+  transform: translateY(2px);
+  box-shadow: inset 0 3px #09061a44;
+}
+.nv-valley .nv-spot {
+  position: absolute;
+  translate: -50% -50%;
+  width: clamp(36px, 8cqi, 74px);
+  height: clamp(36px, 7cqi, 66px);
+  min-height: 0;
+  padding: 0;
+  border: 2px solid transparent;
+  color: var(--nv-gold);
+  font: 400 clamp(20px, 3.6cqi, 44px)/1 var(--pixel);
+  background: none;
+  box-shadow: none;
+}
+.nv-spot.nv-goal::before,
+.nv-spot.nv-goal::after {
+  content: '[';
+  position: absolute;
+  left: 0;
+  top: 50%;
+  translate: 0 -50%;
+  color: var(--nv-gold);
+  text-shadow:
+    1px 2px #0a061d,
+    0 0 9px #ffb651;
+}
+.nv-spot.nv-goal::after {
+  content: ']';
+  left: auto;
+  right: 0;
+}
+.nv-spot.nv-spark::before,
+.nv-spot.nv-spark::after {
+  top: 30%;
+}
+.nv-spot[aria-current='location']::before,
+.nv-spot[aria-current='location']::after {
+  color: var(--nv-mint);
+}
+.nv-log {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: #cfcef9;
+  background: #1a1734;
+  border-block: 2px solid #3f3965;
+  padding: 5px 16px;
+  font-size: 16px;
+}
+.nv-log::before {
+  content: '';
+  display: block;
+  width: 13px;
+  height: 13px;
+  clip-path: polygon(
+    40% 0,
+    60% 0,
+    60% 20%,
+    80% 20%,
+    80% 40%,
+    100% 40%,
+    100% 60%,
+    80% 60%,
+    80% 80%,
+    60% 80%,
+    60% 100%,
+    40% 100%,
+    40% 80%,
+    20% 80%,
+    20% 60%,
+    0 60%,
+    0 40%,
+    20% 40%,
+    20% 20%,
+    40% 20%
+  );
+  background: #f5bd75;
+}
+.nv-phase {
+  color: var(--nv-gold);
+}
+.nv-place {
+  color: var(--nv-mint);
+  border-left: 2px dotted #6e6591;
+  padding-left: 12px;
+}
+.nv-keys {
+  color: #b7b4d4;
+  font-size: 14px;
+  margin-left: auto;
+}
+.nv-status {
+  color: #ffdfa1;
+  margin-left: auto;
+  font: 400 23px/1.05 var(--pixel);
+  white-space: pre;
+}
+.nv-footer {
+  background: #100f28;
+  padding: 12px 16px 16px;
+}
+.nv-message,
+.nv-actions,
+.nv-puzzle,
+.nv-spells,
+.nv-runes-actions,
+.nv-move {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.nv-story {
+  margin: 0;
+  flex: 1;
+  max-width: 74ch;
+  text-wrap: pretty;
+  font-size: 16px;
+}
+.nv-message {
+  justify-content: space-between;
+}
+.nv-directions {
+  display: grid;
+  grid-template-columns: repeat(3, 37px);
+  grid-template-rows: repeat(2, 34px);
+  gap: 5px;
+}
+.nv-valley .nv-step {
+  min-height: 0;
+  padding: 0;
+  font: 400 15px/1 system-ui;
+}
+.nv-valley .nv-step[data-valley='step-0'] {
+  grid-column: 2;
+  grid-row: 1;
+}
+.nv-valley .nv-step[data-valley='step-1'] {
+  grid-column: 3;
+  grid-row: 2;
+}
+.nv-valley .nv-step[data-valley='step-2'] {
+  grid-column: 2;
+  grid-row: 2;
+}
+.nv-valley .nv-step[data-valley='step-3'] {
+  grid-column: 1;
+  grid-row: 2;
+}
+.nv-valley .nv-step[aria-disabled='true'] {
+  color: #73688e;
+  background: #191633;
+  border-color: #484169;
+  cursor: default;
+}
+.nv-valley .nv-puzzle {
+  margin-top: 10px;
+  justify-content: space-between;
+}
+.nv-spells {
+  flex: 1;
+}
+.nv-spells .nv-spell {
+  flex: 1;
+  color: #ffe3ff;
+  border-color: #b87fec;
+}
+.nv-spells .nv-lit {
+  color: #aaffdf;
+  background: #163743;
+  border-color: #50b798;
+}
+.nv-move .nv-button {
+  min-width: 75px;
+}
+@media (hover: hover) {
+  .nv-valley .nv-button:hover:not([aria-disabled='true'], .nv-spot) {
+    border-color: #fff7b5;
+    filter: brightness(1.2);
+  }
+  .nv-valley .nv-spot:hover {
+    background: #9c75ca14;
+    outline: 2px dashed #faebb9;
+    outline-offset: -3px;
+  }
+}
+@container nightvale (max-width:780px) {
+  .nv-keys {
+    display: none;
+  }
+  .nv-message,
+  .nv-puzzle {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 9px;
+  }
+  .nv-actions {
+    justify-content: space-between;
+  }
+  .nv-actions,
+  .nv-move,
+  .nv-spells,
+  .nv-runes-actions {
+    gap: 8px;
+  }
+  .nv-story {
+    font-size: 15px;
+  }
+  .nv-log {
+    gap: 8px;
+    padding-inline: 12px;
+  }
+  .nv-footer {
+    padding: 11px 12px 14px;
+  }
+  .nv-runes-actions {
+    justify-content: end;
+  }
+  .nv-valley .nv-button:not(.nv-spot, .nv-step) {
+    padding-inline: 9px;
+  }
+  .nv-spells .nv-spell {
+    min-height: 45px;
+    font-size: 15px;
+  }
+  .nv-valley .nv-step {
+    width: auto;
+  }
+}
+@container nightvale (max-width:475px) {
+  .nv-valley .nv-spot {
+    width: 41px;
+    height: 36px;
+    font-size: 24px;
+  }
+  .nv-log {
+    font-size: 14px;
+    padding: 5px 8px;
+    gap: 6px;
+  }
+  .nv-log::before {
+    display: none;
+  }
+  .nv-place {
+    padding-left: 6px;
+  }
+  .nv-status {
+    font-size: 19px;
+  }
+  .nv-footer {
+    padding: 9px 9px 13px;
+  }
+  .nv-spells,
+  .nv-runes-actions {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .nv-runes-actions {
+    grid-template-columns: 1fr 1fr;
+  }
+  .nv-directions {
+    grid-template-columns: repeat(3, 36px);
+    grid-template-rows: repeat(2, 36px);
+  }
+  .nv-valley .nv-button:not(.nv-spot, .nv-step) {
+    padding-inline: 4px;
+    min-width: 0;
+    font-size: 15px;
+  }
+  .nv-move {
+    flex: 1;
+    justify-content: end;
+  }
+  .nv-move .nv-button {
+    flex: 1 0 40%;
+    max-width: 132px;
+  }
+  .nv-move .nv-gold {
+    flex: 1.2 0 48%;
+  }
+}
+@container nightvale (max-width:365px) {
+  .nv-actions,
+  .nv-move {
+    gap: 5px;
+  }
+  .nv-directions {
+    grid-template-columns: repeat(3, 33px);
+    grid-template-rows: repeat(2, 34px);
+  }
+  .nv-log,
+  .nv-valley .nv-button:not(.nv-spot, .nv-step) {
+    font-size: 13px;
+  }
+  .nv-story {
+    font-size: 14px;
+  }
+  .nv-status {
+    font-size: 17px;
+  }
+}
+@media (max-height: 480px) and (orientation: landscape) {
+  .window.trip.trip-valley {
+    width: calc(100vw - 18px);
+  }
+  .nv-valley {
+    display: grid;
+    grid-template-columns: minmax(0, 1.95fr) minmax(230px, 1fr);
+    grid-template-rows: auto 1fr;
+  }
+  .nv-board {
+    grid-column: 1;
+    grid-row: 1/3;
+    align-self: center;
+  }
+  .nv-message,
+  .nv-actions,
+  .nv-puzzle {
+    flex-direction: column;
+    gap: 8px;
+    align-items: stretch;
+  }
+  .nv-move {
+    justify-content: center;
+  }
+  .nv-directions {
+    justify-content: center;
+  }
+  .nv-footer {
+    padding: 7px 8px 11px;
+  }
+  .nv-log {
+    padding: 4px 7px;
+    gap: 4px;
+    font-size: 13px;
+  }
+  .nv-log::before {
+    display: none;
+  }
+  .nv-valley .nv-spot {
+    width: 42px;
+    height: 37px;
+    font-size: 24px;
+  }
+  .nv-place,
+  .nv-keys {
+    display: none;
+  }
+  .nv-story {
+    font-size: 14px;
+  }
+  .nv-spells,
+  .nv-runes-actions {
+    gap: 5px;
+  }
+  .nv-valley .nv-button:not(.nv-spot, .nv-step) {
+    padding-inline: 4px;
+    font-size: 14px;
+  }
+  .nv-status {
+    font-size: 16px;
+  }
+}

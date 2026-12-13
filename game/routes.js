@@ -17,8 +17,8 @@ window.CourierRoutes = [
       'A score for thirteen foghorns, with two beats left blank at the end. Take it to Inky in Echo Grove.',
     ],
     thanks: [
-      '这两拍空得好！最小那条船的笛声细，得等大船的回音散了，才听得见。阿翎，咱们再听一遍。',
-      'Oh, that pause! The smallest boat has such a soft whistle. You only hear it once the big horns fade. Listen again, Quill.',
+      '这两拍空得好！最小那条船的笛声细，得等大船的回音散了，才听得见。信使，咱们再听一遍。',
+      'Oh, that pause! The smallest boat has such a soft whistle. You only hear it once the big horns fade. Listen again, Quetzal.',
     ],
   },
   {
@@ -101,8 +101,8 @@ window.CourierRoutes = [
       'This bit of glass looks like a tiny sail. What boat could use it? Ask Pip in Bellport.',
     ],
     thanks: [
-      '别笑，我的午饭盒真能下水！插上这面帆，风铃港就有十四条船了。第十四条，就叫它「阿翎号」吧。',
-      'Don’t laugh, my lunchbox really floats! With this sail, Bellport has fourteen boats. Let’s call the fourteenth one the Quill.',
+      '别笑，我的午饭盒真能下水！插上这面帆，风铃港就有十四条船了。第十四条，就叫它「午餐号」吧。',
+      'Don’t laugh, my lunchbox really floats! With this sail, Bellport has fourteen boats. Let’s call the fourteenth one the Lunchbox.',
     ],
   },
 ];

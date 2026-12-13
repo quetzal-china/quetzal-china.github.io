@@ -1,0 +1,222 @@
+.window.trip.trip-train {
+  width: 930px;
+}
+.trip-train .rail {
+  font: 400 18px/1.3 var(--game);
+  container-type: inline-size;
+}
+.rail-view {
+  position: relative;
+  line-height: 0;
+  background: #141c37;
+}
+.rail-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  image-rendering: pixelated;
+}
+.rail-lamp {
+  position: absolute;
+  top: 5%;
+  left: 4%;
+  width: 11%;
+  min-height: 44px;
+  aspect-ratio: 1;
+  cursor: pointer;
+}
+.rail-route {
+  background: #162d46;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  padding: 7px 10px 10px;
+  gap: 6px;
+}
+.rail-stop {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  position: relative;
+  color: #fdf2d6;
+  border: 2px solid transparent;
+  min-height: 43px;
+  font-size: 17px;
+  line-height: 1.25;
+}
+.rail-stop b {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 25px;
+  font: 22px/1 var(--pixel);
+  color: #a2d4df;
+  border: 1px solid #6092aa;
+  background: var(--ink);
+}
+.rail-stop.marked b {
+  color: #102841;
+  background: #8eedb6;
+  border-color: #146054;
+  font: 16px/1 var(--game);
+}
+.rail-stop:not([aria-pressed='true']):hover {
+  border-color: #799db4;
+}
+.rail-stop[aria-pressed='true'] {
+  color: var(--ink);
+  background: #ffdb61;
+  border-color: #fec341;
+  box-shadow:
+    inset 0 -3px #e1982a,
+    0 3px #081329;
+}
+.rail-panel {
+  display: flex;
+  align-items: stretch;
+  gap: 12px;
+  padding: 12px 16px 16px;
+}
+.rail-ticket {
+  flex: 1 0 187px;
+  position: relative;
+  padding: 7px 13px 7px 17px;
+  background: #fff0c4;
+  border: 2px solid var(--ink);
+  box-shadow: inset 6px 0 #c0503c;
+}
+.rail-title {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+.rail-title h3 {
+  font: 400 22px/1.2 var(--game);
+  margin: 0;
+}
+.rail-title b {
+  font: 25px/1 var(--pixel);
+  color: #954229;
+  white-space: nowrap;
+}
+.rail-ticket p {
+  padding-top: 4px;
+  border-top: 2px dashed #c79162;
+  color: #495573;
+  font-size: 15px;
+}
+.rail-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+.trip-train .rail-actions .mini {
+  font: 400 16px/1.2 var(--game);
+  min-height: 43px;
+  padding: 8px 11px 10px;
+}
+.rail-actions button:last-child {
+  --fill: #b0f1d5;
+  --low: #49b69a;
+}
+.rail-actions button[aria-pressed='true'] {
+  --fill: #ffdb87;
+  --low: #d6a649;
+}
+@container (max-width:795px) {
+  .rail-panel {
+    display: grid;
+    grid-template-columns: 1fr;
+    padding: 11px;
+    gap: 10px;
+  }
+  .rail-ticket {
+    display: flex;
+    gap: 6px 12px;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+  }
+  .rail-title {
+    margin: 0;
+  }
+  .rail-ticket p {
+    border: none;
+    padding: 0;
+  }
+  .rail-actions {
+    justify-content: center;
+  }
+  .rail-actions .mini {
+    flex: 1 0 auto;
+  }
+  .rail-stop {
+    flex-direction: column;
+    gap: 3px;
+    padding: 3px 0;
+    font-size: 15px;
+  }
+}
+@container (max-width:525px) {
+  .rail-route {
+    padding: 6px 4px 9px;
+    gap: 2px;
+  }
+  .rail-stop {
+    font-size: 14px;
+  }
+  .rail-stop:lang(en) {
+    font-size: 13px;
+  }
+  .rail-stop span {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  .rail-title h3 {
+    font-size: 19px;
+  }
+  .rail-ticket p {
+    font-size: 14px;
+  }
+  .rail-panel {
+    padding: 10px 9px 15px;
+  }
+  .trip-train .rail-actions .mini {
+    font-size: 15px;
+    padding-inline: 8px;
+  }
+}
+@media (max-height: 530px) and (min-aspect-ratio: 6/5) {
+  .window.trip.trip-train {
+    width: min(94vw, 145dvh);
+  }
+  .rail-panel {
+    display: flex;
+    padding: 8px;
+    gap: 6px;
+  }
+  .rail-ticket {
+    display: block;
+    flex: 1 0 150px;
+  }
+  .rail-route {
+    padding-block: 4px 6px;
+  }
+  .rail-stop {
+    flex-direction: row;
+    font-size: 14px;
+    gap: 3px;
+  }
+  .rail-stop b {
+    display: none;
+  }
+  .trip-train .rail-actions .mini {
+    min-height: 36px;
+    padding: 5px 7px;
+    font-size: 14px;
+  }
+}

@@ -1,0 +1,294 @@
+.window.trip-forge {
+  width: min(970px, calc(100vw - 18px));
+}
+.window.trip-forge .win-body {
+  padding: 0;
+}
+.forge-clock {
+  --rail: #14243e;
+  --paper: #fff8df;
+  --gold: #ffda55;
+  font: 400 17px/1.32 var(--game);
+  color: var(--rail);
+  background: var(--paper);
+  container: forge / inline-size;
+}
+.forge-clock .fc-stage {
+  position: relative;
+  isolation: isolate;
+  height: clamp(286px, 48dvh, 490px);
+  overflow: hidden;
+  background: #123948;
+  color: #fffdf0;
+  border-bottom: 3px solid var(--rail);
+}
+.forge-clock .fc-model {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+  outline-offset: -4px !important;
+}
+.forge-clock .fc-model:active {
+  cursor: grabbing;
+}
+.forge-clock :is(.fc-hint, .fc-corner, .fc-timing) {
+  position: absolute;
+  padding: 5px 9px;
+  pointer-events: none;
+  background: #0b2949dc;
+  color: #fff6da;
+  line-height: 1.25;
+}
+.forge-clock .fc-hint {
+  left: 12px;
+  bottom: 10px;
+  font-size: 15px;
+}
+.forge-clock .fc-corner {
+  top: 12px;
+  left: 12px;
+  color: #b4fee2;
+}
+.forge-clock .fc-timing {
+  bottom: 10px;
+  right: 12px;
+  font: 400 22px/1 var(--pixel);
+  color: #ffdf78;
+}
+.forge-clock .fc-camera {
+  position: absolute;
+  right: 12px;
+  top: 10px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.forge-clock :is(button, select) {
+  min-height: 39px;
+  min-width: 38px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  font: inherit;
+  color: var(--rail);
+  cursor: pointer;
+  border: 2px solid var(--rail);
+  border-radius: 3px;
+  background: #fffdf2;
+  padding: 5px 10px 8px;
+  box-shadow:
+    inset 0 -3px #eac385,
+    0 2px var(--rail);
+  touch-action: manipulation;
+}
+.forge-clock .fc-camera button {
+  font-size: 16px;
+}
+.forge-clock select {
+  display: block;
+  padding-inline: 4px;
+}
+.forge-clock :is(button, select):focus-visible {
+  outline: 3px solid #0081c5;
+  outline-offset: 2px;
+}
+.forge-clock button:disabled {
+  cursor: default;
+  background: #f1e5ce;
+  color: #84755d;
+  box-shadow:
+    inset 0 -3px #d9c699,
+    0 2px var(--rail);
+}
+.forge-clock button[aria-pressed='true'] {
+  background: #ccf5de;
+  box-shadow:
+    inset 0 -3px #55bea2,
+    0 2px var(--rail);
+}
+.forge-clock .fc-parts button[aria-pressed='true'] span::before {
+  content: '✓ ';
+  color: #116259;
+}
+.forge-clock button:is(.fc-play:not(:disabled), .fc-next) {
+  background: var(--gold);
+  box-shadow:
+    inset 0 -4px #ed9b36,
+    0 2px var(--rail);
+}
+.forge-clock button:not(:disabled):hover {
+  outline: 2px solid #dd672b;
+  outline-offset: -4px;
+}
+.forge-clock button:not(:disabled):active {
+  transform: translateY(2px);
+}
+.forge-clock .fc-parts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 12px 16px 6px;
+  gap: 10px;
+}
+.forge-clock .fc-parts button {
+  min-height: 49px;
+  padding: 5px 8px 7px;
+}
+.forge-clock .fc-parts span {
+  line-height: 1.1;
+}
+.forge-clock .fc-parts b {
+  font: 400 21px/1 var(--pixel);
+  color: #785032;
+}
+.forge-clock .fc-badge {
+  width: 34px;
+  height: 34px;
+}
+.forge-clock .fc-control {
+  display: flex;
+  gap: 18px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 9px 16px 14px;
+}
+.forge-clock .fc-slide,
+.forge-clock .fc-knobs {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+}
+.forge-clock .fc-slide {
+  flex: 1 1 200px;
+}
+.forge-clock .fc-gap {
+  min-width: 58px;
+  flex: 1;
+  width: 90px;
+  height: 33px;
+  accent-color: #14676d;
+  cursor: ew-resize;
+}
+.forge-clock .fc-percent {
+  font: 400 22px/1 var(--pixel);
+  min-width: 41px;
+  text-align: center;
+}
+.forge-clock .fc-info {
+  font: inherit;
+  padding: 10px 16px 14px;
+  border-top: 2px dashed #cba456;
+  box-sizing: border-box;
+  color: #125951;
+}
+@container forge (max-width:695px) {
+  .forge-clock .fc-control {
+    gap: 11px;
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .forge-clock .fc-slide {
+    flex: 1 1 auto;
+  }
+  .forge-clock .fc-knobs button {
+    flex: 1;
+    padding-inline: 4px;
+  }
+  .forge-clock .fc-parts {
+    padding: 9px 9px 5px;
+    gap: 7px;
+  }
+  .forge-clock .fc-parts button {
+    padding: 5px 4px 7px;
+    gap: 4px;
+    font-size: 15px;
+  }
+  .forge-clock .fc-badge {
+    width: 25px;
+    height: 25px;
+  }
+  .forge-clock .fc-info {
+    font-size: 15px;
+    padding: 10px 11px;
+  }
+  .forge-clock .fc-stage {
+    height: clamp(240px, 74cqi, 340px);
+  }
+  .forge-clock .fc-control {
+    padding: 7px 9px 12px;
+    gap: 10px;
+  }
+}
+@container forge (max-width:500px) {
+  .forge-clock .fc-hint {
+    font-size: 12px;
+    bottom: 5px;
+    left: 3px;
+    padding: 4px;
+  }
+  .forge-clock .fc-timing {
+    font-size: 17px;
+    bottom: 5px;
+    right: 3px;
+    padding: 3px;
+  }
+  .forge-clock .fc-camera {
+    right: 5px;
+    top: 6px;
+    gap: 4px;
+  }
+  .forge-clock .fc-corner {
+    top: 7px;
+    left: 5px;
+    font-size: 15px;
+  }
+  .forge-clock .fc-knobs {
+    gap: 5px;
+  }
+  .forge-clock .fc-control button,
+  .forge-clock .fc-control select {
+    font-size: 15px;
+    padding-inline: 3px;
+  }
+  .forge-clock .fc-control .fc-direction,
+  .forge-clock .fc-control .fc-reset {
+    flex: 1.3;
+  }
+  .forge-clock .fc-parts button {
+    flex-wrap: wrap;
+    gap: 2px 4px;
+  }
+  .forge-clock .fc-parts b {
+    font-size: 17px;
+  }
+  .forge-clock .fc-parts span {
+    order: 3;
+    flex-basis: 100%;
+  }
+}
+@container forge (max-width:355px) {
+  .forge-clock .fc-knobs button,
+  .forge-clock .fc-knobs select {
+    font-size: 13px;
+  }
+  .forge-clock .fc-stage .fc-hint {
+    font-size: 11px;
+  }
+  .forge-clock .fc-stage .fc-timing {
+    font-size: 15px;
+  }
+}
+@media (max-height: 490px) and (min-width: 700px) {
+  .forge-clock .fc-stage {
+    height: max(210px, 55dvh);
+  }
+  .forge-clock .fc-parts {
+    padding-block: 5px;
+  }
+  .forge-clock .fc-control {
+    padding-block: 3px 8px;
+  }
+}

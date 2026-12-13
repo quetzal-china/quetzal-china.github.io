@@ -1,0 +1,87 @@
+/* The painted landscape and the moving plant layers share one coordinate system. */
+.coast-wind,
+.coast-wind > div {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+.coast-wind {
+  contain: layout paint;
+  opacity: 0;
+  transition: opacity 180ms ease-out;
+}
+.coast-wind.wind-visible {
+  opacity: 1;
+  transition: opacity 570ms ease-in;
+}
+.coast-wind canvas,
+.coast-wind .wind-shadow {
+  position: absolute;
+  display: block;
+  pointer-events: none;
+}
+/* A postcard fits the whole painting, including the letterbox on narrow screens. */
+.postcard .coast-wind {
+  width: min(100%, calc(100dvh * 1672 / 941));
+  height: min(100%, calc(100vw * 941 / 1672));
+  margin: auto;
+}
+/* Allow native resampling for smaller displays. Switch to crisp source pixels
+   only when both axes are enlarged substantially in physical pixels. */
+.seascape.coast-upscaled .sky {
+  image-rendering: pixelated;
+}
+.coast-wind .wind-shadow {
+  inset: 0;
+  overflow: hidden;
+  clip-path: polygon(
+    46% 68%,
+    51% 65%,
+    55% 66%,
+    58% 59%,
+    62% 58%,
+    68% 51%,
+    69% 46%,
+    77% 42%,
+    82% 42%,
+    88% 47%,
+    100% 46%,
+    100% 86%,
+    92% 86%,
+    81% 82%,
+    69% 81%,
+    67% 87%,
+    58% 86%,
+    50% 84%,
+    44% 79%
+  );
+}
+.coast-wind .wind-shadow > div {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background:
+    radial-gradient(ellipse 16% 12% at 40% 64%, var(--shade) 2%, transparent 98%),
+    radial-gradient(ellipse 14% 8% at 52% 56%, var(--shade) 15%, transparent 99%),
+    radial-gradient(ellipse 16% 7% at 36% 72%, var(--shade) 5%, transparent),
+    radial-gradient(ellipse 9% 9% at 26% 58%, var(--shade) 5%, transparent);
+}
+.coast-wind [data-light='day'] {
+  --shade: rgb(12 44 105 / 12%);
+}
+.coast-wind [data-light='sunset'] {
+  --shade: rgb(66 21 91 / 15%);
+}
+.coast-wind [data-light='night'] {
+  --shade: rgb(29 20 71 / 9%);
+}
+.still .coast-wind {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .coast-wind {
+    display: none;
+  }
+}

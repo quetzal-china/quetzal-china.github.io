@@ -4,27 +4,14 @@
   const $ = (s, node = document) => node.querySelector(s);
   const $$ = (s, node = document) => [...node.querySelectorAll(s)];
   const root = document.documentElement;
-  function read(key, fallback) {
-    try {
-      return JSON.parse(localStorage.getItem('quetzal.' + key)) ?? fallback;
-    } catch {
-      return fallback;
-    }
-  }
-  function write(key, value) {
-    try {
-      localStorage.setItem('quetzal.' + key, JSON.stringify(value));
-      return true;
-    } catch {
-      return false;
-    }
-  }
+  const { read, write } = window.IslandProfiles;
   const stored = read('options', {});
   const config = {
     lang: stored.lang === 'en' ? 'en' : 'zh',
     sfx: stored.sfx === true,
     motion: stored.motion !== false,
-    cycle: stored.cycle === true,
+    autoSky: stored.autoSky !== false,
+    manualSky: ['day', 'sunset', 'night'].includes(stored.manualSky) ? stored.manualSky : 'day',
     pointer: stored.pointer !== false,
   };
   const t = (zh, en) => (config.lang === 'zh' ? zh : en);
@@ -121,48 +108,55 @@
     });
   }
   const skies = ['day', 'sunset', 'night'];
-  const tracks = ['Sea Breeze', 'Afterglow', 'Star Trails'];
-  let track = 0,
-    music = false,
-    cycleTimer,
-    rev = 0;
+  const tracks = airwaves.records;
+  let music = false,
+    cycleTimer;
   function syncMusic() {
-    $('.song').textContent = tracks[track];
-    $('.sound').classList.toggle('playing', music);
-    $('.play-toggle').innerHTML = icon(music ? 'pause' : 'play');
+    const remote = airwaves.video;
+    music = airwaves.active || !!remote;
+    const title = remote ? remote.artist + ' · MV' : tracks[airwaves.index].title;
+    const song = $('.song');
+    song.textContent = title;
+    song.style.maxWidth = title.length > 11 ? 'min(9em, 25vw)' : '';
+    song.style.whiteSpace = 'nowrap';
+    song.style.overflow = 'hidden';
+    song.style.textOverflow = 'ellipsis';
+    $('.sound').classList.toggle('playing', airwaves.phase === 'playing');
+    $('.play-toggle').innerHTML = icon(remote ? 'close' : music ? 'pause' : 'play');
     $('.listen').setAttribute('aria-pressed', music);
-    label($('.listen'), music ? t('暂停音乐', 'Pause music') : t('播放音乐', 'Play music'));
+    const caption = remote
+      ? t('关闭 B 站播放器', 'Stop Bilibili')
+      : music
+        ? t('暂停音乐', 'Pause music')
+        : t('播放音乐', 'Play music');
+    label($('.listen'), caption + ' · ' + title);
   }
-  async function sound(on, immediate = false) {
-    music = on;
+  airwaves.subscribe(() => {
     syncMusic();
-    const request = ++rev;
-    if (!on) {
-      airwaves.stop(immediate);
-      return false;
-    }
-    try {
-      await airwaves.play(track);
-      return request === rev && music;
-    } catch {
-      if (request === rev) {
-        music = false;
-        syncMusic();
-        toast(t('此浏览器无法播放音乐', 'Audio unavailable'));
-      }
-      return false;
-    }
+    if (airwaves.phase === 'error')
+      toast(t('无法播放，请换一首或检查音频格式。', 'Audio unavailable. Try another track or file format.'));
+  });
+  async function sound(on, immediate = false, index = airwaves.index) {
+    if (on) return airwaves.play(index);
+    airwaves.stop(immediate);
+    return false;
+  }
+  function localSky() {
+    const hour = new Date().getHours();
+    if (hour >= 6 && hour < 17) return 'day';
+    return hour >= 17 && hour < 19 ? 'sunset' : 'night';
   }
   function cycle() {
     clearTimeout(cycleTimer);
-    if (config.cycle && motion() && !document.hidden)
-      cycleTimer = setTimeout(() => {
-        if (top()) cycle();
-        else sky(skies[(skies.indexOf(root.dataset.sky) + 1) % 3]);
-      }, 45000);
+    if (document.hidden || !config.autoSky) return;
+    cycleTimer = setTimeout(followClock, 60000 - (Date.now() % 60000));
+  }
+  function followClock() {
+    if (config.autoSky && !document.hidden && localSky() !== root.dataset.sky) sky(localSky(), false);
+    else cycle();
   }
   let skyRequest = 0;
-  async function sky(key) {
+  async function sky(key, manual = true) {
     if (!skies.includes(key)) return false;
     const request = ++skyRequest;
     const image = $('.sky-' + key);
@@ -180,9 +174,10 @@
     if (request !== skyRequest) return false;
     root.dataset.sky = key;
     for (const btn of $$('button[data-sky]')) btn.setAttribute('aria-pressed', btn.dataset.sky === key);
-    if (track !== skies.indexOf(key)) {
-      track = skies.indexOf(key);
-      sound(music);
+    if (manual) {
+      config.manualSky = key;
+      config.autoSky = false;
+      write('options', config);
     }
     cycle();
     return true;
@@ -236,14 +231,15 @@
     $('meta[property="og:description"]').content = description;
     if (data.image) $('meta[property="og:image"]').content = data.image;
     $('.brand span').textContent = data.brand;
-    $('.player').textContent = data.kicker;
+    const player = $('.player');
+    player.textContent = IslandProfiles.nickname() || data.kicker;
+    player.dataset.action = 'profiles';
+    label(player, t('切换玩家', 'Switch player') + ' · ' + IslandProfiles.name());
     $('.player').hidden = $('.eyebrow .divider').hidden = !data.kicker;
     $('h1 span').textContent = data.headline;
     $('h1 span').classList.toggle('cjk', /[\u3400-\u9fff]/u.test(data.headline));
-    for (const el of [$('.player'), $('h1 button')]) {
-      el.dataset.action = page;
-      el.title = page === 'profile' ? Content.label(page, lang) : t('认识信使阿翎', 'Meet Quill');
-    }
+    $('h1 button').dataset.action = page;
+    $('h1 button').title = page === 'profile' ? Content.label(page, lang) : t('认识信使', 'Meet Quetzal');
     const workshop = $('.place.cottage');
     const showWork = Content.connectGame && Content.visible('projects');
     workshop.dataset.action = showWork ? 'projects' : 'journal';
@@ -284,7 +280,8 @@
     title.style.removeProperty('font-size');
     const width = parseFloat(getComputedStyle($('.identity')).fontSize) * 36;
     if (title.offsetWidth > width) {
-      title.style.fontSize = (parseFloat(getComputedStyle(title).fontSize) * width) / title.offsetWidth + 'px';
+      title.style.fontSize =
+        (parseFloat(getComputedStyle(title).fontSize) * width) / title.offsetWidth + 'px';
     }
   }
   // Measure after the pixel fonts arrive, including on a cache-cold first visit.
@@ -353,6 +350,10 @@
       }
       paint();
     }
+    const players = row(t('玩家档案', 'Player profiles'), () => IslandProfiles.open());
+    players.dataset.action = 'profiles';
+    players.textContent = t('切换', 'Switch');
+    players.setAttribute('aria-label', t('玩家档案', 'Player profiles'));
     if (window.PointerArt && matchMedia('(pointer:fine)').matches) {
       toggle(
         'pointer',
@@ -386,14 +387,14 @@
       reduce.matches,
     );
     toggle(
-      'cycle',
-      t('自动轮换天色 · 45 秒', 'Cycle skies · 45s'),
-      () => config.cycle,
+      'autoSky',
+      t('跟随本地时间切换天色', 'Sky follows local time'),
+      () => config.autoSky,
       (v) => {
-        config.cycle = v;
-        cycle();
+        config.autoSky = v;
+        if (!v) config.manualSky = root.dataset.sky;
+        followClock();
       },
-      reduce.matches,
     );
     if (document.fullscreenEnabled) {
       const b = row(t('屏幕显示', 'Display'), async () => {
@@ -412,12 +413,6 @@
       postcard(true);
     }).textContent = t('隐藏菜单', 'Hide menu');
     row(t('本地存档', 'Local save'), () => adventure.manage()).textContent = t('管理', 'Manage');
-    if (!motion()) {
-      const note = document.createElement('p');
-      note.style.marginTop = '12px';
-      note.textContent = t('减少动态效果时暂停自动轮换。', 'Automatic sky changes pause while motion is reduced.');
-      d.body.append(note);
-    }
   }
   function portfolio(page) {
     if (!Content.modules.includes(page)) return;
@@ -506,6 +501,10 @@
     }
   }
   const actions = {
+    profiles: () => IslandProfiles.open(),
+    trips: () => IslandTrips.open(),
+    album: () => IslandAlbum.open(),
+    records: () => IslandTrips.go('music'),
     profile: () => portfolio('profile'),
     projects: () => portfolio('projects'),
     contributions: () => portfolio('contributions'),
@@ -516,18 +515,25 @@
       translate();
     },
     radio: () => {
+      if (airwaves.video) airwaves.stop(true);
+      const prior = airwaves.index;
+      const local = tracks[prior].src && !tracks[prior].local ? 0 : prior;
+      let restoring = false;
       openIslandRadio({
-        set: (on) => sound(on, true),
+        set: (on) => sound(on, true, restoring ? prior : local),
         playing: () => music,
-        title: () => tracks[track],
+        title: () => tracks[local].title,
         prepare: () => airwaves.prepare(),
       });
+      const room = top();
+      const release = room.destroy;
+      room.destroy = () => {
+        restoring = true;
+        release();
+      };
     },
     music: () => sound(!music),
-    next() {
-      track = (track + 1) % 3;
-      sound(true);
-    },
+    next: () => airwaves.next(),
     home: () => postcard(true),
   };
   document.addEventListener('click', (e) => {
@@ -540,10 +546,24 @@
   });
   document.addEventListener('visibilitychange', () => {
     sync();
-    cycle();
+    followClock();
   });
   reduce.addEventListener('change', cycle);
-  window.site = { t, open, top, read, write, config, toast, chime, motion, portfolio, sky, radio: actions.radio };
+  window.site = {
+    t,
+    open,
+    top,
+    read,
+    write,
+    config,
+    toast,
+    chime,
+    motion,
+    portfolio,
+    sky,
+    radio: actions.radio,
+  };
+  window.addEventListener('profile-updated', landing);
   window.PointerArt?.enable(config.pointer !== false);
   root.classList.toggle('still', !config.motion);
   translate();
@@ -555,5 +575,5 @@
     reveal();
   });
   ambient();
-  cycle();
+  sky(config.autoSky ? localSky() : config.manualSky, false);
 })();

@@ -201,6 +201,355 @@
     ctx.putImageData(photo, 0, 0);
   }
 
+  // The ground remains the collision map's original seeded painting. All additional
+  // architecture is stamped onto it once; scenery never occupies a new gameplay tile.
+  const ink = '#182746';
+  function enrich(ctx, area, cacheEntry) {
+    const { lamps, swells, petals } = cacheEntry;
+    const { id, rows } = area;
+    const port = id === 'harbor';
+    let seed = 871;
+    const int = (n) => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) % n;
+    const r = (c, x, y, w = 1, h = 1) => {
+      ctx.fillStyle = c;
+      ctx.fillRect(Math.round(x), Math.round(y), w, h);
+    };
+    const oval = (c, x, y, a, b) => {
+      for (let i = -b; i <= b; i++) {
+        const k = Math.round(a * Math.sqrt(1 - (i * i) / (b * b)));
+        r(c, x - k, y + i, 2 * k + 1);
+      }
+    };
+    const rope = (x, y, x2, y2, depth, flags = false) => {
+      for (let n = 0; n <= x2 - x; n++) {
+        const t = n / (x2 - x),
+          v = Math.round(y + (y2 - y) * t + depth * 4 * t * (1 - t));
+        r('#573140', x + n, v);
+        if (flags && n % 8 === 4 && n < x2 - x - 1) {
+          const c = ['#f94e47', '#fbc641', '#fff5c2', '#139aae'][Math.floor(n / 8) % 4];
+          r('#543350', x + n - 2, v + 1, 5, 2);
+          r(c, x + n - 2, v + 1, 4, 2);
+          r(c, x + n - 1, v + 3, 2);
+          r('#ffe9b2', x + n - 1, v + 1);
+        }
+      }
+    };
+    function post(x, y, lit = false) {
+      oval('#1c2d4e55', x + 3, y + 1, 5, 1);
+      r(ink, x - 2, y - 9, 5, 11);
+      r('#b45832', x - 1, y - 8, 3, 9);
+      r('#ffb75e', x - 1, y - 7, 1, 7);
+      r('#fde0a1', x - 1, y - 8, 3, 2);
+      r('#ffebaa', x - 2, y - 3, 5);
+      if (lit) {
+        r(ink, x - 3, y - 13, 7, 6);
+        r('#ed6733', x - 2, y - 12, 5, 4);
+        r('#ffef8c', x - 1, y - 12, 3, 3);
+        r(ink, x - 2, y - 14, 5);
+        r(ink, x, y - 15);
+        lamps.push([x, y - 10]);
+      }
+    }
+    function pots(x, y, size = 5) {
+      oval('#1025444d', x + 2, y, size + 2, 2);
+      for (let i = 0; i < 17; i++) {
+        const a = x - size + int(size * 2),
+          b = y - 2 - int(size);
+        r('#155746', a - 1, b, 4, 3);
+        r('#379a45', a - 1, b - 1, 3, 2);
+        r('#9fd743', a, b - 1, 2);
+      }
+      for (let i = 0; i < size; i++) {
+        const a = x - size + int(size * 2),
+          b = y - 2 - int(size);
+        r(i % 2 ? '#f25254' : '#fff4d6', a - 1, b, 3, 2);
+        r('#ffd537', a, b - 1, 1, 2);
+      }
+    }
+    function barrel(x, y) {
+      r(ink, x - 4, y - 8, 9, 9);
+      r('#ad5031', x - 3, y - 7, 7, 7);
+      r('#ef9843', x - 3, y - 6, 4, 6);
+      for (const i of [-5, -2]) {
+        r('#493340', x - 4, y + i, 9);
+        r('#9d8d81', x - 3, y + i, 4);
+      }
+      r(ink, x - 3, y - 9, 7);
+      r('#ffd083', x - 3, y - 8, 7);
+      r('#c46b3c', x - 2, y - 7, 5);
+    }
+    function jetty(x, y, w, h) {
+      oval('#0750777c', x + w / 2, y + h - 2, w / 2 + 3, 6);
+      r(ink, x - 1, y - 1, w + 2, h + 4);
+      for (let i = 0; i < w; i += 4) {
+        r('#ae5234', x + i, y, 3, h + 2);
+        r(i % 8 ? '#db803a' : '#eda353', x + i, y, 3, h);
+        r('#ffca70', x + i, y, 1, h - 1);
+        r('#a35937', x + i + 1, y + int(h - 3), 1, 3);
+      }
+      for (let i = 0; i <= w; i += 12) post(x + i, y + h + 1);
+      r('#e2fff3cc', x + 1, y + h + 5, w / 2);
+      r('#cdffff90', x + w / 2 + 2, y + h + 4, Math.max(2, w / 2 - 3));
+    }
+    function stall(x, y, blue) {
+      const red = blue ? '#1db0b3' : '#fa5543',
+        shade = blue ? '#135879' : '#ad3840';
+      oval('#16234a5e', x + 2, y + 1, 21, 4);
+      r(ink, x - 16, y - 17, 32, 18);
+      r('#553342', x - 14, y - 15, 28, 12);
+      r('#157980', x - 6, y - 14, 11, 7);
+      r('#eed893', x - 5, y - 13, 9, 4);
+      r('#b87544', x - 15, y - 14, 2, 13);
+      r('#b87544', x + 13, y - 14, 2, 13);
+      r('#e98842', x - 15, y - 5, 30, 5);
+      r('#ffcb74', x - 15, y - 5, 30);
+      r('#7f3f2a', x - 15, y - 1, 30);
+      for (let i = 0; i < 3; i++) {
+        const a = x - 14 + 10 * i;
+        r('#55292e', a, y - 7, 8, 4);
+        for (let j = 0; j < 3; j++) {
+          r(
+            blue ? ['#65ece6', '#ed8959', '#f6e7ac'][i] : ['#ffc627', '#f35649', '#7bcd45'][i],
+            a + 1 + 2 * j,
+            y - 8 + (j % 2),
+            2,
+            3,
+          );
+          r('#fff9ab', a + 1 + 2 * j, y - 8 + (j % 2));
+        }
+      }
+      for (let j = 0; j < 10; j++) {
+        const half = 14 + Math.floor(j / 2);
+        r(ink, x - half - 1, y - 24 + j, half * 2 + 2, 2);
+        for (let i = 0; i < 2 * half; i++) {
+          const stripe = Math.floor((i * 9) / (2 * half)) % 2;
+          r(stripe ? (j < 6 ? '#fff9df' : '#ffdba2') : j < 6 ? red : shade, x - half + i, y - 24 + j);
+        }
+      }
+      for (let i = 0; i < 9; i++) {
+        r(ink, x - 18 + i * 4, y - 13, 4, 3);
+        r(i % 2 ? '#fff1be' : red, x - 18 + i * 4, y - 14, 4, 2);
+        r(i % 2 ? '#ffd28e' : shade, x - 17 + i * 4, y - 12, 2);
+      }
+      r('#ffb972', x - 13, y - 24, 26);
+      lamps.push([x, y - 8]);
+    }
+
+    if (id !== 'beacon' && id !== 'summit') {
+      // Small wave crests run parallel to the local shoreline, with a second
+      // deeper band of moving light. Sample only all-water cells.
+      for (let y = 3; y < H; y += 5)
+        for (let x = 0; x < W - 12; x += 12) {
+          const nx = x + int(6),
+            row = rows[y >> 4];
+          if (!'~-'.includes(row[nx >> 4]) || !'~-'.includes(row[(nx + 9) >> 4])) continue;
+          const near = ',.*:='.includes(rows[Math.max(0, (y >> 4) - 1)][nx >> 4]);
+          if (near || int(4) === 0) swells.push([nx, y, 4 + int(6), int(21), near]);
+          if (row[nx >> 4] === '-' && int(9) === 1) {
+            r('#0086a84f', nx, y + 1, 6, 2);
+            r('#41c0ce80', nx + 1, y, 4);
+            r('#93fded80', nx + 2, y - 1, 2);
+          }
+        }
+    }
+    if (port) {
+      // Fishmongers' gallery and a jam stall stand on pilings over the shallows.
+      jetty(6, 97, 48, 20);
+      stall(25, 112, false);
+      barrel(47, 117);
+      post(5, 115, true);
+      jetty(458, 184, 48, 18);
+      stall(485, 198, true);
+      post(506, 200, true);
+      barrel(462, 200);
+      for (const [x, y] of [
+        [53, 139],
+        [53, 167],
+        [453, 137],
+        [453, 166],
+        [154, 234],
+        [182, 234],
+        [157, 264],
+        [180, 264],
+      ])
+        post(x, y, true);
+      rope(18, 162, 51, 161, 3);
+      rope(455, 161, 493, 162, 3);
+      for (const x of [18, 34, 478, 494]) post(x, 167);
+      barrel(149, 249);
+      barrel(185, 238);
+      barrel(192, 242);
+      // A schooner's spare sail drying in the wind.
+      for (const [x, y] of [
+        [95, 98],
+        [113, 94],
+        [157, 94],
+        [192, 88],
+        [328, 86],
+        [388, 86],
+      ])
+        post(x, y);
+      rope(95, 90, 113, 86, 2);
+      rope(157, 86, 192, 80, 5, true);
+      rope(329, 78, 388, 78, 5, true);
+      // Hanging flags along the high side of the square leave the main paths open.
+      for (const x of [191, 268]) post(x, 123, true);
+      rope(191, 108, 268, 108, 5, true);
+      // Inlaid compass rose around the well-worn center of the port.
+      const cx = 228,
+        cy = 157;
+      for (let i = 0; i < 48; i++) {
+        const a = (i * Math.PI) / 24;
+        r(i % 3 ? '#b88851' : '#fff1b5', cx + Math.cos(a) * 20, cy + Math.sin(a) * 13, 2, 1);
+      }
+      for (let i = 0; i < 12; i++) {
+        const thickness = Math.max(1, 4 - (i >> 1));
+        r('#ad7454', cx - i, cy - thickness, 1, thickness);
+        r('#fff5c4', cx + i, cy, 1, thickness);
+        r('#bd8151', cx - thickness, cy + i, thickness, 1);
+        r('#fff9c7', cx, cy - i, thickness, 1);
+      }
+      // Porch trellises. Small east-facing shadows extend out onto the paths.
+      for (const [x, y] of [
+        [136, 104],
+        [360, 200],
+        [360, 88],
+      ]) {
+        for (let j = 0; j < 15; j++) r('#0c294717', x - 16 + j, y - 5 + j, 35, 1);
+        for (const side of [-1, 1]) pots(x + side * 21, y + 5);
+        for (const k of [-1, 1]) {
+          post(x + 23 * k, y + 6, true);
+        }
+      }
+      for (const [x, y] of [
+        [60, 73],
+        [74, 98],
+        [141, 82],
+        [223, 84],
+        [278, 107],
+        [331, 67],
+        [395, 50],
+        [407, 184],
+        [336, 203],
+        [75, 163],
+        [323, 213],
+        [180, 198],
+        [209, 128],
+        [265, 177],
+        [53, 215],
+      ])
+        pots(x, y, 6 + int(4));
+      for (const x of [94, 98, 102, 106, 110, 114, 118, 122, 126]) {
+        r('#753f40', x, 184, 3, 8);
+        r('#ffdf94', x + 1, 184, 2, 7);
+      }
+      r('#ac5b3a', 94, 188, 34, 2);
+      r('#fff5a9', 94, 187, 34);
+      // Terraced sea rocks and coral at the far corners.
+      for (const [x, y, a] of [
+        [12, 23, 17],
+        [28, 29, 11],
+        [481, 21, 13],
+        [501, 35, 19],
+        [25, 254, 16],
+        [44, 258, 7],
+        [260, 259, 5],
+        [482, 272, 9],
+      ]) {
+        oval('#05759288', x + 5, y + 4, a + 4, 5);
+        oval('#a4fdf1', x, y, a + 2, 5);
+        oval('#303757', x, y - 1, a, 6);
+        oval('#756378', x, y - 5, a - 1, 5);
+        oval('#af8381', x - 1, y - 7, a - 3, 4);
+        oval('#f1bf80', x - 2, y - 9, a - 4, 2);
+        if (a > 10) pots(x, y - 9, a - 4);
+      }
+    }
+    if (id === 'grove') {
+      for (const y of [64, 128]) {
+        const a = y === 64 ? 223 : 207,
+          b = y === 64 ? 289 : 305;
+        r('#00365a66', a, y + 15, b - a, 3);
+        rope(a, y + 13, b, y + 13, 3);
+        for (let x = a; x <= b; x += 16) post(x, y + 17, x === a || x >= b - 4);
+      }
+      for (const [x, y] of [
+        [39, 93],
+        [86, 128],
+        [124, 67],
+        [99, 213],
+        [372, 98],
+        [327, 177],
+        [406, 210],
+        [218, 119],
+        [301, 65],
+      ])
+        pots(x, y, 7);
+      // Sunlight catching gaps in the canopy.
+      for (let i = 0; i < 7; i++) {
+        const x = 18 + int(430);
+        for (let j = 0; j < 190; j++) r('#fffaac13', x + Math.floor((190 - j) * 0.52), j, 7 + ((i * 13) % 18));
+      }
+    }
+    if (id === 'ruins') {
+      for (const [x, y] of [
+        [121, 87],
+        [174, 148],
+        [391, 155],
+        [415, 98],
+        [148, 186],
+        [63, 182],
+      ])
+        pots(x, y, 5);
+      for (const [x, y] of [
+        [214, 51],
+        [361, 51],
+        [199, 219],
+        [375, 219],
+      ])
+        post(x, y, true);
+      // Narrow seams of oxidized brass on the outer temple thresholds.
+      for (let x = 208; x < 369; x += 16) {
+        r('#664f4f', x, 44, 15, 2);
+        r('#f7cd62', x + 2, 44, 11);
+        r('#38bca6', x + 5, 45, 5);
+      }
+    }
+    if (id === 'summit') {
+      for (const [x, y] of [
+        [140, 120],
+        [385, 122],
+        [199, 199],
+        [322, 199],
+        [188, 82],
+        [329, 81],
+      ])
+        post(x, y, true);
+      rope(141, 106, 188, 68, 7, true);
+      rope(329, 67, 385, 108, 8, true);
+    }
+    if (id === 'beacon') {
+      // Small brass astrolabes at the corners of the light chamber.
+      for (const [x, y] of [
+        [105, 92],
+        [391, 92],
+        [105, 176],
+        [391, 176],
+      ]) {
+        for (let i = 0; i < 32; i++) {
+          const a = (i * Math.PI) / 16;
+          r('#fdc667', x + 8 * Math.cos(a), y + 8 * Math.sin(a));
+        }
+        r('#5de3fc', x - 5, y, 11);
+        r('#5de3fc', x, y - 5, 1, 11);
+        r('#fffbc3', x - 1, y - 1, 3, 3);
+      }
+    }
+    if (id !== 'beacon') {
+      for (let i = 0; i < 20; i++) petals.push([int(W), int(H), int(70)]);
+    }
+  }
+
   function build(area) {
     if (cache.has(area)) return cache.get(area).canvas;
     const canvas = document.createElement('canvas');
@@ -701,16 +1050,100 @@
     if (grove || interior || alpine) {
       for (let i = 0; i < 32; i++) motes.push([int(W), int(H), int(60)]);
     }
-    cache.set(area, { canvas, surf, butterflies, motes, fish });
+    const scenery = { canvas, surf, butterflies, motes, fish, lamps: [], swells: [], petals: [], skies: {} };
+    enrich(ctx, area, scenery);
+    cache.set(area, scenery);
     return canvas;
   }
 
-  function animate(ctx, area, t, motion) {
+  function view(area, sky) {
+    const scene = cache.get(area);
+    if (area.id === 'beacon' || !['sunset', 'night'].includes(sky)) return scene.canvas;
+    if (scene.skies[sky]) return scene.skies[sky];
+    const buffer = document.createElement('canvas');
+    buffer.width = W;
+    buffer.height = H;
+    const g = buffer.getContext('2d');
+    const night = sky === 'night';
+    g.drawImage(scene.canvas, 0, 0);
+    const dusk = g.createLinearGradient(0, H, W, 0);
+    dusk.addColorStop(0, night ? '#628bc6' : '#ffe0a1');
+    dusk.addColorStop(0.65, night ? '#6785c2' : '#f3a578');
+    dusk.addColorStop(1, night ? '#5574af' : '#c07ea3');
+    g.globalCompositeOperation = 'multiply';
+    g.fillStyle = dusk;
+    g.fillRect(0, 0, W, H);
+    g.globalCompositeOperation = 'source-over';
+    g.fillStyle = night ? '#161b6045' : '#c0445920';
+    g.fillRect(0, 0, W, H);
+    for (const [x, y] of scene.lamps) {
+      const radius = night ? 23 : 19;
+      const lit = g.createRadialGradient(x, y, 0, x, y, radius);
+      lit.addColorStop(0, '#ffe263af');
+      lit.addColorStop(0.35, '#ffa5376d');
+      lit.addColorStop(1, '#ff680900');
+      g.fillStyle = lit;
+      g.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+      g.fillStyle = '#ffb939';
+      g.fillRect(x - 2, y - 2, 5, 4);
+      g.fillStyle = '#fffab6';
+      g.fillRect(x - 1, y - 2, 3, 4);
+    }
+    scene.skies[sky] = buffer;
+    return buffer;
+  }
+
+  function animate(ctx, area, t, motion, weather = 'day') {
     if (!motion) return;
     const sky = cache.get(area);
     if (!sky) return;
     const tick = Math.floor(t * 10);
     ctx.save();
+    const port = area.id === 'harbor';
+    const night = weather === 'night',
+      evening = weather === 'sunset';
+    const wind = t * 1.4;
+    ctx.fillStyle = night ? '#8ebbf5' : evening ? '#ffdf95' : '#d6ffff';
+    for (const [x, y, len, n, near] of sky.swells) {
+      const k = (tick + n) % 21;
+      if (k >= 14) continue;
+      const a = Math.sin((k * Math.PI) / 14);
+      ctx.globalAlpha = a * (near ? 0.93 : 0.42);
+      ctx.fillRect(x + Math.floor(k / 4), y + Math.round(k / 7), Math.ceil(len * a), 1);
+    }
+    if (port) {
+      // The tips of moorings, the white sloop and the pier lamps reflected in the tide.
+      for (const [x, y, size] of [
+        [168, 271, 10],
+        [29, 122, 16],
+        [486, 207, 11],
+        [373, 260, 5],
+        [37, 169, 12],
+      ]) {
+        for (let k = 0; k < 6; k++) {
+          const shift = Math.round(Math.cos(t * 2.8 + k * 2 + x) * 2.2);
+          ctx.globalAlpha = (6 - k) * 0.088;
+          ctx.fillStyle = night ? '#ffe690' : evening ? '#efb365' : k % 2 ? '#fffdca' : '#08537b';
+          ctx.fillRect(x - size / 2 + k + shift, y + k * 2, Math.max(1, size - k * 2), 1);
+        }
+      }
+    }
+    // A short gust ripples through the grass and carries a few leaves out to sea.
+    for (const [x, y, n] of sky.petals) {
+      const age = (wind + n) % 12;
+      if (age > 5) continue;
+      const a = Math.round(x + age * 18 + 3 * Math.cos(t * 2 + n)),
+        b = Math.round(y + Math.sin(t * 2 + n) * 3 - age * 4);
+      ctx.globalAlpha = Math.sin(age * 0.62) * 0.88;
+      ctx.fillStyle = night ? '#fff99e' : n % 2 ? '#ffed97' : '#fffddd';
+      ctx.fillRect(a, b, 2, 1);
+      ctx.fillRect(a + 1, b - 1, 1, 1);
+      if (age > 2 && age < 3.5) {
+        ctx.globalAlpha *= 0.45;
+        ctx.fillRect(a - 6, b + 1, 5, 1);
+      }
+    }
+    ctx.globalAlpha = 1;
     ctx.fillStyle = '#fcffff';
     for (const [x, y, phase] of sky.surf) {
       const k = (tick + phase) % 30;
@@ -756,5 +1189,5 @@
     ctx.restore();
   }
 
-  window.Terrain = { build, animate };
+  window.Terrain = { build, view, animate };
 })();

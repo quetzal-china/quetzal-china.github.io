@@ -5,19 +5,19 @@ window.Legend = {
     otter: {
       name: ['水獭栗子', 'Pip the Otter'],
       talk: [
-        '阿翎，昨夜风暴里塔灯灭了。十三条船，一条也没回来。去西边的林子、东边的遗迹和北面的山峰取三件信物吧，先去哪儿都行！',
-        'Quill, the lamp went dark in the storm. Thirteen boats are still out. Fetch the relics from the western grove, eastern ruins and northern peak. Any order!',
+        '信使，昨夜风暴里塔灯灭了。十三条船，一条也没回来。去西边的林子、东边的遗迹和北面的山峰取三件信物吧，先去哪儿都行！',
+        'Quetzal, the lamp went dark in the storm. Thirteen boats are still out. Fetch the relics from the western grove, eastern ruins and northern peak. Any order!',
       ],
       after: [
         '三件都齐了！东北角的灯塔就交给你啦。我再把十三根系船桩敲牢些，免得船回来了，码头跑了。',
-        'All three! The lighthouse in the northeast is yours, Quill. I’ll nail down these thirteen posts. Can’t have the pier float off just as the boats get home.',
+        'All three! The lighthouse in the northeast is yours, Quetzal. I’ll nail down these thirteen posts. Can’t have the pier float off just as the boats get home.',
       ],
     },
     owl: {
       name: ['猫头鹰墨点', 'Inky the Owl'],
       talk: [
-        '嘘，阿翎。我把昨夜的风声抄了三遍。照着回声依次敲响三座火盆，风铃就会应你。第一声从北边来。',
-        'Hush, Quill. I wrote down last night’s wind. Echo its tune on the three braziers and the Wind Bell will answer. The first note came from the north.',
+        '嘘，信使。我把昨夜的风声抄了三遍。照着回声依次敲响三座火盆，风铃就会应你。第一声从北边来。',
+        'Hush, Quetzal. I wrote down last night’s wind. Echo its tune on the three braziers and the Wind Bell will answer. The first note came from the north.',
       ],
       after: [
         '好听！明天就把这三声写进谱子。你说还有一声低低的长音？咳，那是我的肚子。',
@@ -49,12 +49,12 @@ window.Legend = {
     gull: {
       name: ['守塔鸥芦白', 'Reed the Keeper'],
       talk: [
-        '阿翎，带着三件信物，踏过西边的风、东边的潮，最后是北方的星。等三块石板都亮了，去碰一碰灯芯。',
-        'Quill, carry the relics over the west wind, the east tide, then the north star. Once all three tiles glow, touch the wick.',
+        '信使，带着三件信物，踏过西边的风、东边的潮，最后是北方的星。等三块石板都亮了，去碰一碰灯芯。',
+        'Quetzal, carry the relics over the west wind, the east tide, then the north star. Once all three tiles glow, touch the wick.',
       ],
       after: [
-        '一盏，两盏……十三盏！船都回了灯号。阿翎，我守了三十年的塔，头一回见大海给我写信。',
-        'One, two… thirteen! Every boat flashed back. Thirty years I’ve kept this light, Quill, and this is the first letter the sea has ever written me.',
+        '一盏，两盏……十三盏！船都回了灯号。信使，我守了三十年的塔，头一回见大海给我写信。',
+        'One, two… thirteen! Every boat flashed back. Thirty years I’ve kept this light, Quetzal, and this is the first letter the sea has ever written me.',
       ],
     },
   },
@@ -90,8 +90,8 @@ window.Legend = {
     beacon: {
       name: ['留给信使的回信', 'For the Courier'],
       body: [
-        '阿翎，是我亲手熄了灯。它还照着旧航道，再亮一刻，就要把船引上沙洲。谢谢你穿过风暴，把一条新路送到我手里。——芦白',
-        'Quill, I put out the light myself. It still pointed down the old channel. One more flash might have run them aground. You brought me a new way home. — Reed',
+        '信使，是我亲手熄了灯。它还照着旧航道，再亮一刻，就要把船引上沙洲。谢谢你穿过风暴，把一条新路送到我手里。——芦白',
+        'Quetzal, I put out the light myself. It still pointed down the old channel. One more flash might have run them aground. You brought me a new way home. — Reed',
       ],
     },
   },
@@ -189,8 +189,8 @@ window.Legend = {
       'Can you skip the coding challenges? Of course. Our captain is still counting on his toes.',
     ],
     [
-      '点一下远处，阿翎会自己找路。也可以直接点居民，轻点儿，墨点怕痒。',
-      'Tap a distant spot and Quill will find a path. You can tap a villager too. Gently, though. Inky’s ticklish.',
+      '点一下远处，信使会自己找路。也可以直接点居民，轻点儿，墨点怕痒。',
+      'Tap a distant spot and Quetzal will find a path. You can tap a villager too. Gently, though. Inky’s ticklish.',
     ],
   ],
 };

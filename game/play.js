@@ -110,7 +110,8 @@
   const received = () => routes.filter((route) => state.courier.delivered[route.id]).length;
   const parcelFor = (kind) =>
     routes.find(
-      (route) => route.recipient === kind && state.courier.found[route.id] && !state.courier.delivered[route.id],
+      (route) =>
+        route.recipient === kind && state.courier.found[route.id] && !state.courier.delivered[route.id],
     );
   const findable = (id) => routes.filter((route) => route.id === id && !state.courier.found[route.id]);
   const unlocks = { 1: 'chick', 3: 'crab', 5: 'wisp' };
@@ -197,7 +198,9 @@
   function save() {
     const ok = write('save1', state);
     if (saved && !ok)
-      toast(t('无法写入存档，本次进度仅保留到页面关闭。', 'Storage unavailable. This session will not persist.'));
+      toast(
+        t('无法写入存档，本次进度仅保留到页面关闭。', 'Storage unavailable. This session will not persist.'),
+      );
     saved = ok;
   }
   function note(title, body, kind, actions = []) {
@@ -271,6 +274,8 @@
   function atlas(selected = state.area) {
     const d = open(t('群岛海图', 'Island chart'), 'map', 'chart');
     d.body.innerHTML = '<div class="ocean"></div><div class="itinerary"></div>';
+    const travel = button(t('去旅行', 'Travel'), () => IslandTrips.open(), 'mini', 'spark');
+    d.el.querySelector('.win-close').before(travel);
     const map = new IslandAtlas($('.ocean', d.body), {
       select: (id) => {
         selected = id;
@@ -321,6 +326,7 @@
       tools.append(button(t('代码挑战', 'Code trial') + (state.challenges[id] ? ' ✓' : ''), () => trial(id)));
       if (id === 'voyage') tools.append(button(t('钓鱼', 'Fish'), fish));
       if (id === 'harbor' || id === 'voyage') tools.append(bayLink());
+      if (id === 'summit') tools.append(button(t('天文馆', 'Stars'), () => IslandTrips.go('stars')));
       const go = button(
         locked
           ? t('信物 ', 'Relics ') + count() + '/3'
@@ -419,7 +425,8 @@
         state.done.voyage = state.bag.star = true;
         save();
         chime('win');
-        $('p', tools).textContent = t('星砂入袋！用时 ', 'Stardust collected in ') + seconds.toFixed(2) + ' s';
+        $('p', tools).textContent =
+          t('星砂入袋！用时 ', 'Stardust collected in ') + seconds.toFixed(2) + ' s';
         best.textContent = t('最佳 ', 'Best ') + record.toFixed(2) + ' s';
         timer.textContent = seconds.toFixed(2) + ' s';
         pause.disabled = true;
@@ -455,8 +462,8 @@
     };
     d.pause = (p) => sea.pause(p || paused);
   }
-  function bay() {
-    window.Moonwake.open(state, save);
+  function bay(start) {
+    window.Moonwake.open(state, save, start);
   }
   function bayLink() {
     const b = button(t('月栖湾', 'Moonwake'), bay, 'bay-open', 'moon');
@@ -475,6 +482,7 @@
       [
         [t('垂钓', 'Fish'), fish],
         [t('出航', 'Sail'), sail],
+        [t('夜航', 'Nightfall'), () => IslandTrips.open(2)],
         [t('月栖湾', 'Moonwake'), bay, 'gold'],
       ],
     );
@@ -484,7 +492,7 @@
     note(t(...data.name), t(...data.body), 'chest');
   }
   function journal() {
-    const d = open(t('阿翎的手账', 'Quill’s journal'), 'book', 'journal');
+    const d = open(t('信使的手账', 'Quetzal’s journal'), 'book', 'journal');
     const log = d.body;
     function section(title) {
       const h = document.createElement('h3');
@@ -508,7 +516,8 @@
         const b = button(
           t(info[0], info[1]),
           () => {
-            if (state.bag[kind]) note(t(info[0], info[1]), t(info[2], info[3]), kind === 'flower' ? 'hero' : kind);
+            if (state.bag[kind])
+              note(t(info[0], info[1]), t(info[2], info[3]), kind === 'flower' ? 'hero' : kind);
             else atlas(Object.keys(relic).find((id) => relic[id] === kind));
           },
           state.bag[kind] ? 'collected' : 'unknown',
@@ -517,8 +526,10 @@
         else b.prepend(art(kind));
         inventory.append(b);
       }
+      inventory.append(button(t('纪念卡册', 'Card album'), () => IslandAlbum.open(), 'gold', 'book'));
       const requests = section(t('海岛探索', 'Exploration'));
       requests.append(
+        button(t('去旅行', 'Travel guide'), () => IslandTrips.open(), 'gold', 'map'),
         bayLink(),
         button(t('邮局', 'Mail') + ' ' + received() + '/' + routes.length, courier, 'post-btn', 'book'),
         button(t('听潮旅店', 'Inn'), inn, '', 'house'),
@@ -542,10 +553,15 @@
       const side = section(t('海港见闻', 'Harbor tales'));
       side.append(
         button(name('voyage') + (state.done.voyage ? ' ✓' : ''), sail),
-        button(t('鱼类图鉴', 'Fish album') + ' ' + Object.keys(read('fish.v1', {})).length + '/6', fish),
+        button(
+          t('鱼类图鉴', 'Fish album') + ' ' + Fishing.guide().filter((f) => f.record).length + '/6',
+          fish,
+        ),
       );
       if (state.done.beacon) side.append(button(t('重温归航', 'Homecoming'), ending, 'gold', 'spark'));
-      const trials = section(t('代码挑战', 'Code trials') + ' · ' + Object.keys(state.challenges).length + '/6');
+      const trials = section(
+        t('代码挑战', 'Code trials') + ' · ' + Object.keys(state.challenges).length + '/6',
+      );
       for (const id of Object.keys(island))
         trials.append(
           button(
@@ -565,8 +581,8 @@
       t('存档管理', 'Local progress'),
       saved
         ? t(
-            '重新开始会清除本浏览器中的主线、月栖湾、信件、代码挑战、伙伴、投递和天色印记，保留鱼类图鉴与航海纪录。',
-            'Restart clears this browser’s story, Moonwake Bay, letters, trials, companions, deliveries and sky stamps. Fish and sailing records stay.',
+            '重新开始会清除当前玩家的主线、月栖湾、信件、代码挑战、伙伴、投递和天色印记，保留鱼类图鉴与航海纪录。',
+            'Restart clears this player’s story, Moonwake Bay, letters, trials, companions, deliveries and sky stamps. Fish and sailing records stay.',
           )
         : t('当前浏览器没有允许本地存储。', 'Browser storage is unavailable.'),
       'map',
@@ -603,8 +619,8 @@
     d.body.innerHTML = '<canvas></canvas><p></p><div class="hint-nav"></div>';
     const scene = new Homecoming($('canvas', d.body), { motion });
     $('p', d.body).textContent = t(
-      '光沿着新水道拐了个弯。第一声船笛从雾里传来，接着是第二声、第三声……栗子数到十三，把最后一根缆绳系好。阿翎的邮袋空了，里面却多了一枚沾着盐的邮票。',
-      'The light bends around the sandbar. One horn sounds, then a second, a third… Pip counts thirteen and ties the last line. Quill’s mailbag is empty, except for a single salt-stained stamp.',
+      '光沿着新水道拐了个弯。第一声船笛从雾里传来，接着是第二声、第三声……栗子数到十三，把最后一根缆绳系好。信使的邮袋空了，里面却多了一枚沾着盐的邮票。',
+      'The light bends around the sandbar. One horn sounds, then a second, a third… Pip counts thirteen and ties the last line. Quetzal’s mailbag is empty, except for a single salt-stained stamp.',
     );
     $('.hint-nav', d.body).append(
       button(t('留在岛上', 'Keep exploring'), d.close),
@@ -612,7 +628,7 @@
         t('回到首页', 'Title screen'),
         () => {
           while (top()) top().close();
-          site.sky('night');
+          site.sky('night', false);
         },
         'gold',
         'house',
@@ -629,7 +645,7 @@
         : ready()
           ? t('信物齐了！前往东北角的灯塔。', 'Enter the tower in the northeast.')
           : !state.greeted.otter
-            ? t('阿翎，点一下身旁的水獭栗子。', 'Talk to Pip the otter beside you.')
+            ? t('信使，点一下身旁的水獭栗子。', 'Talk to Pip the otter beside you.')
             : t('从西、东、北三条路找回信物。', 'Seek relics to the west, east and north.');
     if (done(id))
       return id === 'beacon'
@@ -823,10 +839,10 @@
     if (kind === 'tablet') showHint();
     if (id === 'home')
       note(
-        t('阿翎的工作间', 'Quill’s workshop'),
+        t('信使的工作间', 'Quetzal’s workshop'),
         t(
-          '海风吹开了窗。阿翎的航海手账压着海图的一角，书页间还夹着一片羽毛。',
-          'The sea breeze has pushed the window open. Quill’s journal weighs down a corner of the chart, a feather tucked between its pages.',
+          '海风吹开了窗。信使的航海手账压着海图的一角，书页间还夹着一片羽毛。',
+          'The sea breeze has pushed the window open. Quetzal’s journal weighs down a corner of the chart, a feather tucked between its pages.',
         ),
         'hero',
         [pageAction('projects', [t('海图', 'Map'), () => atlas()]), [t('手账', 'Journal'), journal, 'gold']],
@@ -940,13 +956,16 @@
   }
   function bird() {
     note(
-      t('信使阿翎', 'Quill the courier'),
+      t('信使 Quetzal', 'Quetzal the courier'),
       t(
         '我住在风铃港。水獭栗子说，昨夜灯塔熄了，十三艘船迷了路。你能陪我去一趟吗？',
         'I live in Bellport. Pip says the lighthouse went dark and thirteen boats are lost. Will you come along?',
       ),
       'hero',
-      [pageAction('profile', [t('海图', 'Map'), () => atlas()]), [t('出发', 'Let’s go'), () => play(), 'gold']],
+      [
+        pageAction('profile', [t('海图', 'Map'), () => atlas()]),
+        [t('出发', 'Let’s go'), () => play(), 'gold'],
+      ],
     );
   }
   function blooms() {

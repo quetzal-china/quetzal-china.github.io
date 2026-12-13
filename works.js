@@ -12,8 +12,8 @@ window.islandWorks = {
         en: 'The Chart Room',
       },
       story: {
-        zh: '船还没下水，图纸上已经留好了十三盏灯的位置。阿翎又添了一个小方框。那是船尾的信箱。',
-        en: 'Long before the launch, the plans showed thirteen lamps. Quill drew one more square, just big enough for a mailbox on the stern.',
+        zh: '船还没下水，图纸上已经留好了十三盏灯的位置。信使又添了一个小方框。那是船尾的信箱。',
+        en: 'Long before the launch, the plans showed thirteen lamps. Quetzal drew one more square, just big enough for a mailbox on the stern.',
       },
     },
     {
@@ -38,8 +38,8 @@ window.islandWorks = {
         en: 'The Bell Exchange',
       },
       story: {
-        zh: '屋檐下挂着一百只铜铃。阿翎刚想一扇窗一扇窗地问，三楼就传来叮的一声。',
-        en: 'A hundred bells hang under the eaves. Just as Quill prepares to knock on every window, one rings on the third floor.',
+        zh: '屋檐下挂着一百只铜铃。信使刚想一扇窗一扇窗地问，三楼就传来叮的一声。',
+        en: 'A hundred bells hang under the eaves. Just as Quetzal prepares to knock on every window, one rings on the third floor.',
       },
     },
     {
@@ -51,8 +51,8 @@ window.islandWorks = {
         en: 'The Tidal Cinema',
       },
       story: {
-        zh: '放映员认得阿翎。灯一暗，银幕上的浪花正好接上了上回散场时的那一朵。',
-        en: 'The projectionist remembers Quill. As the lamps go down, the very wave that hung in the air last time breaks on the sand.',
+        zh: '放映员认得信使。灯一暗，银幕上的浪花正好接上了上回散场时的那一朵。',
+        en: 'The projectionist remembers Quetzal. As the lamps go down, the very wave that hung in the air last time breaks on the sand.',
       },
     },
     {
@@ -90,8 +90,8 @@ window.islandWorks = {
         en: 'The Key Shop',
       },
       story: {
-        zh: '师傅摇了摇钥匙串。风铃港有多少扇门，阿翎没数清，倒是听出了一首曲子。',
-        en: 'The locksmith shakes a ring of keys. Quill loses count of the doors in Bellport, but makes out a tune.',
+        zh: '师傅摇了摇钥匙串。风铃港有多少扇门，信使没数清，倒是听出了一首曲子。',
+        en: 'The locksmith shakes a ring of keys. Quetzal loses count of the doors in Bellport, but makes out a tune.',
       },
     },
     {
@@ -116,8 +116,8 @@ window.islandWorks = {
         en: 'The Far Shore Tea House',
       },
       story: {
-        zh: '阿翎在西岸点了一壶茶。等它飞到东岸，茶已经沏好了，连它不爱吃姜的事，伙计都知道。',
-        en: 'Quill orders tea on the west bank. On the east bank a cup is waiting, and the server already knows to leave out the ginger.',
+        zh: '信使在西岸点了一壶茶。等它飞到东岸，茶已经沏好了，连它不爱吃姜的事，伙计都知道。',
+        en: 'Quetzal orders tea on the west bank. On the east bank a cup is waiting, and the server already knows to leave out the ginger.',
       },
     },
     {
@@ -168,8 +168,8 @@ window.islandWorks = {
         en: 'The Calendar Office',
       },
       story: {
-        zh: '这里有一本日历，每个月都过三十天。阿翎翻到二月三十日，里面还夹着一张生日请帖。',
-        en: 'In one calendar every month lasts thirty days. Quill opens it to February 30 and finds a birthday invitation.',
+        zh: '这里有一本日历，每个月都过三十天。信使翻到二月三十日，里面还夹着一张生日请帖。',
+        en: 'In one calendar every month lasts thirty days. Quetzal opens it to February 30 and finds a birthday invitation.',
       },
     },
     {
@@ -181,8 +181,8 @@ window.islandWorks = {
         en: 'The Half-Sentence Bookshop',
       },
       story: {
-        zh: '阿翎才说了半句书名，梯子已经沿着书架滑了出去。等它把话说完，书刚好落在翅膀上。',
-        en: 'Halfway through the title, the ladder starts sliding along the shelves. The book lands in Quill’s wings just as the last word leaves his beak.',
+        zh: '信使才说了半句书名，梯子已经沿着书架滑了出去。等它把话说完，书刚好落在翅膀上。',
+        en: 'Halfway through the title, the ladder starts sliding along the shelves. The book lands in Quetzal’s wings just as the last word leaves his beak.',
       },
     },
     {
@@ -194,8 +194,8 @@ window.islandWorks = {
         en: 'The Bottle Archive',
       },
       story: {
-        zh: '一整面墙的玻璃瓶，里面装的都是信。阿翎只记得信纸有股橘子味，管理员还是找到了。',
-        en: 'The wall is lined with bottles of letters. All Quill remembers is the scent of orange peel. The archivist finds it anyway.',
+        zh: '一整面墙的玻璃瓶，里面装的都是信。信使只记得信纸有股橘子味，管理员还是找到了。',
+        en: 'The wall is lined with bottles of letters. All Quetzal remembers is the scent of orange peel. The archivist finds it anyway.',
       },
     },
     {
@@ -207,8 +207,8 @@ window.islandWorks = {
         en: 'The Harbor Office',
       },
       story: {
-        zh: '盖章、领钥匙、在访客簿上留一根羽毛。第二天阿翎才知道，隔壁三座港口也认这枚小小的印章。',
-        en: 'A stamp, a key and a feather in the guest book. The next day Quill learns that three neighboring ports recognize the same little seal.',
+        zh: '盖章、领钥匙、在访客簿上留一根羽毛。第二天信使才知道，隔壁三座港口也认这枚小小的印章。',
+        en: 'A stamp, a key and a feather in the guest book. The next day Quetzal learns that three neighboring ports recognize the same little seal.',
       },
     },
     {
@@ -222,8 +222,8 @@ window.islandWorks = {
         en: 'The Grove Gauge',
       },
       story: {
-        zh: '阿翎在溪边钉了第一根水尺。沿着刻痕往上游走，它找到了那道只开了一半的闸门。今天，新水尺也钉好了。',
-        en: 'Quill planted a gauge by the stream. Following the watermarks upstream led to a half-open sluice. Today a second gauge stands beside it.',
+        zh: '信使在溪边钉了第一根水尺。沿着刻痕往上游走，它找到了那道只开了一半的闸门。今天，新水尺也钉好了。',
+        en: 'Quetzal planted a gauge by the stream. Following the watermarks upstream led to a half-open sluice. Today a second gauge stands beside it.',
       },
     },
   ],

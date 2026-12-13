@@ -72,7 +72,7 @@
         elapsed = 0;
         encore = null;
       }
-      const interactive = motion() && !paused && selected === 'ascii';
+      const interactive = !paused && selected === 'ascii';
       const hint = interactive ? t('点亮流星，唤起浪花', 'Send a shooting star and call the whale') : '';
       canvas.tabIndex = interactive ? 0 : -1;
       canvas.setAttribute('role', interactive ? 'button' : 'img');
@@ -92,6 +92,7 @@
       dialog.el.dataset.scene = key;
       for (const [k, button] of Object.entries(choices)) button.setAttribute('aria-pressed', String(k === key));
       if (remember) write('radio.scene', key);
+      if (key === 'ascii') window.IslandTrips?.award?.('radio-2');
       elapsed = 0;
       encore = null;
       update();
@@ -121,8 +122,10 @@
       update();
     };
     function cue(x, y) {
-      if (selected !== 'ascii' || paused || !motion()) return;
+      if (selected !== 'ascii' || paused) return;
       encore = { at: elapsed / 1000, x: Math.min(298, Math.max(18, x)), y: Math.max(18, y) };
+      if (!motion()) RadioNight.draw(g, 0, { ...encore, at: -1 });
+      window.IslandTrips?.award?.('radio-3');
       site.chime('step');
     }
     canvas.addEventListener('click', (e) => {

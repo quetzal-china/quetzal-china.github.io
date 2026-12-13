@@ -1,8 +1,8 @@
 // Moonwake Bay. Each pair is [简体中文, English].
 window.BayStory = {
   intro: [
-    '冬日风暴那夜，风铃港的塔灯暗了，月栖湾的灯会也散了。阿翎，我们还欠对岸一桌团圆饭。',
-    'The tower went dark in the storm. Our lantern fair ended early. We still owe Bellport a feast, Quill.',
+    '冬日风暴那夜，风铃港的塔灯暗了，月栖湾的灯会也散了。信使，我们还欠对岸一桌团圆饭。',
+    'The tower went dark in the storm. Our lantern fair ended early. We still owe Bellport a feast, Quetzal.',
   ],
   plans: {
     mill: {
@@ -12,8 +12,8 @@ window.BayStory = {
         'Malt the field mouse holds up an empty pail. “The mill’s idle. Our hilltop berries are thirsty.”',
       ],
       after: [
-        '多谢阿翎！听，水爬上坡啦。今年的灯莓酱，每桌能多添一勺。',
-        'Thanks, Quill! Hear the water climbing the hill? An extra spoonful of jam for every table!',
+        '多谢信使！听，水爬上坡啦。今年的灯莓酱，每桌能多添一勺。',
+        'Thanks, Quetzal! Hear the water climbing the hill? An extra spoonful of jam for every table!',
       ],
     },
     bridge: {
@@ -34,8 +34,8 @@ window.BayStory = {
         'Pear hugs her sign. “Since the arch fell, my best customer’s walked right past my stall three times.”',
       ],
       after: [
-        '阿翎，听见没？刚过牌楼就有人喊「老样子」！多谢你把老主顾带回来。',
-        'Hear that, Quill? “The usual!” before he’s even through the arch. Thanks for bringing him back.',
+        '信使，听见没？刚过牌楼就有人喊「老样子」！多谢你把老主顾带回来。',
+        'Hear that, Quetzal? “The usual!” before he’s even through the arch. Thanks for bringing him back.',
       ],
     },
     lantern: {
@@ -45,18 +45,18 @@ window.BayStory = {
         'Reed sends word from Bellport. “Same as always. When the great lantern rises, thirteen boats set out.”',
       ],
       after: [
-        '谢谢你，阿翎。灯上那行「开饭啦」，我特意写得大了些，隔海也看得清。',
-        'Thank you, Quill. I painted “Supper’s ready!” big enough to read across the bay.',
+        '谢谢你，信使。灯上那行「开饭啦」，我特意写得大了些，隔海也看得清。',
+        'Thank you, Quetzal. I painted “Supper’s ready!” big enough to read across the bay.',
       ],
     },
   },
   festival: [
-    '长桌从集市一直摆到海堤。阿翎，放起天灯，请对岸入席吧。',
-    'One long table runs from the market to the seawall. Send up the lantern, Quill. Invite Bellport over.',
+    '长桌从集市一直摆到海堤。信使，放起天灯，请对岸入席吧。',
+    'One long table runs from the market to the seawall. Send up the lantern, Quetzal. Invite Bellport over.',
   ],
   ending: [
-    '海上应了十三声船笛。栗子往旁边挪了挪。「阿翎，谁教你送完请帖就走的？坐呀。」',
-    'Thirteen horns answer. Pip scoots over. “Quill, you brought the invitations. Stay for supper!”',
+    '海上应了十三声船笛。栗子往旁边挪了挪。「信使，谁教你送完请帖就走的？坐呀。」',
+    'Thirteen horns answer. Pip scoots over. “Quetzal, you brought the invitations. Stay for supper!”',
   ],
   visits: [
     [
@@ -80,8 +80,8 @@ window.BayStory = {
       'Reed folds his letters into boats. The children borrow a basin of water before opening them.',
     ],
     [
-      '阿翎的围巾飘进了染坊。隔天，湾里多了一种颜色，叫「送信红」。',
-      'Quill’s scarf blew into the dye shop. Next day the bay had a new color called Courier Red.',
+      '信使的围巾飘进了染坊。隔天，湾里多了一种颜色，叫「送信红」。',
+      'Quetzal’s scarf blew into the dye shop. Next day the bay had a new color called Courier Red.',
     ],
   ],
 };

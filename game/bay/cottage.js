@@ -950,6 +950,10 @@
         ctx.save();
         painted = interior(data.sky, data.dye);
         refresh();
+        if (room) {
+          room.update(data);
+          if (data.sky === 'sunset') award('room-2');
+        }
       }
       undo.onclick = () => {
         if (!previous) return;
@@ -1057,6 +1061,106 @@
         );
         list.append(card);
       }
+      // Editing always stays on the pixel board. The cutaway only reads its live layout.
+      let room = null;
+      const view = document.createElement('div');
+      view.className = 'bc-observe';
+      view.hidden = true;
+      get('.bc-stage').prepend(view);
+      const toggle = document.createElement('button');
+      toggle.className = 'bc-view';
+      toggle.type = 'button';
+      get('.bc-tools').append(toggle);
+      const seen = new Set();
+      function award(key) {
+        if (seen.has(key)) return;
+        seen.add(key);
+        window.IslandTrips?.award(key);
+      }
+      function mode(enabled) {
+        el.classList.toggle('bc-looking', enabled);
+        view.hidden = !enabled;
+        toggle.textContent = enabled ? t('布置', 'Edit') : t('观景', 'View');
+        if (!enabled && window.THREE && window.WebGL2RenderingContext)
+          toggle.textContent = t('3D 小屋', '3D view');
+        toggle.setAttribute('aria-pressed', String(enabled));
+        toggle.title = enabled
+          ? t('返回像素布置', 'Back to pixel editor')
+          : t('立体观察小屋', 'Inspect cottage in 3D');
+      }
+      function leave() {
+        room?.destroy();
+        room = null;
+        view.replaceChildren();
+        mode(false);
+        refresh();
+        sync();
+        toggle.focus({ preventScroll: true });
+      }
+      function inspect() {
+        if (room) {
+          leave();
+          return;
+        }
+        selected = '';
+        hovering = null;
+        drag = null;
+        draw();
+        mode(true);
+        const surface = document.createElement('canvas');
+        surface.tabIndex = 0;
+        surface.dataset.cursor = 'push';
+        const tray = document.createElement('div');
+        tray.className = 'bc-lens';
+        const say = document.createElement('div');
+        say.className = 'bc-hint';
+        say.setAttribute('role', 'status');
+        view.append(surface, tray, say);
+        const lost = () => {
+          leave();
+          ctx.toast(t('已回到像素小屋。家具布置仍在。', 'Pixel view restored. Your layout is safe.'));
+        };
+        const hint = () =>
+          room.flat
+            ? t('原画观察 · 拖动看细节', 'Pixel view · Drag to pan')
+            : t('立体观察 · 拖动或用方向键', '3D view · Drag or use arrow keys');
+        const action = (key) => {
+          if (key === 'light') light.click();
+          else if (key === 'fabric') style.click();
+          say.textContent = records.get(key)?.name || hint();
+        };
+        try {
+          room = new window.BayRoom(surface, { source: field, data, award, action, lost });
+        } catch {
+          lost();
+          return;
+        }
+        say.textContent = hint();
+        surface.setAttribute(
+          'aria-label',
+          hint() + ' · ' + t('加减键缩放，0 复位', 'Plus or minus to zoom, 0 to center'),
+        );
+        for (const [caption, label, fn] of [
+          ['−', t('缩小', 'Zoom out'), () => room.zoomBy(-0.2)],
+          ['+', t('放大', 'Zoom in'), () => room.zoomBy(0.2)],
+          [t('复位', 'Reset'), t('复位', 'Reset'), () => room.reset()],
+        ]) {
+          const key = document.createElement('button');
+          key.type = 'button';
+          key.textContent = caption;
+          key.title = label;
+          key.setAttribute('aria-label', label);
+          key.onclick = fn;
+          tray.append(key);
+        }
+        sync();
+        surface.focus({ preventScroll: true });
+        award('room-1');
+        if (data.sky === 'sunset') award('room-2');
+      }
+      toggle.onclick = inspect;
+      this.disposeRoom = () => room?.destroy();
+      mode(false);
       refresh();
       const reduced = matchMedia('(prefers-reduced-motion: reduce)');
       const tick = () => {
@@ -1066,11 +1170,12 @@
       };
       const sync = () => {
         clearInterval(this.timer);
-        if (this.paused || document.hidden || !el.isConnected) return;
+        if (room || this.paused || document.hidden || !el.isConnected) return;
         if (ctx.motion() && !reduced.matches) this.timer = setInterval(tick, 160);
       };
       this.pause = (paused) => {
         this.paused = paused;
+        room?.pause(paused);
         if (paused) drag = hovering = null;
         else draw();
         sync();
@@ -1080,6 +1185,7 @@
       sync();
     }
     destroy() {
+      this.disposeRoom();
       this.events.abort();
       clearInterval(this.timer);
       this.root.remove();

@@ -1,0 +1,188 @@
+.window.trip.trip-diorama {
+  width: min(1110px, calc(100vw - 16px));
+}
+.window.trip.trip-diorama .win-body {
+  padding: 0;
+}
+.bp-scape {
+  background: #fff7dd;
+  color: #14243e;
+  font: 400 17px/1.4 var(--game);
+  container: bellport / inline-size;
+}
+.bp-stage {
+  position: relative;
+  isolation: isolate;
+  height: clamp(342px, 57dvh, 625px);
+  background: #19719d;
+  border-bottom: 3px solid #14243e;
+}
+.bp-stage .bp-model {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  outline-offset: -4px !important;
+}
+.bp-stage .bp-model:active {
+  cursor: grabbing;
+}
+.bp-scape button {
+  min-height: 40px;
+  min-width: 39px;
+  touch-action: manipulation;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid #14243e;
+  box-shadow:
+    0 2px #14243e,
+    inset 0 -3px #ebc987;
+  background: #fffbed;
+  color: #14243e;
+  border-radius: 3px;
+  padding: 5px 10px 7px;
+  font: inherit;
+}
+.bp-scape button:focus-visible {
+  outline: 3px solid #ec562c;
+  outline-offset: 2px;
+}
+.bp-scape button[aria-pressed='true'],
+.bp-scape button.bp-visit {
+  background: #ffda50;
+  box-shadow:
+    0 2px #14243e,
+    inset 0 -3px #eb992d;
+}
+.bp-scape button:hover {
+  outline: 2px solid #eb831c;
+  outline-offset: -4px;
+}
+.bp-scape button:active {
+  transform: translateY(2px);
+}
+.bp-skies,
+.bp-zoom,
+.bp-towns,
+.bp-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.bp-skies,
+.bp-zoom,
+.bp-help {
+  position: absolute;
+  left: 12px;
+  top: 11px;
+}
+.bp-zoom {
+  left: auto;
+  right: 12px;
+}
+.bp-help {
+  top: auto;
+  bottom: 12px;
+  pointer-events: none;
+  padding: 4px 10px;
+  background: #102243dc;
+  color: #fff4cf;
+}
+.bp-foot {
+  padding: 10px 16px 15px;
+  gap: 14px;
+}
+.bp-note {
+  flex: 1;
+  margin: 0;
+  font: inherit;
+}
+.bp-status {
+  font-size: 15px;
+  color: #086766;
+}
+.bp-towns {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  padding: 12px 16px 6px;
+}
+.bp-towns button {
+  min-width: 0;
+  padding-inline: 3px;
+}
+.bp-towns button.bp-seen::before {
+  content: '✓';
+  padding-right: 4px;
+  color: #08695d;
+}
+@container bellport (max-width:725px) {
+  .bp-scape .bp-stage {
+    height: clamp(285px, 66cqi, 430px);
+  }
+  .bp-scape button {
+    font-size: 15px;
+  }
+  .bp-skies,
+  .bp-zoom {
+    gap: 4px;
+    top: 6px;
+    left: 6px;
+  }
+  .bp-zoom {
+    left: auto;
+    right: 6px;
+  }
+  .bp-help {
+    left: 6px;
+    bottom: 6px;
+    font-size: 14px;
+  }
+  .bp-stage button {
+    padding: 4px 6px 6px;
+    min-height: 36px;
+    min-width: 33px;
+  }
+  .bp-towns {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    padding: 10px 8px 4px;
+    gap: 7px;
+  }
+  .bp-towns button {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .bp-foot {
+    padding: 9px 8px 12px;
+    gap: 9px;
+    flex-wrap: wrap;
+  }
+  .bp-note {
+    order: -1;
+    flex-basis: 100%;
+    font-size: 15px;
+  }
+  .bp-status {
+    flex: 1;
+  }
+}
+@container bellport (max-width:374px) {
+  .bp-scape .bp-stage button {
+    font-size: 13px;
+    padding-inline: 4px;
+    min-width: 30px;
+  }
+  .bp-towns button {
+    font-size: 13px;
+  }
+  .bp-towns button.bp-seen::before {
+    padding-right: 1px;
+  }
+}
+@media (max-height: 530px) and (orientation: landscape) {
+  .bp-scape .bp-stage {
+    height: max(255px, 63dvh);
+  }
+}

@@ -11,7 +11,7 @@
       orders: [{ berry: 2 }, { berry: 3 }, { berry: 2, flax: 1 }, { berry: 4 }, { berry: 1 }],
       barter: { berry: 4 },
       lines: [
-        ['灶火刚旺。阿翎，带灯莓来了吗？', 'The fire’s just right. Any lampberries today, Quill?'],
+        ['灶火刚旺。信使，带灯莓来了吗？', 'The fire’s just right. Any lampberries today, Quetzal?'],
         [
           '一把灯莓，半勺海盐。嘘，这是祖母的秘方。',
           'Berries, a pinch of sea salt… Shh, that’s Gran’s recipe.',
@@ -38,7 +38,7 @@
         ],
         ['我把最甜的一罐写上了你的名字。', 'Your name’s on the sweetest jar.'],
         ['如今隔着半条街，我就能听出你的脚步。', 'I know your footsteps from halfway down the street.'],
-        ['阿翎，灶边那把小椅子，往后就归你啦。', 'The little chair by my stove is yours now, Quill.'],
+        ['信使，灶边那把小椅子，往后就归你啦。', 'The little chair by my stove is yours now, Quetzal.'],
       ],
     },
     {
@@ -104,8 +104,8 @@
           'I feared the dark until I learned how to find the stars.',
         ],
         [
-          '阿翎，你那条红围巾，比码头的灯还好认。',
-          'Quill, I can spot your red scarf before I see the harbor lights.',
+          '信使，你那条红围巾，比码头的灯还好认。',
+          'Quetzal, I can spot your red scarf before I see the harbor lights.',
         ],
       ],
       thanks: [

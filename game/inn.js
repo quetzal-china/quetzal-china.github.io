@@ -645,7 +645,7 @@
       ],
       2,
     );
-    // Reflections, dust, steam and a fresh cup for Quill.
+    // Reflections, dust, steam and a fresh cup for Quetzal.
     for (let i = 0; i < 16; i++) {
       const x = 41 + ((i * 19) % 108),
         y = 80 + ((i * 17) % 23);
@@ -753,8 +753,8 @@
       say(
         host,
         tr(
-          '阿翎，给你留了靠窗的位置。炉子旁那张椅子嘛……盐花先来的。',
-          'Quill! I saved you a seat by the window. As for the one by the stove… Flake got there first.',
+          '信使，给你留了靠窗的位置。炉子旁那张椅子嘛……盐花先来的。',
+          'Quetzal! I saved you a seat by the window. As for the one by the stove… Flake got there first.',
         ),
       );
       const purr = [
@@ -800,8 +800,14 @@
         state.since = state.t;
         state.choice = id;
         if (id === 'rumor') say(host, rumor());
-        if (id === 'tea') say(host, pours[teas++ % pours.length]);
-        if (id === 'cat') say(tr('店猫 · 盐花', 'Flake · Inn cat'), purr[pats++ % purr.length]);
+        if (id === 'tea') {
+          say(host, pours[teas++ % pours.length]);
+          window.IslandTrips?.award?.('harbor-11');
+        }
+        if (id === 'cat') {
+          say(tr('店猫 · 盐花', 'Flake · Inn cat'), purr[pats++ % purr.length]);
+          window.IslandTrips?.award?.('harbor-12');
+        }
         for (const b of bar.children) b.classList.toggle('bell-active', b.dataset.spot === id);
         if (id === 'cat' && pats % 3 === 0) chime('win');
         this.paint();

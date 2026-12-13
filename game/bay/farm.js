@@ -611,7 +611,7 @@
         ['mill', 231, 16, 40, 50, t('风车 · 打开修造铺', 'Windmill · Open workshop')],
         ['cottage', 73, 24, 46, 42, t('拜访海边小屋', 'Visit the cottage')],
         ['well', 265, 87, 27, 29, t('打水浇田', 'Water the beds')],
-        ['quill', 66, 84, 25, 29, t('请阿翎翻开农书', 'Read Quill’s field notes')],
+        ['quill', 66, 84, 25, 29, t('请信使翻开农书', 'Read Quetzal’s field notes')],
       ];
       for (const [id, x, y, w, h, label] of spots) {
         const marker = make('button', 'bf-marker');
@@ -763,8 +763,8 @@
       }
       const text = [
         t(
-          '一、先点种子，再点空地。再点一次给苗浇水。一天四瓢，也可以按浇水让阿翎代劳。',
-          'Pick a seed, then an empty bed. Tap a sprout to water it. You get four pours a day. Water lets Quill choose.',
+          '一、先点种子，再点空地。再点一次给苗浇水。一天四瓢，也可以按浇水让信使代劳。',
+          'Pick a seed, then an empty bed. Tap a sprout to water it. You get four pours a day. Water lets Quetzal choose.',
         ),
         t(
           '二、点下一日，浇过水的苗长一格，三格成熟。晴天灯莓、风天海麻多长一格。雨天浇遍全田。',
@@ -792,7 +792,7 @@
           '1 / 2 seeds · W water · D next day · R harvest · arrows move · Enter tend',
         ),
       ];
-      const head = make('h3', '', t('阿翎的农书', 'Quill’s field notes'));
+      const head = make('h3', '', t('信使的农书', 'Quetzal’s field notes'));
       if (this.f.bouquets)
         text.splice(
           -1,

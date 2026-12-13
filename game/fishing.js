@@ -6,7 +6,7 @@
     INK = '#14243e',
     WHITE = '#fffdf2';
   const { sin, cos, abs, round, floor, min, max } = Math;
-  const storeKey = 'quetzal.fish.v1';
+  const storeKey = 'fish.v1';
   const species = [
     {
       id: 'citrus',
@@ -117,8 +117,10 @@
               c = y > 12 ? shine : (x + floor(y / 3)) % 6 < 2 ? shadow : y < 8 ? light : base;
             break;
           case 1:
-            if (tail || (x > 7 && x < 22 && y > max(1, 9 - (x - 7) * 1.5) && y < 10)) c = x % 3 ? base : shadow;
-            if (body(x - 13, y - 11, 11, 3.7) || (y === 11 && x <= 6)) c = y > 12 ? shine : y < 11 ? base : light;
+            if (tail || (x > 7 && x < 22 && y > max(1, 9 - (x - 7) * 1.5) && y < 10))
+              c = x % 3 ? base : shadow;
+            if (body(x - 13, y - 11, 11, 3.7) || (y === 11 && x <= 6))
+              c = y > 12 ? shine : y < 11 ? base : light;
             if (x > 13 && x < 20 && y > 13 && y < 17 && x + y > 30) c = shadow;
             break;
           case 2:
@@ -218,14 +220,16 @@
         w = rng(10) + 1;
       const path = abs(x - 128 + sin(y * 1.5) * 7) < (y - 50) * 0.6 + 5;
       pixel(g, path && rng(3) ? '#eaffffbb' : rng(2) ? '#146ece50' : '#8dfff959', x, y, w);
-      if (!rng(5) && (x > 112 || y > 65) && (x + w < 235 || y > 75)) swells.push([x, y, w, rng(40) / 6, path]);
+      if (!rng(5) && (x > 112 || y > 65) && (x + w < 235 || y > 75))
+        swells.push([x, y, w, rng(40) / 6, path]);
     }
 
     function shrub(x, y, r) {
       ellipse(g, '#134469', x, y, r, r);
       ellipse(g, '#10836d', x - 1, y - 1, r - 1, r - 1);
       ellipse(g, '#65c443', x - 1, y - 3, r - 2, r - 2);
-      for (let i = 0; i < r * 2; i++) pixel(g, rng(2) ? '#9bdc35' : '#d5ef47', x - rng(r), y - rng(r - 1) - 2, 2);
+      for (let i = 0; i < r * 2; i++)
+        pixel(g, rng(2) ? '#9bdc35' : '#d5ef47', x - rng(r), y - rng(r - 1) - 2, 2);
     }
     function house(x, y, w, h, red = false) {
       const roof = red ? '#ec6640' : '#1476cd';
@@ -441,12 +445,7 @@
   let memory;
   function readBook() {
     if (memory) return memory;
-    let parsed;
-    try {
-      parsed = JSON.parse(localStorage.getItem(storeKey)) || {};
-    } catch {
-      return {};
-    }
+    const parsed = window.site?.read(storeKey, {}) || {};
     const book = {};
     for (const { id, size } of species) {
       const data = parsed[id];
@@ -537,7 +536,10 @@
           const btn = buttons[i],
             known = !!guide[id];
           btn.setAttribute('aria-pressed', String(i === selected));
-          btn.setAttribute('aria-label', known ? label(name) : t('未发现的鱼种 ', 'Unknown species ') + (i + 1));
+          btn.setAttribute(
+            'aria-label',
+            known ? label(name) : t('未发现的鱼种 ', 'Unknown species ') + (i + 1),
+          );
           btn.dataset.known = String(known);
           const ctx = btn.firstChild.getContext('2d');
           ctx.clearRect(0, 0, 32, 20);
@@ -551,7 +553,9 @@
             ? t('未发现的鱼种', 'Unknown species')
             : t('渔夫的笔记', 'A fisher’s notes');
         find('.tide-page span').textContent = record
-          ? t('钓获 ' + record.count + ' 条 · 最长 ', 'Caught ' + record.count + ' · Best ') + record.best + ' cm'
+          ? t('钓获 ' + record.count + ' 条 · 最长 ', 'Caught ' + record.count + ' · Best ') +
+            record.best +
+            ' cm'
           : '';
         find('.tide-page p').textContent = item
           ? label(record ? item.note : item.hint)
@@ -578,12 +582,7 @@
         const size = low + floor(Math.random() * (high - low + 1));
         const old = guide[item.id];
         guide[item.id] = { count: (old?.count || 0) + 1, best: max(old?.best || 0, size) };
-        try {
-          localStorage.setItem(storeKey, JSON.stringify(guide));
-          memory = undefined;
-        } catch {
-          memory = guide;
-        }
+        memory = window.site?.write(storeKey, guide) ? undefined : guide;
         selected = caught = species.indexOf(item);
         album();
         const note =
@@ -648,7 +647,11 @@
       listen(find('.tide-back'), 'click', () => close());
       listen(window, 'keydown', (e) => {
         if (e.defaultPrevented || e.altKey || e.metaKey || e.ctrlKey || e.code !== 'Space') return;
-        if (e.target.matches?.('input, textarea, select, [contenteditable=true], .tide-index button, .tide-back'))
+        if (
+          e.target.matches?.(
+            'input, textarea, select, [contenteditable=true], .tide-index button, .tide-back',
+          )
+        )
           return;
         if (e.target.closest?.('button,a') && !el.contains(e.target)) return;
         e.preventDefault();
@@ -669,5 +672,9 @@
       this.events.abort();
       this.el.remove();
     }
+  };
+  window.Fishing.guide = () => {
+    const book = readBook();
+    return species.map(({ id, name, size }) => ({ id, name, size, record: book[id] }));
   };
 })();

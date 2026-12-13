@@ -24,8 +24,8 @@
         'At dusk, a breeze runs from the lighthouse out to sea. One leaf hovers above the treetops.',
       ],
       note: [
-        '阿翎把叶子举到眼前。阳光从叶脉间的五个小孔穿过，在他羽毛上画了一条鱼。',
-        'Quill holds the leaf to the sun. Light peeks through five tiny holes, drawing a fish on his feathers.',
+        '信使把叶子举到眼前。阳光从叶脉间的五个小孔穿过，在他羽毛上画了一条鱼。',
+        'Quetzal holds the leaf to the sun. Light peeks through five tiny holes, drawing a fish on his feathers.',
       ],
     },
     {
@@ -433,7 +433,7 @@
           if (document.querySelector('.postcard')) document.querySelector('.return-home')?.click();
           // A newer sky or user action takes priority while the requested scene loads.
           const anchor = document.activeElement;
-          const ready = await site.sky(p.sky);
+          const ready = await site.sky(p.sky, false);
           if (
             ready === false ||
             site.top() ||

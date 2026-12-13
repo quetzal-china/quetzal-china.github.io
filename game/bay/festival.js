@@ -464,6 +464,7 @@
       sky.append(this.scene);
       this.scene.onclick = (e) => {
         if (!this.won || !ctx.active()) return;
+        window.IslandTrips?.award?.('bay-30');
         const r = this.scene.getBoundingClientRect();
         const scale = Math.max(r.width / W, r.height / H);
         const x = e.detail ? W / 2 + (e.clientX - r.x - r.width / 2) / scale : 150 + Math.random() * 180;

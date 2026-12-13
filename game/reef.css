@@ -1,0 +1,287 @@
+.window.trip.trip-reef {
+  width: 900px;
+}
+.trip-reef .win-body {
+  padding: 0;
+}
+.rf-panel {
+  font: 400 17px/1.32 var(--game);
+  color: var(--ink);
+  container-type: inline-size;
+}
+.rf-stage {
+  position: relative;
+  background: #087398;
+  isolation: isolate;
+}
+.rf-tank {
+  width: 100%;
+  height: auto;
+  display: block;
+  image-rendering: pixelated;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.rf-tank:focus-visible {
+  outline: 3px solid #fff190;
+  outline-offset: -4px;
+}
+.rf-meter,
+.rf-lights {
+  position: absolute;
+  top: 12px;
+  color: #fff6d6;
+  background: #062747da;
+  border: 2px solid #92fcf3;
+  border-radius: 5px;
+  box-shadow: 0 2px #155779;
+}
+.rf-meter {
+  left: 12px;
+  pointer-events: none;
+  padding: 5px 10px;
+  font-size: 16px;
+}
+.rf-lights {
+  right: 12px;
+  display: flex;
+}
+.rf-lights button {
+  width: 40px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+}
+.rf-lights button + button {
+  border-left: 2px solid #6dd6dc;
+}
+.rf-lights .ico {
+  font-size: 23px;
+}
+.rf-lights .rf-pause .ico {
+  font-size: 15px;
+}
+.rf-lights button:hover {
+  background: #1d5577;
+}
+.rf-controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: #133253;
+  padding: 10px 17px 13px;
+  border-block: 3px solid var(--ink);
+}
+.rf-tip {
+  flex: 1;
+  color: #cffbff;
+  overflow-wrap: anywhere;
+}
+.rf-controls .mini {
+  font: 400 17px/1.2 var(--game);
+  min-width: 83px;
+}
+.rf-book {
+  background: #fff8e0;
+  padding: 12px 18px 16px;
+  box-shadow: inset 0 -4px #ccae79;
+}
+.rf-heading,
+.rf-entry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.rf-heading h3 {
+  margin: 0;
+  font: 400 20px/1.25 var(--game);
+}
+.rf-count {
+  color: #18575f;
+  font-size: 16px;
+}
+.rf-slots {
+  margin: 10px 0;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 9px;
+}
+.rf-slot {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  min-width: 0;
+  min-height: 55px;
+  background: #d4efeb;
+  border: 2px solid var(--ink);
+  border-radius: 4px;
+  box-shadow:
+    inset 0 3px #fff9,
+    inset 0 -4px #97c7cc,
+    0 2px var(--ink);
+}
+.rf-slot[aria-pressed='true'] {
+  background: #ffdc62;
+  box-shadow:
+    inset 0 3px #fffaac,
+    inset 0 -4px #f0a43e,
+    0 2px var(--ink);
+}
+.rf-slot:hover {
+  border-color: #148365;
+}
+.rf-slot canvas {
+  image-rendering: pixelated;
+  display: block;
+  width: min(94%, 76px);
+  height: auto;
+}
+.rf-pop {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  color: #174258;
+  font: 400 16px/1 var(--pixel);
+}
+.rf-entry {
+  padding-top: 4px;
+  min-height: 60px;
+}
+.rf-info {
+  display: grid;
+  gap: 4px;
+}
+.rf-info strong {
+  font: 400 19px/1.15 var(--game);
+}
+.rf-info span {
+  font-size: 16px;
+  color: #385571;
+}
+.rf-stock {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-shrink: 0;
+}
+.rf-stock .mini {
+  font: 400 20px/1 var(--game);
+  width: 42px;
+  height: 41px;
+  padding: 0 0 3px;
+}
+.rf-num {
+  white-space: nowrap;
+}
+@container (max-width:590px) {
+  .rf-book {
+    padding: 10px 11px 15px;
+  }
+  .rf-tip {
+    font-size: 15px;
+  }
+  .rf-controls {
+    padding: 8px 11px 11px;
+    gap: 7px;
+  }
+  .rf-controls .mini {
+    min-width: 61px;
+    font-size: 15px;
+    padding: 9px 8px 10px;
+  }
+  .rf-meter {
+    font-size: 14px;
+    left: 7px;
+    top: 7px;
+    padding: 4px 7px;
+  }
+  .rf-lights {
+    right: 7px;
+    top: 7px;
+  }
+  .rf-lights button {
+    height: 33px;
+    width: 37px;
+  }
+  .rf-slots {
+    gap: 5px;
+  }
+  .rf-slot {
+    min-height: 52px;
+  }
+  .rf-slot canvas {
+    margin-bottom: 9px;
+  }
+  .rf-pop {
+    bottom: 3px;
+    font-size: 13px;
+  }
+  .rf-count,
+  .rf-info span,
+  .rf-num {
+    font-size: 14px;
+  }
+  .rf-info strong {
+    font-size: 17px;
+  }
+  .rf-heading h3 {
+    font-size: 17px;
+  }
+  .rf-entry {
+    gap: 6px;
+  }
+  .rf-stock {
+    gap: 6px;
+  }
+  .rf-stock .mini {
+    width: 37px;
+    height: 38px;
+  }
+}
+@container (max-width:360px) {
+  .rf-stock {
+    gap: 4px;
+  }
+  .rf-num {
+    max-width: 45px;
+    white-space: normal;
+    text-align: center;
+  }
+  .rf-count {
+    font-size: 13px;
+    text-align: right;
+    text-wrap: balance;
+  }
+  .rf-controls .mini {
+    min-width: 44px;
+    font-size: 14px;
+  }
+  .rf-info span {
+    font-size: 13px;
+  }
+  .rf-heading h3 {
+    flex-shrink: 0;
+  }
+  .rf-book {
+    padding-inline: 8px;
+  }
+}
+@media (max-height: 670px) and (min-width: 610px) {
+  .window.trip.trip-reef {
+    width: min(810px, 130vh);
+  }
+  .rf-book {
+    padding-block: 8px 12px;
+  }
+  .rf-slot {
+    min-height: 48px;
+  }
+  .rf-slots {
+    margin: 6px 0;
+  }
+  .rf-entry {
+    min-height: 48px;
+  }
+}
