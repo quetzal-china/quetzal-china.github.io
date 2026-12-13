@@ -70,10 +70,9 @@
     return { ctx, box, line, dot, oval, stamp };
   }
 
-  function town(W, H, compact, game) {
+  function town(W, H, compact, built) {
     const canvas = surface(W, H);
     const { ctx, box, line, dot, oval, stamp } = brush(canvas);
-    const { built } = game.state;
     const lights = [],
       smoke = [],
       glints = [],
@@ -115,29 +114,43 @@
       return 8 + Math.sin(y * 0.26) * 1.7 - Math.abs(x - stream(y));
     }
     const ground = (x, y) => depth(x, y) < -2;
+    // Batch the opaque ground instead of sending a draw call for every pixel.
+    const base = ctx.createImageData(W, H);
+    const rgba = Object.fromEntries(
+      [...water, ...grass, ...rock].map((hex) => {
+        const rgb = parseInt(hex.slice(1), 16);
+        return [hex, new Uint8ClampedArray([rgb >> 16, (rgb >> 8) & 255, rgb & 255, 255])];
+      }),
+    );
     for (let y = 0; y < H; y++) {
       const shore = coast(y),
         river = stream(y),
         wet = 8 + Math.sin(y * 0.26) * 1.7;
       for (let x = 0; x < W; x++) {
         const dist = Math.max(x - shore, wet - Math.abs(x - river));
+        let color;
         if (dist > 0) {
           const wave =
-            Math.sin(y * 0.24 + x * 0.042) * 0.8 + Math.sin(0.18 * x - 0.1 * y) * 0.7 + Math.sin(1.91 * y) * 0.5;
-          const shade = dist < 2 ? 8 : Math.floor(6.9 - Math.min(4.3, dist * 0.1) + wave * 0.86 + rnd(8) * 0.07);
-          dot(x, y, water[shade]);
+            Math.sin(y * 0.24 + x * 0.042) * 0.8 +
+            Math.sin(0.18 * x - 0.1 * y) * 0.7 +
+            Math.sin(1.91 * y) * 0.5;
+          const shade =
+            dist < 2 ? 8 : Math.floor(6.9 - Math.min(4.3, dist * 0.1) + wave * 0.86 + rnd(8) * 0.07);
+          color = water[shade];
         } else if (dist > -5) {
-          dot(x, y, rnd(7) === 0 ? rock[5] : rock[6]);
+          color = rnd(7) === 0 ? rock[5] : rock[6];
         } else if (dist > -11) {
           const dark = dist < -9 || dist > -6;
-          dot(x, y, rock[dark ? 2 : 3 + rnd(3)]);
+          color = rock[dark ? 2 : 3 + rnd(3)];
         } else {
           const grain = Math.sin(x * 0.012 + y * 0.18) * 0.4 + Math.sin(x * 0.12 + y * 0.04) * 0.32;
           const shade = dist > -13 ? 2 : Math.round(4.2 + grain + rnd(10) * 0.042);
-          dot(x, y, grass[shade]);
+          color = grass[shade];
         }
+        base.data.set(rgba[color], 4 * (y * W + x));
       }
     }
+    ctx.putImageData(base, 0, 0);
     for (let i = 0; i < (W * H) / 15; i++) {
       const x = rnd(W),
         y = rnd(H),
@@ -345,7 +358,10 @@
         5,
       );
     } else {
-      path([[cave[0], cave[1] + 7], [cave[0] + 55, cave[1] + 21], [cottage[0] - 36, cottage[1] + 6], cottage], 4);
+      path(
+        [[cave[0], cave[1] + 7], [cave[0] + 55, cave[1] + 21], [cottage[0] - 36, cottage[1] + 6], cottage],
+        4,
+      );
       path([[forge[0], forge[1] + 6], south], 5);
       path([[cottage[0] - 33, cottage[1] + 5], [W * 0.612, roadY], [W * 0.56, roadY + 16], south], 4);
     }
@@ -1025,7 +1041,8 @@
         continue;
       if (Math.abs(x - anchors.cottage[0]) < 36 && y < anchors.cottage[1] + 2 && y > anchors.cottage[1] - 41)
         continue;
-      if (Math.abs(x - anchors.forge[0]) < 36 && y < anchors.forge[1] + 4 && y > anchors.forge[1] - 37) continue;
+      if (Math.abs(x - anchors.forge[0]) < 36 && y < anchors.forge[1] + 4 && y > anchors.forge[1] - 37)
+        continue;
       if (i === 0 && !built.bridge && Math.abs(x - (mx + anchors.cave[0]) * 0.5) < 24) continue;
       traveler(hub.art, x, y, i % 4, t + i, left);
     }
@@ -1119,11 +1136,20 @@
     }
   }
 
+  // Returning from a shop usually changes only stock. Keep a single static
+  // painting, separate from the resident animation and the live save.
+  let cachedTown;
+  const desktopRows = ['farm', 'cave', 'cottage', 'market', 'forge', 'festival'];
+  const mobileRows = ['farm', 'cave', 'market', 'forge', 'cottage', 'festival'];
   class BayHarbor {
     constructor(container, game) {
       this.game = game;
       this.time = 0;
       this.splashes = [];
+      this.visible = true;
+      this.paused = false;
+      this.reduced = matchMedia('(prefers-reduced-motion: reduce)');
+      this.listeners = new AbortController();
       this.root = document.createElement('div');
       this.root.className = 'bay-harbor';
       this.root.lang = game.lang === 'zh' ? 'zh-CN' : 'en';
@@ -1134,15 +1160,20 @@
       this.image.dataset.cursor = 'walk';
       this.root.append(this.image);
       this.image.addEventListener('click', (event) => {
-        if (!game.active()) return;
+        if (!this.hero || this.paused || !game.active()) return;
         const bounds = this.image.getBoundingClientRect();
+        if (!bounds.width || !bounds.height) return;
         const x = ((event.clientX - bounds.left) / bounds.width) * this.image.width;
         const y = ((event.clientY - bounds.top) / bounds.height) * this.image.height;
         this.fly(x, y);
         game.chime('step');
-        if (game.motion()) this.splashes.push([x, y, this.time]);
+        if (this.moving) {
+          if (this.splashes.length >= 5) this.splashes.shift();
+          this.splashes.push([x, y, this.time]);
+        }
       });
       this.buttons = {};
+      this.root.addEventListener('keydown', (event) => this.navigate(event));
       for (const [id, [zh, en]] of Object.entries(places)) {
         const button = document.createElement('button');
         button.type = 'button';
@@ -1164,12 +1195,16 @@
           );
         }
         button.addEventListener('click', () => {
-          if (!game.active()) return;
+          if (this.paused || !game.active()) return;
           game.chime('tap');
           game.go(id);
         });
-        const signal = () => {
-          if (!this.town || !game.active()) return;
+        const signal = (event) => {
+          if (this.paused || !game.active()) return;
+          if (event.type === 'focus' && button.matches(':focus-visible')) {
+            button.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+          }
+          if (!this.town) return;
           const [x, y] = this.town.anchors[id];
           this.fly(x + 25, y + 6);
         };
@@ -1179,45 +1214,138 @@
         this.root.append(button);
       }
       container.append(this.root);
-      this.resize();
       this.observer = new ResizeObserver(() => this.resize());
       this.observer.observe(this.root);
-      this.previous = performance.now() - 70;
-      this.animate = (now) => {
-        this.frame = requestAnimationFrame(this.animate);
-        if (!this.town || !game.active() || now - this.previous < 50) return;
-        const motion = game.motion(),
-          sky = game.sky();
-        if (!motion && this.paused && this.sky === sky) return;
-        this.paused = !motion;
-        this.sky = sky;
-        const dt = Math.min(0.09, (now - this.previous) * 0.001);
+      const refresh = () => this.syncAnimation();
+      const { signal } = this.listeners;
+      this.viewport = new IntersectionObserver(([entry]) => {
+        if (this.visible === entry.isIntersecting) return;
+        this.visible = entry.isIntersecting;
+        refresh();
+      });
+      this.viewport.observe(this.root);
+      this.theme = new MutationObserver(refresh);
+      this.theme.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ['data-sky', 'class'],
+      });
+      document.addEventListener('visibilitychange', refresh, { signal });
+      this.reduced.addEventListener('change', refresh, { signal });
+      refresh();
+    }
+    navigate(event) {
+      if (
+        this.paused ||
+        !this.town ||
+        !this.game.active() ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey
+      )
+        return;
+      if (event.repeat && (event.key === 'Enter' || event.key === ' ')) {
+        event.preventDefault();
+        return;
+      }
+      const compact = this.town.compact;
+      const cells = compact ? mobileRows : desktopRows;
+      const cols = compact ? 2 : 3;
+      const index = cells.indexOf(event.target.dataset.venue);
+      if (index < 0) return;
+      let next = index;
+      switch (event.key) {
+        case 'ArrowUp':
+          next -= cols;
+          break;
+        case 'ArrowDown':
+          next += cols;
+          break;
+        case 'ArrowLeft':
+          if (index % cols) next--;
+          break;
+        case 'ArrowRight':
+          if (index % cols < cols - 1) next++;
+          break;
+        case 'Home':
+          next = 0;
+          break;
+        case 'End':
+          next = cells.length - 1;
+          break;
+        default:
+          return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      this.buttons[cells[next]]?.focus();
+    }
+    pause(flag) {
+      this.paused = flag;
+      this.syncAnimation();
+    }
+    syncAnimation() {
+      clearTimeout(this.delay);
+      cancelAnimationFrame(this.frame);
+      this.frame = null;
+      this.suspended =
+        this.disposed || this.paused || !this.visible || document.hidden || !this.game.active();
+      this.moving = !this.suspended && !this.reduced.matches && this.game.motion();
+      this.root.classList.toggle('bh-still', !this.moving);
+      if (this.suspended) return;
+      this.previous = performance.now();
+      this.wake = this.previous + 4000;
+      this.resize();
+      if (!this.hero) return;
+      if (!this.moving) {
+        this.splashes.length = 0;
+        this.hero.x = this.hero.tx;
+        this.hero.y = this.hero.ty;
+        this.hero.hovering = false;
+      }
+      paint(this);
+      this.requestPaint();
+    }
+    requestPaint() {
+      if (!this.moving || this.frame != null) return;
+      clearTimeout(this.delay);
+      this.frame = requestAnimationFrame((now) => {
+        this.frame = null;
+        if (!this.game.active() || document.hidden || !this.game.motion()) return this.syncAnimation();
+        // A newly mounted scene can be constructed after the frame timestamp.
+        const dt = Math.max(0, Math.min(0.16, (now - this.previous) * 0.001));
         this.previous = now;
-        this.root.classList.toggle('bh-still', !motion);
-        if (motion) this.time += dt;
+        this.time += dt;
         const hero = this.hero;
         const dx = hero.tx - hero.x,
           dy = hero.ty - hero.y;
         hero.hovering = Math.hypot(dx, dy) > 1;
-        const alpha = motion ? Math.min(1, dt * 8) : 1;
+        const alpha = Math.min(1, dt * 8);
         hero.x += dx * alpha;
         hero.y += dy * alpha;
         paint(this);
-      };
-      this.frame = requestAnimationFrame(this.animate);
+        const active = hero.hovering || this.splashes.length || now < this.wake;
+        this.delay = setTimeout(() => this.requestPaint(), active ? 40 : 105);
+      });
     }
     fly(x, y) {
       const hero = this.hero;
       hero.tx = Math.max(8, Math.min(this.town.W - 8, x));
       hero.ty = Math.max(13, Math.min(this.town.H - 3, y));
-      if (!this.game.motion()) {
+      if (this.suspended) return;
+      if (!this.moving) {
         hero.x = hero.tx;
         hero.y = hero.ty;
         hero.hovering = false;
         paint(this);
+      } else {
+        this.wake = performance.now() + 3000;
+        this.requestPaint();
       }
     }
     resize() {
+      if (this.suspended || this.disposed) return;
       const width = this.root.clientWidth;
       if (!width || width === this.lastWidth) return;
       this.lastWidth = width;
@@ -1229,12 +1357,19 @@
         W = Math.round((width / height) * H);
       this.root.style.height = height + 'px';
       this.root.classList.toggle('bh-portrait', compact);
-      this.town = town(W, H, compact, this.game);
+      const { built } = this.game.state;
+      const key = [W, H, compact, built.mill, built.arch, built.lantern, built.bridge].join(',');
+      if (cachedTown?.key !== key) cachedTown = { key, art: town(W, H, compact, { ...built }) };
+      this.town = cachedTown.art;
       this.image.width = W;
       this.image.height = H;
       this.art = brush(this.image);
-      const [x, y] = this.town.anchors.forge;
-      this.hero = { x: x - 12, y: y + 10, tx: x - 12, ty: y + 10 };
+      const focused = this.root.contains(document.activeElement) && document.activeElement.dataset.venue;
+      const [x, y] = this.town.anchors[focused || 'forge'];
+      const X = x + (focused ? 25 : -12),
+        Y = y + (focused ? 6 : 10);
+      this.hero = { x: X, y: Y, tx: X, ty: Y };
+      this.splashes.length = 0;
       this.root.style.setProperty('--bh-unit', height / H + 'px');
       for (const [id, button] of Object.entries(this.buttons)) {
         const [X, Y] = this.town.anchors[id];
@@ -1242,10 +1377,15 @@
         button.style.top = (Y / H) * 100 + '%';
       }
       paint(this);
+      this.requestPaint();
     }
     destroy() {
-      cancelAnimationFrame(this.frame);
+      this.disposed = true;
+      this.syncAnimation();
+      this.listeners.abort();
       this.observer.disconnect();
+      this.viewport.disconnect();
+      this.theme.disconnect();
       this.root.remove();
     }
   }

@@ -121,6 +121,9 @@
   width: 92%;
   height: auto;
 }
+.bc-home .bc-items button.bc-locked {
+  touch-action: pan-y;
+}
 .bc-home .bc-items .bc-locked > canvas {
   opacity: 0.74;
 }

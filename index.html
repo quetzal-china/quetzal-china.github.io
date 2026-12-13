@@ -2,6 +2,8 @@
 <html lang="zh-CN" data-sky="day">
 <head>
   <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; object-src 'none'; form-action 'none'; script-src 'self' https://www.youtube.com/iframe_api https://www.youtube.com/s/player/; script-src-attr 'none'; style-src 'self'; img-src 'self' data:; font-src 'self'; frame-src https://www.youtube-nocookie.com; connect-src 'self'; worker-src 'none'">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#087fe5">
   <meta name="description" content="一段从风铃港出发的像素冒险。探索群岛、解开机关、点亮灯塔。">
@@ -11,33 +13,19 @@
   <title>liuyuxin · Quetzal</title>
   <link rel="icon" href="assets/quetzal.svg" type="image/svg+xml">
   <link rel="preload" as="image" href="assets/art/day.webp">
-  <link rel="stylesheet" href="game/fishing.css">
-  <link rel="stylesheet" href="site.css">
-  <link rel="stylesheet" href="portfolio.css">
-  <link rel="stylesheet" href="game/atlas.css">
-  <link rel="stylesheet" href="game/puzzles.css">
-  <link rel="stylesheet" href="game/play.css">
-  <link rel="stylesheet" href="collection.css">
-  <link rel="stylesheet" href="mail.css">
-  <link rel="stylesheet" href="game/courier.css">
-  <link rel="stylesheet" href="game/inn.css">
-  <link rel="stylesheet" href="game/sky.css">
-  <link rel="stylesheet" href="game/bay/main.css">
-  <link rel="stylesheet" href="game/bay/harbor.css">
-  <link rel="stylesheet" href="game/bay/farm.css">
-  <link rel="stylesheet" href="game/bay/cave.css">
-  <link rel="stylesheet" href="game/bay/market.css">
-  <link rel="stylesheet" href="game/bay/cottage.css">
-  <link rel="stylesheet" href="game/bay/festival.css">
-  <link rel="stylesheet" href="game/radio.css">
-  <link rel="stylesheet" href="game/pointer.css">
+  <!-- entry -->
+  <link rel="stylesheet" href="assets/entry.css?v=0f249e3d0e3c160d">
+  <script defer src="works.js"></script>
+  <script defer src="content.js"></script>
+  <script defer src="assets/entry.js?v=8fd12a068b765069"></script>
+  <!-- /entry -->
 </head>
 <body>
   <div class="island-page">
     <div class="seascape">
-      <img class="sky sky-day" src="assets/art/day.webp" fetchpriority="high" alt="">
-      <img class="sky sky-sunset" src="assets/art/sunset.webp" fetchpriority="low" alt="">
-      <img class="sky sky-night" src="assets/art/night.webp" fetchpriority="low" alt="">
+      <img width="1672" height="941" class="sky sky-day" src="assets/art/day.webp" fetchpriority="high" alt="">
+      <img width="1672" height="941" class="sky sky-sunset" data-src="assets/art/sunset.webp" alt="">
+      <img width="1672" height="941" class="sky sky-night" data-src="assets/art/night.webp" alt="">
       <div class="breeze" aria-hidden="true"></div>
       <button class="place lamp" data-action="atlas" data-title="群岛地图|Island map"><span>!</span></button>
       <button class="place skiff" data-action="sail" data-title="小船 · 逐星海|Sail the Starwake Sea"></button>
@@ -93,45 +81,5 @@
     </footer>
     <noscript>开启 JavaScript 即可探索群岛。</noscript>
   </div>
-  <script src="icons.js"></script>
-  <script src="music.js"></script>
-  <script src="voyage.js"></script><script src="game/fishing.js"></script>
-  <script src="game/maps.js"></script>
-  <script src="game/sprites.js"></script>
-  <script src="game/terrain.js"></script>
-  <script src="game/overworld.js"></script>
-  <script src="game/atlas.js"></script>
-  <script src="works.js"></script>
-  <script src="content.js"></script>
-  <script src="content-model.js"></script>
-  <script src="collection.js"></script>
-  <script src="mail.js"></script>
-  <script src="portfolio.js"></script>
-  <script src="game/puzzles.js"></script>
-  <script src="game/story.js"></script>
-  <script src="game/ending.js"></script>
-  <script src="game/pointer.js"></script>
-  <script src="game/routes.js"></script>
-  <script src="game/field-art.js"></script>
-  <script src="game/courier.js"></script>
-  <script src="game/inn.js"></script>
-  <script src="game/radio-art.js"></script>
-  <script src="game/radio-night.js"></script>
-  <script src="game/radio-scenes.js"></script>
-  <script src="game/radio.js"></script>
-  <script src="site.js"></script>
-  <script src="game/sky.js"></script>
-  <script src="game/bay/icons.js"></script>
-  <script src="game/bay/story.js"></script>
-  <script src="game/bay/harbor.js"></script>
-  <script src="game/bay/farm.js"></script>
-  <script src="game/bay/cave.js"></script>
-  <script src="game/bay/market.js"></script>
-  <script src="game/bay/cottage.js"></script>
-  <script src="game/bay/festival.js"></script>
-  <script src="game/bay/workshop-art.js"></script>
-  <script src="game/bay/forge.js"></script>
-  <script src="game/bay/main.js"></script>
-  <script src="game/play.js"></script>
 </body>
 </html>

@@ -107,7 +107,7 @@
             (cap, i) => `
           <div class="tr-group">
             <code>${i ? '└ ' : ''}${groups[i]}</code>
-            <span class="tr-meter"><i style="width:${(cap / 1024) * 100}%"></i></span>
+            <span class="tr-meter"><i></i></span>
             ${button('minus:' + i, '−', `aria-label="${groups[i]} −128 MiB" ${disabled(cap <= 128)}`)}
             <code>${cap}</code>
             ${button('plus:' + i, '+', `aria-label="${groups[i]} +128 MiB" ${disabled(cap >= 1024)}`)}
@@ -115,8 +115,17 @@
           )
           .join('')}</div><div class="tr-readout"><code>/island/grove/owl</code>
           <output>${Math.min(...caps)} MiB</output></div>`,
+        layout(board, caps) {
+          board.querySelectorAll('.tr-meter i').forEach((bar, i) => {
+            const cap = caps[i];
+            if (Number.isInteger(cap) && cap >= 128 && cap <= 1024 && cap % 128 === 0) {
+              bar.style.width = (cap / 1024) * 100 + '%';
+            }
+          });
+        },
         pick(caps, i, action) {
-          caps[i] += action === 'plus' ? 128 : -128;
+          if (!Number.isInteger(i) || i < 0 || i >= caps.length) return;
+          caps[i] = Math.max(128, Math.min(1024, caps[i] + (action === 'plus' ? 128 : -128)));
         },
         test: (caps) => Math.min(...caps) === 640 && caps.filter((x, i) => x !== limits[i]).length === 1,
         hint: t(
@@ -142,7 +151,7 @@
         initial: () => [],
         view: (order) => `
           <div class="tr-rail">
-            <span class="tr-car" style="--at:${order.at(-1) ?? 4}" aria-hidden="true"></span>
+            <span class="tr-car" aria-hidden="true"></span>
             ${Array.from({ length: 8 }, (_, n) => n + 1)
               .map((floor) =>
                 floors.includes(floor)
@@ -153,9 +162,13 @@
           </div>
           <div class="tr-readout"><code>4 ↑ ${order.join(' → ')}</code>
             ${button('undo', '↶ ' + t('撤回', 'Undo'), disabled(!order.length))}</div>`,
+        layout(board, order) {
+          const floor = order.at(-1);
+          board.querySelector('.tr-car').style.setProperty('--at', String(floors.includes(floor) ? floor : 4));
+        },
         pick(order, floor, action) {
           if (action === 'undo') order.pop();
-          else toggle(order, floor);
+          else if (floors.includes(floor)) toggle(order, floor);
         },
         test: (order) => sequencesEqual(order, [6, 7, 8, 2, 1]),
         hint: t(
@@ -341,6 +354,8 @@
         const pieces = '.tr-car, .tr-meter i';
         const old = animate ? Array.from(board.querySelectorAll(pieces), (n) => n.getBoundingClientRect()) : [];
         board.innerHTML = trial.view(state);
+        // Apply numeric positions through CSSOM before measuring the next animation frame.
+        trial.layout?.(board, state);
         if (old.length) {
           board.querySelectorAll(pieces).forEach((node, i) => {
             const end = node.getBoundingClientRect();
@@ -402,6 +417,9 @@
         if (active) {
           let next = control(btn.dataset.trial);
           if (action === 'drop') next = control('take:' + key);
+          if (next?.disabled && id === 'grove') {
+            next = control((action === 'plus' ? 'minus:' : 'plus:') + key);
+          }
           if (next?.disabled)
             next = board.querySelector(
               '.tr-keys button:not(:disabled), button:not(:disabled):not([data-trial=undo])',

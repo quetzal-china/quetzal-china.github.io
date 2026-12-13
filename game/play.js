@@ -85,6 +85,7 @@
   function fresh() {
     const [x, y] = Isles.harbor.spawn;
     return {
+      version: IslandSave.version,
       area: 'harbor',
       x,
       y,
@@ -103,9 +104,7 @@
       courier: { found: {}, delivered: {}, companion: '' },
     };
   }
-  let state = Object.assign(fresh(), read('save1', {}));
-  if (!Object.hasOwn(Isles, state.area) || !Number.isInteger(state.x) || !Number.isInteger(state.y))
-    state = fresh();
+  let state = IslandSave.restore(read('save1', {}), fresh());
   // Saves predating the guild keep their main quest, inventory and current position.
   const routes = window.CourierRoutes || [];
   const received = () => routes.filter((route) => state.courier.delivered[route.id]).length;
@@ -147,6 +146,7 @@
     ]);
   }
   function courier() {
+    if (!IslandFeatures.ensure('courier', courier)) return;
     const d = open(t('风铃港邮局', 'Bellport Post Office'), 'book', 'post-office');
     renderCourier(d.body, {
       lang: config.lang,
@@ -250,8 +250,9 @@
     );
   }
   function trial(id) {
+    if (!IslandFeatures.ensure('trial', () => trial(id))) return;
     const d = open(name(id) + ' · ' + t('代码挑战', 'Code trial'), 'branch', 'challenge');
-    const trial = new CodeTrial(d.body, {
+    const instance = new CodeTrial(d.body, {
       id,
       lang: config.lang,
       related: projectReference(id),
@@ -267,9 +268,10 @@
         save();
       },
     });
-    d.destroy = () => trial.destroy();
+    d.destroy = () => instance.destroy();
   }
   function atlas(selected = state.area) {
+    if (!IslandFeatures.ensure('atlas', () => atlas(selected))) return;
     const d = open(t('群岛海图', 'Island chart'), 'map', 'chart');
     d.body.innerHTML = '<div class="ocean"></div><div class="itinerary"></div>';
     const map = new IslandAtlas($('.ocean', d.body), {
@@ -348,10 +350,12 @@
       f.querySelectorAll('a, button')[focusIndex]?.focus({ preventScroll: true });
     }
     show();
+    d.pause = (paused) => map.pause?.(paused);
     d.destroy = () => map.destroy();
     d.resume = show;
   }
   function fish() {
+    if (!IslandFeatures.ensure('fish', fish)) return;
     const d = open(t('潮汐垂钓', 'Tide Fishing'), 'sun', 'fishery');
     const fishing = new Fishing(d.body, {
       lang: config.lang,
@@ -393,6 +397,7 @@
     parent.append(pad);
   }
   function sail() {
+    if (!IslandFeatures.ensure('sail', sail)) return;
     const d = open(name('voyage'), 'spark', 'sailing');
     const hint = t(
       '点击海面或用方向键掌舵，收集五颗星。',
@@ -456,11 +461,13 @@
     d.pause = (p) => sea.pause(p || paused);
   }
   function bay() {
+    if (!IslandFeatures.ensure('bay', bay)) return;
     window.Moonwake.open(state, save);
   }
   function bayLink() {
     const b = button(t('月栖湾', 'Moonwake'), bay, 'bay-open', 'moon');
     b.dataset.cursor = 'travel';
+    b.dataset.feature = 'bay';
     b.title = t('搭船去月栖湾', 'Ferry to Moonwake Bay') + ' (V)';
     return b;
   }
@@ -599,6 +606,7 @@
     );
   }
   function ending() {
+    if (!IslandFeatures.ensure('ending', ending)) return;
     const d = open(t('尾声 · 十三盏渔火', 'Homeward · Thirteen Lanterns'), 'spark', 'epilogue');
     d.body.innerHTML = '<canvas></canvas><p></p><div class="hint-nav"></div>';
     const scene = new Homecoming($('canvas', d.body), { motion });
@@ -757,6 +765,7 @@
     if (state.area === 'beacon' && obj?.kind === 'pad') activate(obj);
   }
   function inn() {
+    if (!IslandFeatures.ensure('inn', inn)) return;
     const d = open(t('听潮旅店', 'The Low Tide Inn'), 'house', 'low-tide');
     const room = new BellInn(d.body, {
       lang: config.lang,
@@ -770,6 +779,7 @@
         return t(...data);
       },
     });
+    d.pause = (paused) => room.pause?.(paused);
     d.destroy = () => room.destroy();
   }
   function interact(obj) {
@@ -914,7 +924,7 @@
       blocked,
       motion,
       bay,
-      repairs: () => Moonwake.progress(state),
+      repairs: () => Object.values(state.bay?.built || {}).filter(Boolean).length,
       secrets: findable,
       discover,
       companion: () => state.courier.companion,
@@ -958,6 +968,12 @@
     chime('step');
     toast(t('捡到一朵雏菊，已夹进手账。', 'A daisy for your journal!'));
   }
+  // Reuse the terrain cache for the initial map. A visitor who only reads the
+  // site never pays this generation cost.
+  const warmTerrain = () => Terrain.build(Isles[state.area]);
+  const startButton = $('.cta[data-action="play"]');
+  startButton.addEventListener('pointerenter', warmTerrain, { once: true });
+  startButton.addEventListener('focus', warmTerrain, { once: true });
   window.SkyKeepsakes?.mount();
   window.adventure = {
     bay,

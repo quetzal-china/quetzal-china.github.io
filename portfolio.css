@@ -48,6 +48,9 @@
   outline-offset: 3px;
   z-index: 1;
 }
+.pf :is(button, a) {
+  scroll-margin-block: 8px;
+}
 .pf .ico {
   width: 1em;
   height: 1em;
@@ -128,8 +131,12 @@
   color: white;
 }
 .pf .pf-btn:active {
-  transform: translateY(3px);
-  box-shadow: inset 0 3px #14243e2c;
+  box-shadow: inset 0 3px #14243e36;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not(.still) .pf .pf-btn:active {
+    transform: translateY(3px);
+  }
 }
 .pf .pf-link,
 .pf-back a {
@@ -690,10 +697,13 @@
   left: 6%;
 }
 .folio-profile .pf-id:only-child .pf-coast .spark {
-  left: 27%;
+  left: 26%;
+  font-size: clamp(21px, 8cqi, 30px);
 }
 .folio-profile .pf-id:only-child .pf-coast .spark:last-child {
-  left: 34%;
+  left: 35%;
+  top: 10%;
+  font-size: clamp(11px, 4cqi, 15px);
 }
 .folio-profile .pf-id:only-child .pf-idbody {
   gap: 7px;
@@ -703,7 +713,30 @@
   margin-top: 5px;
 }
 .folio-profile .pf-id:only-child .pf-contacts a {
-  font-size: clamp(14px, 5.2cqi, 18px);
+  min-height: 44px;
+  font-size: clamp(15px, 5.8cqi, 18px);
+  font-synthesis: none;
+}
+.pf-contacts .pf-btn:not(:active) {
+  box-shadow:
+    inset 0 2px #fff9,
+    inset 0 -3px #14243e1c,
+    0 3px var(--pf-ink);
+}
+.pf-contacts a:focus-visible {
+  outline-offset: 1px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+@media (prefers-reduced-motion: no-preference) and (hover: hover) and (pointer: fine) {
+  :root:not(.still) .pf-id:has(.pf-contacts a:hover) .bird {
+    animation: pf-greeting 320ms steps(4);
+  }
+}
+@keyframes pf-greeting {
+  50% {
+    transform: translateY(-5px);
+  }
 }
 @media (max-height: 490px) {
   .folio-profile .pf-id:only-child .pf-coast {

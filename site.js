@@ -19,7 +19,14 @@
       return false;
     }
   }
-  const config = { lang: 'zh', sfx: false, motion: true, cycle: false, ...read('options', {}) };
+  const stored = read('options', {});
+  const config = {
+    lang: stored.lang === 'en' ? 'en' : 'zh',
+    sfx: stored.sfx === true,
+    motion: stored.motion !== false,
+    cycle: stored.cycle === true,
+    pointer: stored.pointer !== false,
+  };
   const t = (zh, en) => (config.lang === 'zh' ? zh : en);
   const reduce = matchMedia('(prefers-reduced-motion:reduce)');
   const motion = () => !reduce.matches && config.motion;
@@ -30,6 +37,7 @@
     for (const d of stack) d.pause?.(d !== top() || document.hidden);
   }
   function open(title, glyph, size = 'small') {
+    IslandFeatures.cancel();
     const before = top();
     before?.pause?.(true);
     const el = document.createElement('dialog');
@@ -53,6 +61,7 @@
       title: $('h2', el),
       close() {
         if (top() !== d) return;
+        IslandFeatures.cancel();
         d.destroy?.();
         stack.pop();
         el.close();
@@ -154,7 +163,35 @@
         else sky(skies[(skies.indexOf(root.dataset.sky) + 1) % 3]);
       }, 45000);
   }
-  function sky(key) {
+  let skyRequest = 0;
+  function warmSky(key) {
+    if (!skies.includes(key)) return;
+    const image = $('.sky-' + key);
+    if (image.dataset.src && !image.hasAttribute('src')) image.src = image.dataset.src;
+    return image;
+  }
+  for (const button of $$('button[data-sky]')) {
+    for (const event of ['pointerenter', 'focus'])
+      button.addEventListener(event, () => {
+        if (!navigator.connection?.saveData) warmSky(button.dataset.sky);
+      });
+  }
+  async function sky(key) {
+    if (!skies.includes(key)) return false;
+    const request = ++skyRequest;
+    const image = warmSky(key);
+    if (root.dataset.sky !== key) {
+      try {
+        if (!image.complete || !image.naturalWidth) await image.decode();
+      } catch {
+        if (request !== skyRequest) return false;
+        if (image.dataset.src) image.removeAttribute('src');
+        toast(t('天色载入失败，请重试。', 'Sky unavailable. Try again.'));
+        cycle();
+        return false;
+      }
+    }
+    if (request !== skyRequest) return false;
     root.dataset.sky = key;
     for (const btn of $$('button[data-sky]')) btn.setAttribute('aria-pressed', btn.dataset.sky === key);
     if (track !== skies.indexOf(key)) {
@@ -162,6 +199,7 @@
       sound(music);
     }
     cycle();
+    return true;
   }
   function label(el, value) {
     el.title = value;
@@ -391,7 +429,7 @@
     }
   }
   function portfolio(page) {
-    if (!Content.modules.includes(page)) return;
+    if (!Content.modules.includes(page) || !IslandFeatures.ensure(page, () => portfolio(page))) return;
     const d = open(Content.label(page, config.lang), symbols[page], 'folio folio-' + page);
     renderPortfolio(d.body, page, config.lang, {
       story: (title, story) => {
@@ -486,13 +524,15 @@
       write('options', config);
       translate();
     },
-    radio: () =>
+    radio: () => {
+      if (!IslandFeatures.ensure('radio', actions.radio)) return;
       openIslandRadio({
         set: (on) => sound(on, true),
         playing: () => music,
         title: () => tracks[track],
         prepare: () => airwaves.prepare(),
-      }),
+      });
+    },
     music: () => sound(!music),
     next() {
       track = (track + 1) % 3;

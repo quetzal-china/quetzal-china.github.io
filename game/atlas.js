@@ -495,7 +495,7 @@
 
   function ocean(w, h, centers, scale) {
     const canvas = sheet(w, h);
-    const { ctx, box, dot, oval } = brush(canvas);
+    const { ctx, box, oval } = brush(canvas);
     const random = seed(7213);
     const colors = [
       '#075dae',
@@ -510,6 +510,11 @@
       '#c2ffe1',
     ];
     const points = Object.values(centers);
+    const base = ctx.createImageData(w, h);
+    const rgba = colors.map((hex) => {
+      const rgb = parseInt(hex.slice(1), 16);
+      return new Uint8ClampedArray([rgb >> 16, (rgb >> 8) & 255, rgb & 255, 255]);
+    });
     // Quantized bathymetry gives the shoals around each low island.
     for (let y = 0; y < h; y++) {
       const dy = 2 * Math.sin(y * 0.22) + 1.4 * Math.cos(y * 1.49);
@@ -524,9 +529,11 @@
         }
         const shallow = (82 - Math.sqrt(sq) / scale + wave * 2.3) / 6;
         const deep = band + Math.sin(0.045 * x + y * 0.03) * 0.85 + wave * 0.14 + random(10) / 26;
-        dot(x, y, colors[Math.min(9, Math.max(0, Math.floor(Math.max(deep, shallow))))]);
+        const shade = Math.min(9, Math.max(0, Math.floor(Math.max(deep, shallow))));
+        base.data.set(rgba[shade], 4 * (y * w + x));
       }
     }
+    ctx.putImageData(base, 0, 0);
     ctx.globalAlpha = 0.35;
     for (let i = 0; i < (w * h) / 125; i++) {
       const x = random(w),
@@ -827,15 +834,23 @@
   }
 
   const islands = {};
+  // Cache only the most recent chart. Its pixels and navigation mesh contain
+  // no campaign state and can be shared when returning from another panel.
+  let chartCache;
   class IslandAtlas {
     static nameOf(id, lang) {
-      return Object.hasOwn(sites, id) ? sites[id][lang === 'en' ? 1 : 0] : '';
+      if (!Object.hasOwn(sites, id)) return '';
+      const index = lang === 'en' ? 1 : 0;
+      return window.IslandLabels?.[id]?.[index] || sites[id][index];
     }
 
     constructor(container, { select = () => {}, motion = () => true } = {}) {
       this.select = select;
       this.motion = motion;
       this.state = {};
+      this.visible = true;
+      this.paused = false;
+      this.listeners = new AbortController();
       this.naturalMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
       this.root = document.createElement('div');
       this.root.className = 'qt-atlas';
@@ -874,28 +889,55 @@
         friend.setAttribute('aria-hidden', 'true');
         button.append(landmark, label, marker, mail, friend);
         button.addEventListener('click', () => {
-          this.update({ selected: id });
+          if (this.paused || this.disposed) return;
+          this.state.selected = id;
+          for (const [key, target] of Object.entries(this.buttons)) {
+            target.setAttribute('aria-pressed', String(id === key));
+          }
           this.sailTo(id);
           this.select(id);
         });
-        const highlight = () => {
-          this.hover = id;
+        button.addEventListener('pointerenter', () => this.highlight(id));
+        button.addEventListener('pointerleave', () => this.highlight(null));
+        button.addEventListener('focus', () => {
+          this.focused = id;
+          this.highlight(null);
+          if (button.matches(':focus-visible')) {
+            button.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+          }
+        });
+        button.addEventListener('blur', () => {
+          this.focused = null;
           this.paint();
-        };
-        const restore = () => {
-          this.hover = null;
-          this.paint();
-        };
-        button.addEventListener('pointerenter', highlight);
-        button.addEventListener('pointerleave', restore);
-        button.addEventListener('focus', highlight);
-        button.addEventListener('blur', restore);
+        });
         this.root.append(button);
       }
       this.root.addEventListener('keydown', (event) => {
         const id = event.target.dataset.island;
-        if (!id || !this.centers) return;
-        const direct = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowDown: [0, 1], ArrowUp: [0, -1] }[event.key];
+        if (
+          !id ||
+          !this.centers ||
+          this.paused ||
+          event.defaultPrevented ||
+          event.altKey ||
+          event.ctrlKey ||
+          event.metaKey ||
+          event.isComposing
+        )
+          return;
+        if (event.repeat && (event.key === 'Enter' || event.key === ' ')) {
+          event.preventDefault();
+          return;
+        }
+        const direct = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowDown: [0, 1], ArrowUp: [0, -1] }[
+          event.key
+        ];
+        if (event.key === 'Home' || event.key === 'End') {
+          event.preventDefault();
+          event.stopPropagation();
+          this.buttons[event.key === 'Home' ? names[0] : names.at(-1)].focus();
+          return;
+        }
         if (!direct) return;
         const [x, y] = this.centers[id];
         let nearest = Infinity,
@@ -903,8 +945,9 @@
         for (const [name, [X, Y]] of Object.entries(this.centers)) {
           const dx = X - x,
             dy = Y - y;
-          if (dx * direct[0] + dy * direct[1] < 10) continue;
-          const score = Math.hypot(dx, dy) + 2 * Math.abs(dx * direct[1] + dy * direct[0]);
+          const side = Math.abs(dx * direct[1] + dy * direct[0]);
+          if (dx * direct[0] + dy * direct[1] < Math.max(10, side * 0.58)) continue;
+          const score = Math.hypot(dx, dy) + 2 * side;
           if (score < nearest) {
             nearest = score;
             chosen = name;
@@ -912,20 +955,24 @@
         }
         event.stopPropagation();
         event.preventDefault();
-        if (chosen) this.buttons[chosen].focus({ preventScroll: true });
+        if (chosen) this.buttons[chosen].focus();
       });
       this.sea.addEventListener('click', (event) => {
         const rect = this.sea.getBoundingClientRect();
+        if (this.paused || !rect.width || !rect.height || !this.navigate) return;
         const x = ((event.clientX - rect.left) * this.sea.width) / rect.width;
         const y = ((event.clientY - rect.top) * this.sea.height) / rect.height;
         this.course(x, y);
       });
       this.compass = this.addShortcut('compass', () => this.buttons[this.position()].click());
       this.whale = this.addShortcut('whale', () => this.buttons.voyage.click());
+      for (const event of ['pointerenter', 'pointerleave', 'focus', 'blur']) {
+        this.whale.addEventListener(event, () => this.paint());
+      }
       this.compass.addEventListener('pointermove', (event) => {
         const p = this.compass.getBoundingClientRect();
         this.angle = Math.atan2(event.clientY - p.top - p.height / 2, event.clientX - p.left - p.width / 2);
-        this.paint();
+        this.requestPaint();
       });
       this.compass.addEventListener('pointerleave', () => {
         this.angle = null;
@@ -935,32 +982,69 @@
       this.observer = new ResizeObserver(() => this.reflow());
       this.observer.observe(this.root);
       this.update({ lang: 'zh', current: 'harbor' });
-      this.reflow();
-      this.tick = (now) => {
-        this.timer = requestAnimationFrame(this.tick);
-        if (document.hidden || !this.visible) return;
-        const animate = this.canAnimate();
-        if (!animate && !this.running) return;
-        if (now - this.previous < 50) return;
-        const dt = Math.min(0.12, (now - this.previous) / 1000);
-        this.previous = now;
-        this.running = animate;
-        this.root.classList.toggle('at-still', !animate);
-        if (animate) this.clock += dt;
-        this.advance(animate ? dt * 130 : Infinity);
-        this.paint();
-      };
-      this.running = true;
-      this.previous = performance.now() - 100;
-      this.timer = requestAnimationFrame(this.tick);
-      this.visible = true;
+      const refresh = () => this.syncAnimation();
+      const { signal } = this.listeners;
+      document.addEventListener('visibilitychange', refresh, { signal });
+      this.naturalMotion.addEventListener('change', refresh, { signal });
       this.viewport = new IntersectionObserver(([entry]) => {
+        if (this.visible === entry.isIntersecting) return;
         this.visible = entry.isIntersecting;
+        refresh();
       });
       this.viewport.observe(this.root);
+      refresh();
     }
     canAnimate() {
       return !this.naturalMotion.matches && this.motion();
+    }
+    pause(flag) {
+      this.paused = flag;
+      if (flag) {
+        this.angle = null;
+        this.hover = null;
+      }
+      this.syncAnimation();
+    }
+    highlight(id) {
+      this.hover = id;
+      this.wake = performance.now() + 3000;
+      this.paint();
+    }
+    syncAnimation() {
+      clearTimeout(this.delay);
+      cancelAnimationFrame(this.timer);
+      this.timer = null;
+      this.suspended = this.disposed || this.paused || !this.visible || document.hidden;
+      this.running = !this.suspended && this.canAnimate();
+      this.root.classList.toggle('at-still', !this.running);
+      if (this.suspended) return;
+      this.previous = performance.now();
+      this.wake = this.previous + 4000;
+      if (!this.running) {
+        this.ripples.length = 0;
+        this.advance(Infinity);
+      }
+      this.reflow();
+      this.paint();
+      if (this.running) this.requestPaint();
+    }
+    // Use one scheduled repaint for all pointer events. No frame requests
+    // are left behind while a nested dialog or another tab covers the chart.
+    requestPaint() {
+      if (this.disposed || this.suspended || this.timer != null) return;
+      clearTimeout(this.delay);
+      this.timer = requestAnimationFrame((now) => {
+        this.timer = null;
+        if (!this.running) return this.paint();
+        if (!this.canAnimate() || document.hidden) return this.syncAnimation();
+        const dt = Math.max(0, Math.min(0.16, (now - this.previous) / 1000));
+        this.previous = now;
+        this.clock += dt;
+        this.advance(dt * 130);
+        this.paint();
+        const moving = this.waypoints?.length || this.ripples.length || now < this.wake;
+        this.delay = setTimeout(() => this.requestPaint(), moving ? 40 : 105);
+      });
     }
     position() {
       return names.includes(this.state.current) ? this.state.current : 'harbor';
@@ -975,6 +1059,7 @@
       return button;
     }
     reflow() {
+      if (this.suspended || this.disposed) return;
       const width = this.root.clientWidth;
       if (!width) return;
       const narrow = width < 600;
@@ -993,6 +1078,7 @@
         this.unit === unit
       )
         return;
+      const hidingShortcut = narrow && [this.compass, this.whale].includes(document.activeElement);
       this.narrow = narrow;
       this.unit = unit;
       this.root.classList.toggle('at-compact', narrow);
@@ -1009,14 +1095,30 @@
         item.style.left = x + '%';
         item.style.top = y + '%';
       }
-      this.water = ocean(W, H, this.centers, 1);
-      this.courses = routes(this.centers, narrow);
-      this.navigate = pilot(this.centers, W, H);
+      if (!chartCache || chartCache.W !== W || chartCache.H !== H || chartCache.narrow !== narrow) {
+        chartCache = {
+          W,
+          H,
+          narrow,
+          water: ocean(W, H, this.centers, 1),
+          courses: routes(this.centers, narrow),
+          navigate: pilot(this.centers, W, H),
+        };
+      }
+      this.water = chartCache.water;
+      this.courses = chartCache.courses;
+      this.navigate = chartCache.navigate;
       this.waypoints = [];
+      this.ripples.length = 0;
       const random = seed(934);
-      this.glints = Array.from({ length: Math.ceil((W * H) / 1720) }, () => [random(W), random(H), random(70)]);
+      this.glints = Array.from({ length: Math.ceil((W * H) / 1720) }, () => [
+        random(W),
+        random(H),
+        random(70),
+      ]);
       const [x, y] = this.centers[this.position()];
       Object.assign(this.ship, { x: x + (x > W * 0.4 ? -52 : 52), y: y + 29 });
+      if (hidingShortcut) this.buttons[this.state.selected || this.position()]?.focus();
       this.paint();
     }
     update(state = {}) {
@@ -1026,14 +1128,15 @@
       this.root.setAttribute('aria-label', en ? 'Island chart' : '群岛航海图');
       this.root.lang = en ? 'en' : 'zh-CN';
       this.compass.title = en ? 'Locate current island' : '定位当前岛屿';
-      this.whale.title = en ? 'Follow the whale to Starwake Sea' : '跟随鲸鱼前往逐星海';
+      const voyage = IslandAtlas.nameOf('voyage', lang);
+      this.whale.title = en ? 'Follow the whale to ' + voyage : '跟随鲸鱼前往' + voyage;
       for (const button of [this.compass, this.whale]) {
         button.setAttribute('aria-label', button.title);
       }
       const locked = !(done.grove && done.ruins && done.summit) && !done.beacon;
       for (const id of names) {
         const el = this.buttons[id],
-          label = sites[id][en ? 1 : 0];
+          label = IslandAtlas.nameOf(id, lang);
         const here = current === id,
           closed = id === 'beacon' && locked;
         const selected = id === (this.state.selected || current);
@@ -1042,7 +1145,8 @@
         el.classList.toggle('at-done', !!done[id]);
         el.classList.toggle('at-solved', !!challenges[id]);
         el.setAttribute('aria-pressed', String(selected));
-        el.querySelector('.at-label').textContent = label;
+        const plaque = el.querySelector('.at-label');
+        if (plaque.textContent !== label) plaque.textContent = label;
         const details = [label];
         if (here) details.push(en ? 'You are here' : '当前位置');
         else if (closed) details.push(en ? 'Sealed' : '尚未解锁');
@@ -1053,6 +1157,7 @@
         const showMail = Object.hasOwn(courierNames, status);
         const mail = el.querySelector('.at-mail');
         mail.hidden = !showMail;
+        if (!showMail) delete mail.dataset.status;
         if (showMail) {
           if (mail.dataset.status !== status) drawMail(mail, status);
           mail.dataset.status = status;
@@ -1083,6 +1188,7 @@
       } else {
         this.ripples.push({ x, y, start: this.clock });
         if (this.ripples.length > 5) this.ripples.shift();
+        this.requestPaint();
       }
       this.paint();
     }
@@ -1106,10 +1212,10 @@
       }
     }
     paint() {
-      if (!this.water) return;
+      if (this.disposed || this.suspended || !this.water) return;
       const { ctx, dot, box, oval } = this.brush;
       const { ship, state, sea, clock: t } = this;
-      const pick = this.hover || state.selected || state.current;
+      const pick = this.hover || this.focused || state.selected || state.current;
       ctx.drawImage(this.water, 0, 0);
       for (const { from, to, pts } of this.courses) {
         const active = (from === pick || to === pick) && pick !== 'harbor';
@@ -1177,7 +1283,9 @@
       drawShip(ship.x, ship.y + Math.round(Math.sin(t * 2.8)), ship.facing, this.brush);
     }
     destroy() {
-      cancelAnimationFrame(this.timer);
+      this.disposed = true;
+      this.syncAnimation();
+      this.listeners.abort();
       this.observer.disconnect();
       this.viewport.disconnect();
       this.root.remove();

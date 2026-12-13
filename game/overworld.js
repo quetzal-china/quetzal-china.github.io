@@ -4,6 +4,8 @@
   const W = 32,
     H = 18,
     SIZE = 16;
+  const STEP_FRAME = 1000 / 60; // Keep walking smooth even on high-refresh displays.
+  const AMBIENT_FRAME = 1000 / 12; // Water and idle sprites use discrete 6–12 Hz poses.
   const xy = (n) => n * SIZE + SIZE / 2;
   const key = (x, y) => y * W + x;
   const directions = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1] };
@@ -175,28 +177,70 @@
       this.s = state;
       this.hooks = hooks;
       this.cache = new Map();
+      this.labelWidths = new Map();
       this.pressed = new Set();
       this.clock = 0;
       this.paused = false;
       this.frame = (time) => {
-        if (!this.events) return;
-        const dt = Math.min(60, time - (this.lastFrame ?? time));
+        this.raf = null;
+        if (!this.active()) return;
+        const motion = this.hooks.motion?.() !== false;
+        const moving = this.move;
+        // Keep the phase across refresh intervals (including 90 and 144 Hz panels).
+        if (motion && moving && time + 0.5 < this.nextTick) return this.queue();
+        const due = this.nextTick ?? time;
+        this.nextTick = (moving && time - due < STEP_FRAME ? due : time) + STEP_FRAME;
+        const dt = Math.max(0, time - (this.lastFrame ?? time));
         this.lastFrame = time;
-        if (!this.paused && !document.hidden) {
-          this.clock += dt;
-          this.advance(dt);
-          if (this.events && !this.paused) this.paint();
+        this.clock += dt;
+        this.inFrame = true;
+        if (moving || this.pending || this.route || this.held || this.pressed.size) this.advance(dt);
+        this.inFrame = false;
+        // A step can synchronously change the map, open a dialog or end the game.
+        if (!this.active()) return;
+        if (moving && this.move && this.move !== moving) {
+          // Carry fractional frame time across tile boundaries, never a backlog after a stall.
+          this.move.elapsed = Math.min(STEP_FRAME, Math.max(0, moving.elapsed - moving.duration));
         }
-        if (this.events) this.raf = requestAnimationFrame(this.frame);
+        if (motion || !moving || this.move !== moving || this.lastMotion !== motion) this.paint();
+        this.schedule();
       };
+    }
+    active() {
+      return !!this.events && !this.paused && !document.hidden;
+    }
+    stopFrames() {
+      if (this.raf != null) cancelAnimationFrame(this.raf);
+      clearTimeout(this.timer);
+      this.raf = this.timer = this.nextTick = this.lastFrame = null;
+    }
+    // Input preempts the idle timer. Coalesce consecutive events into the next browser frame.
+    queue(delay = 0) {
+      if (!this.active() || this.inFrame || this.raf != null) return;
+      clearTimeout(this.timer);
+      this.timer = null;
+      if (delay > 1) this.timer = setTimeout(() => this.queue(), delay);
+      else this.raf = requestAnimationFrame(this.frame);
+    }
+    schedule() {
+      if (!this.active()) return;
+      if (this.move) {
+        // Without interpolation only the *completion* of a step changes the image.
+        this.queue(this.lastMotion ? 0 : this.move.duration - this.move.elapsed - 6);
+      } else if (this.pending || this.route || this.held || this.pressed.size) this.queue();
+      else if (this.lastMotion) this.queue(AMBIENT_FRAME - 8);
+      else if (this.pulse && this.clock - this.pulse.time < 320) {
+        this.queue(320 - (this.clock - this.pulse.time));
+      }
     }
     start() {
       if (this.events) return;
+      this.paused = false;
       this.events = new AbortController();
       const listen = (el, type, fn) => el.addEventListener(type, fn, { signal: this.events.signal });
       listen(window, 'keydown', (e) => {
         if (
-          this.paused ||
+          !this.active() ||
           e.defaultPrevented ||
           e.metaKey ||
           e.altKey ||
@@ -220,7 +264,17 @@
       });
       listen(window, 'keyup', (e) => this.pressed.delete(e.key.toLowerCase()));
       listen(window, 'blur', () => this.clearInput());
-      listen(document, 'visibilitychange', () => this.clearInput());
+      listen(document, 'visibilitychange', () => {
+        this.clearInput();
+        this.stopFrames();
+        this.queue();
+      });
+      listen(matchMedia('(prefers-reduced-motion: reduce)'), 'change', () => this.queue());
+      // A deferred sky can finish loading after the map has gone to sleep. Update the
+      // ferry lamps and localized markers once, without polling for site changes.
+      const appearance = new MutationObserver(() => this.queue());
+      appearance.observe(document.documentElement, { attributeFilter: ['data-sky', 'lang', 'class'] });
+      this.events.signal.addEventListener('abort', () => appearance.disconnect(), { once: true });
       listen(this.canvas, 'pointermove', (e) => this.hover(e));
       listen(this.canvas, 'pointerdown', () => this.clearHover());
       listen(this.canvas, 'pointerleave', () => this.clearHover());
@@ -234,18 +288,19 @@
       this.canvas.after(status);
       listen(this.canvas, 'focus', () => this.describe());
       this.refresh();
-      this.raf = requestAnimationFrame(this.frame);
     }
     destroy() {
       this.events?.abort();
       this.events = null;
-      cancelAnimationFrame(this.raf);
+      this.stopFrames();
       this.clearInput();
       this.status?.remove();
       this.move = null;
       this.cache.clear();
+      this.labelWidths.clear();
     }
     clearHover() {
+      if (this.preview) this.queue();
       this.preview = null;
       if (this.canvas.hasAttribute('data-cursor')) delete this.canvas.dataset.cursor;
     }
@@ -255,15 +310,20 @@
       this.route = this.pending = this.held = null;
     }
     pause(value) {
+      if (!this.events || value === this.paused) return;
+      const hadTrail = this.preview || this.route;
       this.paused = value;
       this.clearInput();
-      this.lastFrame = null;
+      this.stopFrames();
       if (value && this.status) this.status.textContent = '';
-      if (!value) this.describe();
-      if (this.area) this.paint();
+      if (this.active()) {
+        this.describe();
+        this.queue();
+      } else if (value && hadTrail && !document.hidden) this.paint();
     }
     refresh() {
       this.clearInput();
+      this.stopFrames();
       this.move = this.pulse = this.dust = this.pickupFlash = null;
       this.area = window.Isles[this.s.area];
       this.finds = this.hooks.secrets?.(this.area.id) || [];
@@ -283,7 +343,10 @@
       if (this.boxes.length && !this.s.blocks) this.s.blocks = this.defaultBlocks();
       this.follower = null;
       this.describe();
-      this.paint();
+      if (this.active() && !this.inFrame) {
+        this.paint();
+        this.schedule();
+      }
     }
     defaultBlocks() {
       const points = this.s.done.ruins ? this.objects.filter((o) => o.kind === 'pad') : this.boxes;
@@ -309,7 +372,7 @@
       return (!obj || floor(obj)) && this.blockAt(x, y) < 0;
     }
     steer(dir) {
-      if (this.paused) return;
+      if (!this.active() || (dir && !Object.hasOwn(directions, dir))) return;
       this.held = dir;
       if (dir) this.command(dir);
     }
@@ -318,12 +381,14 @@
       this.route = null;
       // Preserve a short tap between frames, including when another step is in flight.
       this.pending = { dir };
+      this.queue();
     }
     act() {
-      if (this.paused) return;
+      if (!this.active()) return;
       this.clearHover();
       this.route = null;
       this.pending = { act: true };
+      this.queue();
     }
     adjacentTarget(obj) {
       const s = this.s;
@@ -416,7 +481,7 @@
       this.pending = null;
       if (pending?.tap) this.plan(pending.tap);
       if (pending?.act) return this.interact();
-      const dir = pending?.dir || this.held || keys[Array.from(this.pressed).pop()];
+      const dir = pending?.dir || this.held || (this.pressed.size && keys[Array.from(this.pressed).pop()]);
       if (dir) return this.walk(dir);
       if (!this.route) return;
       const { steps, interact } = this.route;
@@ -460,7 +525,7 @@
       return obj || { x, y };
     }
     hover(e) {
-      if (this.paused || e.pointerType === 'touch' || e.buttons || this.move || this.pending || this.route) {
+      if (!this.active() || e.pointerType === 'touch' || e.buttons || this.move || this.pending || this.route) {
         this.clearHover();
         return;
       }
@@ -468,19 +533,25 @@
       const last = this.preview?.target;
       if (last && same(last, target) && last.kind === target.kind) return;
       if (same(this.s, target) || (this.s.done.ruins && target.kind === 'block')) return this.clearHover();
-      this.preview = this.routeTo(target);
-      if (!this.preview) return this.clearHover();
+      const route = this.routeTo(target);
+      if (!route) return this.clearHover();
+      this.preview = route;
       const cursor = cursorFor(target);
       if (this.canvas.dataset.cursor !== cursor) this.canvas.dataset.cursor = cursor;
+      this.queue();
     }
     tap(e) {
-      if (this.paused || e.button !== 0) return;
+      if (!this.active() || e.button !== 0) return;
       this.canvas.focus({ preventScroll: true });
       const target = this.targetAt(e);
       this.clearInput();
       // The pier is also a map shortcut. A direct tap needn't walk the hero across the port.
       if (target === ferry) return this.hooks.bay();
+      // Tapping the square already being entered stops there. Do not reinterpret it
+      // as a tap on the hero and accidentally talk to a neighboring character.
+      if (this.move && same(this.move, target)) return;
       this.pending = { tap: target.kind === 'block' ? { x: target.x, y: target.y } : target };
+      this.queue();
     }
     plan(target) {
       const s = this.s;
@@ -603,6 +674,7 @@
         s = this.s,
         hooks = this.hooks;
       const motion = hooks.motion?.() !== false;
+      this.lastMotion = motion;
       const t = motion ? this.clock / 1000 : 0;
       const m = this.move;
       const dx = m && motion ? Math.round((m.dx * SIZE * m.elapsed) / m.duration) : 0;
@@ -722,8 +794,13 @@
         : 'bold 11px system-ui,sans-serif';
       g.textAlign = 'center';
       g.textBaseline = 'middle';
-      const w = Math.max(15, Math.ceil(g.measureText(text).width) + 9),
-        h = 17;
+      // Labels use a fixed font per script; their width only changes with the text.
+      let w = this.labelWidths.get(text);
+      if (w === undefined) {
+        w = Math.max(15, Math.ceil(g.measureText(text).width) + 9);
+        this.labelWidths.set(text, w);
+      }
+      const h = 17;
       const left =
         obj === ferry ? x - w - 20 : Math.max(2, Math.min(this.canvas.width - w - 2, x - Math.floor(w / 2)));
       const height = { exit: 11, pad: 11, beacon: 34, boat: 24, house: 38 }[obj.kind] || 21;

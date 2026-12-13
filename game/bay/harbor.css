@@ -29,6 +29,7 @@
   border: none;
   outline: none;
   cursor: pointer;
+  scroll-margin-block: 6px 26px;
   transform: translate(-50%, -72%);
   -webkit-tap-highlight-color: transparent;
 }
@@ -56,6 +57,9 @@
     inset 0 2px white,
     inset 0 -3px #dca462;
   transition: transform 0.16s steps(3, end);
+}
+.bay-harbor.bh-still .bh-venue > span {
+  transition: none;
 }
 .bay-harbor .bh-venue:is(:hover, :focus-visible) > span {
   background: var(--yellow);

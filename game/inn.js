@@ -739,7 +739,7 @@
         '<div class="bell-message" role="status" aria-live="polite" aria-atomic="true"><strong></strong><p></p></div>' +
         '<div class="bell-choices" role="group"></div>';
       container.replaceChildren(root);
-      const surface = (this.surface = root.querySelector('canvas'));
+      this.brush = root.querySelector('canvas').getContext('2d');
       const room = root.querySelector('.bell-room'),
         bar = root.querySelector('.bell-choices');
       const title = root.querySelector('strong'),
@@ -784,24 +784,21 @@
       ];
       let pats = 0,
         teas = 0;
-      this.motion = motion;
+      const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+      this.motion = () => !reduced.matches && motion();
       this.layer = scene();
       const highlight = (id) => {
+        if (id === state.over) return;
         state.over = id;
         for (const b of bar.children) b.classList.toggle('bell-hover', b.dataset.spot === id);
         this.paint();
       };
       const choose = (id) => {
+        // Keep the previous conversation and animation when a side panel opens.
+        if (id === 'fish') return fish();
+        if (id === 'courier') return courier();
         state.since = state.t;
         state.choice = id;
-        if (id === 'fish') {
-          fish();
-          return;
-        }
-        if (id === 'courier') {
-          courier();
-          return;
-        }
         if (id === 'rumor') say(host, rumor());
         if (id === 'tea') say(host, pours[teas++ % pours.length]);
         if (id === 'cat') say(tr('店猫 · 盐花', 'Flake · Inn cat'), purr[pats++ % purr.length]);
@@ -863,21 +860,31 @@
         }
       }
       room.append(...extras);
-      this.paint();
-      this.timer = setInterval(() => {
-        if (document.hidden || !root.isConnected || !motion()) return;
-        const parent = root.closest('dialog');
-        if (parent && Array.from(document.querySelectorAll('dialog[open]')).at(-1) !== parent) return;
+      const tick = () => {
         state.t += 0.1;
         this.paint();
-      }, 100);
+      };
+      const sync = () => {
+        clearInterval(this.timer);
+        if (this.paused || document.hidden || !root.isConnected) return;
+        this.paint();
+        if (this.motion()) this.timer = setInterval(tick, 100);
+      };
+      this.pause = (paused) => {
+        this.paused = paused;
+        sync();
+      };
+      this.events = new AbortController();
+      reduced.addEventListener('change', sync, { signal: this.events.signal });
+      sync();
     }
     paint() {
-      const g = this.surface.getContext('2d');
-      g.drawImage(this.layer, 0, 0);
-      paintFrame(g, this.motion() ? this.state.t : 0, this.state);
+      if (this.paused || document.hidden) return;
+      this.brush.drawImage(this.layer, 0, 0);
+      paintFrame(this.brush, this.motion() ? this.state.t : 0, this.state);
     }
     destroy() {
+      this.events.abort();
       clearInterval(this.timer);
       this.root.remove();
     }

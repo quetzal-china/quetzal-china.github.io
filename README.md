@@ -47,7 +47,15 @@
 
 ## 运行与维护
 
-直接打开 `index.html` 即可游玩，也可以用任意静态文件服务器提供整个目录。GitHub Pages 从 `main` 分支根目录发布。无需构建、API 密钥或数据库。
+下载后直接打开 `index.html` 即可游玩，也可以用静态文件服务器提供整个目录。GitHub Pages 从 `main` 分支根目录发布。游戏和本地音乐都不需要 API 密钥或数据库。
+
+### 维护入口与玩法
+
+- 名片和作品数据独立加载。改 `content.js` 或 `works.js` 后刷新即可。更新分享标题和摘要见 [内容配置](CONTENT.md)。
+- `features.js` 列出按需加载的本地脚本和样式。新增可选面板时，登记资源，并在入口调用 `IslandFeatures.ensure`。同一个文件只请求一次，加载失败可以重试。可参考 `game/play.js` 的 `courier` 入口。指向按钮或聚焦时只预取本站文件，直播需要主动选择收听。
+- 入口和玩法源码变更后，运行 `node tools/pack-site.cjs`，再用 `node tools/pack-site.cjs --check` 确认发布文件与源码一致。打包器只用 Node.js 内置模块，生成的 `assets/entry.js` 与 `assets/entry.css` 随仓库发布。不要手改这两个文件。
+- 常用像素字形在 `assets/fonts/islands-ui.woff2`。改动界面文案后可用 `tools/subset-font.py` 刷新子集。未收录的中文会回退到完整字体。工具说明与依赖版本写在脚本开头。
+- 存档沿用浏览器中的 `quetzal.save1`。增加持久字段时同步更新 `game/save.js` 的校验和 `tools/verify-save.cjs` 的旧档测试。
 
 | 文件 | 内容 |
 | --- | --- |
@@ -58,7 +66,7 @@
 | `game/inn.js`、`game/courier.js`、`game/routes.js` | 旅店、投递与伙伴 |
 | `game/field-art.js`、`game/pointer.js`、`game/sky.js` | 任务物件、情境指针与天色印记 |
 | `game/maps.js`、`game/story.js` | 地图、居民、信件、提示 |
-| `game/play.js`、`game/overworld.js` | 任务状态、存档、移动、碰撞与寻路 |
+| `game/play.js`、`game/overworld.js`、`game/save.js` | 任务、移动、碰撞、寻路和旧存档恢复 |
 | `game/atlas.js`、`game/terrain.js`、`game/sprites.js` | 海图、地形与角色绘制 |
 | `voyage.js`、`game/fishing.js`、`game/puzzles.js` | 航海、垂钓和编程挑战 |
 | `music.js`、`game/ending.js` | Web Audio 原创配乐和归港尾声 |
@@ -66,6 +74,13 @@
 | `game/radio.js`、`game/radio-scenes.js` | 电台播放、双场景切换与动效控制 |
 | `game/radio-art.js`、`game/radio-night.js` | 夕阳录音室与 ASCII 码头夜景 |
 
-运行 `node tools/verify-content.cjs` 检查内容和资源。修改地图后，可用 Node.js 执行 `node tools/verify-maps.cjs`，检查双向出口、可达性和推箱路径。
+发布前执行下面的命令，分别校验入口、双语内容、地图和新旧存档。
+
+```sh
+node tools/pack-site.cjs --check
+node tools/verify-content.cjs
+node tools/verify-maps.cjs
+node tools/verify-save.cjs
+```
 
 首页三张海岸底图以及通用模板的备用封面由 AI 辅助生成。地图、角色、界面、作品图标和动画用 HTML、CSS、SVG 与 Canvas 绘制。中文游戏界面使用缝合像素字体 Fusion Pixel，英文标题和数字使用 Jersey 10。字体及其许可见 [assets/fonts](assets/fonts)。

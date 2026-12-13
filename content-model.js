@@ -6,11 +6,12 @@
   const text = (value, lang = 'zh') =>
     plain(value) || plain(value?.[lang]) || plain(value?.zh) || plain(value?.en);
   const list = (value) => (Array.isArray(value) ? value.filter(Boolean) : []);
-  const name = (id, lang) => window.IslandAtlas.nameOf(id, lang);
+  const name = (id, lang) =>
+    window.IslandLabels?.[id]?.[lang === 'en' ? 1 : 0] || window.IslandAtlas?.nameOf(id, lang) || '';
   const icons = new Set(['github', 'branch', 'heart', 'bird', 'arrow', 'map', 'book', 'chest', 'spark', 'sun']);
   function url(value) {
     const raw = plain(value);
-    if (!/^(https?:\/\/|mailto:)/i.test(raw)) return '';
+    if (!/^(https:\/\/|mailto:)/i.test(raw)) return '';
     try {
       const link = new URL(raw);
       if (link.username || link.password || (link.protocol === 'mailto:' && !link.pathname)) return '';
@@ -45,7 +46,7 @@
 
   // IDs are independent of position, cover and optional island. Keep DOM IDs unique on incomplete drafts.
   const ids = new Set();
-  const repository = (key) => (/^[\w.-]+\/[\w.-]+$/.test(plain(key)) ? 'https://github.com/' + key : '');
+  const repository = (key) => (/^[\w.-]+\/[\w.-]+$/.test(plain(key)) ? 'https://github.com/' + plain(key) : '');
   const mail = [];
   const contributionsByRepo = new Map();
   for (const letter of list(source.letters)) {
