@@ -1,4 +1,4 @@
-// Quetzal Islands — game state survives tab changes, routing and page reloads.
+// Island adventure. Game progress is independent of the site's optional content.
 (() => {
   'use strict';
   const { t, open, read, write, config, top, chime, toast, motion } = site;
@@ -7,47 +7,69 @@
     harbor: [
       '风铃港',
       'Bellport',
-      'KnowledgeHub',
       '风暴过后，十三艘船还在等候归航的信号。',
       'After the storm, thirteen boats await a signal to come home.',
     ],
     grove: [
       '回声林',
       'Echo Grove',
-      'cgscope-mcp',
       '穿过木桥，听一听昨夜的风在林间留下的回声。',
       'Cross the bridges and listen for echoes of last night’s wind.',
     ],
     ruins: [
       '潮汐遗迹',
       'Tidal Ruins',
-      'elevator_system_for_ros2',
       '退潮的神殿里，石块的重量能让水面变成一面镜子。',
       'The stones in this tidal temple can turn water into a mirror.',
     ],
     summit: [
       '星落峰',
       'Starfall Peak',
-      'bohr-research-skills',
       '山顶的四座火盆已经熄灭。太阳还记得它们的顺序。',
       'Four fires have gone out. The sun remembers their order.',
     ],
     beacon: [
       '灯塔之心',
       'Beacon Core',
-      'InstantMath',
       '守塔鸥在这里等你。三件信物，才能指明新的航路。',
       'Reed is waiting. Three relics will chart the new channel.',
     ],
     voyage: [
       '逐星海',
       'Starwake Sea',
-      'bohr-curve-digitize-skill',
       '驾船寻找落入浪花里的五颗星，或坐在码头上钓一会儿鱼。',
       'Sail out to collect five stars or cast a line from the pier.',
     ],
   };
-  const name = (id) => t(...island[id]);
+  const name = (id) => window.Content?.name?.(id, config.lang) || t(...island[id]);
+
+  // Personal pages and related work are optional. Neither is needed to play.
+  function pageAction(page, fallback) {
+    const content = window.Content;
+    if (!content?.connectGame || !content.visible(page) || !site.portfolio) return fallback;
+    const label = content.label(page, config.lang);
+    return label ? [label, () => site.portfolio(page)] : fallback;
+  }
+  function projectReference(id) {
+    const content = window.Content;
+    if (!content?.visible?.('projects')) return null;
+    const project = content.projectFor(id);
+    if (!project) return null;
+    const title = content.text(project.name, config.lang);
+    if (!title) return null;
+    const url = content.url(project.url);
+    const reference = document.createElement(url ? 'a' : 'span');
+    reference.className = 'island-project';
+    reference.textContent = title;
+    if (url) {
+      const label = content.text(project.linkLabel, config.lang);
+      reference.href = url;
+      reference.target = '_blank';
+      reference.rel = 'noopener noreferrer';
+      reference.append(label ? ' · ' + label + ' ↗' : ' ↗');
+    }
+    return reference;
+  }
   const chapters = ['grove', 'ruins', 'summit'];
   const orders = { grove: [2, 1, 3], summit: [2, 3, 4, 1], beacon: [1, 3, 2] };
   const items = {
@@ -78,11 +100,72 @@
       greeted: {},
       hints: {},
       rumor: 0,
+      courier: { found: {}, delivered: {}, companion: '' },
     };
   }
   let state = Object.assign(fresh(), read('save1', {}));
   if (!Object.hasOwn(Isles, state.area) || !Number.isInteger(state.x) || !Number.isInteger(state.y))
     state = fresh();
+  // Saves predating the guild keep their main quest, inventory and current position.
+  const routes = window.CourierRoutes || [];
+  const received = () => routes.filter((route) => state.courier.delivered[route.id]).length;
+  const parcelFor = (kind) =>
+    routes.find(
+      (route) => route.recipient === kind && state.courier.found[route.id] && !state.courier.delivered[route.id],
+    );
+  const findable = (id) => routes.filter((route) => route.id === id && !state.courier.found[route.id]);
+  const unlocks = { 1: 'chick', 3: 'crab', 5: 'wisp' };
+  const pets = { chick: ['雏鸟', 'Chick'], crab: ['寄居蟹', 'Crab'], wisp: ['灯灵', 'Wisp'] };
+  function discover(route) {
+    if (state.courier.found[route.id]) return;
+    state.courier.found[route.id] = true;
+    save();
+    sync();
+    chime('step');
+    const npc = Legend.cast[route.recipient];
+    toast(t('拾到', 'Found') + ' ' + t(...route.item) + ' · ' + t('送给', 'For') + ' ' + t(...npc.name));
+  }
+  function deliver(route, kind) {
+    state.courier.delivered[route.id] = true;
+    const gift = unlocks[received()];
+    if (gift && !state.courier.companion) state.courier.companion = gift;
+    save();
+    sync();
+    chime('win');
+    engine.paint();
+    const after = gift
+      ? ' ' +
+        t(
+          '新伙伴「' + pets[gift][0] + '」在邮局等你。',
+          'New companion at the post office: ' + pets[gift][1] + '.',
+        )
+      : '';
+    note(t(...Legend.cast[kind].name) + ' · ' + t(...route.title), t(...route.thanks) + after, kind, [
+      [t('邮差手册', 'Dispatches'), courier],
+      [t('再聊聊', 'Talk again'), () => interact({ kind })],
+      [t('收好', 'Done'), null, 'gold'],
+    ]);
+  }
+  function courier() {
+    const d = open(t('风铃港邮局', 'Bellport Post Office'), 'book', 'post-office');
+    renderCourier(d.body, {
+      lang: config.lang,
+      state: state.courier,
+      canEnterBeacon: ready(),
+      motion,
+      travel(id) {
+        if (!Object.hasOwn(Isles, id) || (id === 'beacon' && !ready())) return;
+        while (top() && top() !== board) top().close();
+        play(id);
+      },
+      equip(kind) {
+        if (kind && !Object.entries(unlocks).some(([n, pet]) => n <= received() && pet === kind)) return;
+        state.courier.companion = kind;
+        save();
+        chime('step');
+      },
+    });
+  }
   const count = () => chapters.filter((k) => state.done[k]).length;
   const ready = () => count() === 3;
   const done = (id) => (id === 'harbor' ? ready() : !!state.done[id]);
@@ -171,6 +254,7 @@
     const trial = new CodeTrial(d.body, {
       id,
       lang: config.lang,
+      related: projectReference(id),
       motion,
       close: d.close,
       complete: () => {
@@ -204,6 +288,19 @@
         visited: state.visited,
         done: { ...state.done, harbor: ready() },
         challenges: state.challenges,
+        courier: Object.fromEntries(
+          routes.map(({ id }) => [
+            id,
+            state.courier.delivered[id]
+              ? 'done'
+              : state.courier.found[id]
+                ? 'carried'
+                : id === 'beacon' && !ready()
+                  ? 'hidden'
+                  : 'waiting',
+          ]),
+        ),
+        companion: state.courier.companion,
       });
       const id = selected,
         data = island[id],
@@ -212,21 +309,19 @@
       const focusIndex = [...f.querySelectorAll('a, button')].indexOf(document.activeElement);
       f.replaceChildren();
       const copy = document.createElement('div');
-      const repo = document.createElement('a');
-      repo.textContent = data[2] + ' ↗';
-      repo.href = 'https://github.com/quetzal-china/' + data[2];
-      repo.target = '_blank';
-      repo.rel = 'noopener noreferrer';
       const heading = document.createElement('h3');
-      heading.append(name(id), repo);
+      heading.textContent = name(id);
+      const related = projectReference(id);
+      if (related) heading.append(related);
       const text = document.createElement('p');
-      text.textContent = t(data[3], data[4]);
+      text.textContent = t(data[2], data[3]);
       copy.append(heading, text);
       f.append(copy);
       const tools = document.createElement('div');
       tools.className = 'chart-tools';
       tools.append(button(t('代码挑战', 'Code trial') + (state.challenges[id] ? ' ✓' : ''), () => trial(id)));
       if (id === 'voyage') tools.append(button(t('钓鱼', 'Fish'), fish));
+      if (id === 'harbor' || id === 'voyage') tools.append(bayLink());
       const go = button(
         locked
           ? t('信物 ', 'Relics ') + count() + '/3'
@@ -360,17 +455,27 @@
     };
     d.pause = (p) => sea.pause(p || paused);
   }
+  function bay() {
+    window.Moonwake.open(state, save);
+  }
+  function bayLink() {
+    const b = button(t('月栖湾', 'Moonwake'), bay, 'bay-open', 'moon');
+    b.dataset.cursor = 'travel';
+    b.title = t('搭船去月栖湾', 'Ferry to Moonwake Bay') + ' (V)';
+    return b;
+  }
   function dock() {
     note(
       t('南码头', 'South pier'),
       t(
-        '风向刚好。去海上追星星，还是在码头等鱼上钩？',
-        'A fair wind. Chase stars at sea, or wait for a bite on the pier?',
+        '开往月栖湾的渡船就要出发了。带上小筐，镇上正招人帮忙筹备星灯节。',
+        'The Moonwake ferry is leaving. Take a basket. The town needs help bringing back the Lantern Fair.',
       ),
       'boat',
       [
         [t('垂钓', 'Fish'), fish],
-        [t('出航', 'Sail'), sail, 'gold'],
+        [t('出航', 'Sail'), sail],
+        [t('月栖湾', 'Moonwake'), bay, 'gold'],
       ],
     );
   }
@@ -412,6 +517,18 @@
         else b.prepend(art(kind));
         inventory.append(b);
       }
+      const requests = section(t('海岛探索', 'Exploration'));
+      requests.append(
+        bayLink(),
+        button(t('邮局', 'Mail') + ' ' + received() + '/' + routes.length, courier, 'post-btn', 'book'),
+        button(t('听潮旅店', 'Inn'), inn, '', 'house'),
+        button(
+          t('天色印记', 'Sky stamps') + ' ' + (window.SkyKeepsakes?.count() ?? 0) + '/3',
+          () => SkyKeepsakes.album(),
+          '',
+          'spark',
+        ),
+      );
       const mails = section(t('遗落的信', 'Lost letters') + ' · ' + Object.keys(state.letters).length + '/5');
       for (const id of Object.keys(Isles))
         mails.append(
@@ -448,8 +565,8 @@
       t('存档管理', 'Local progress'),
       saved
         ? t(
-            '进度保存在此浏览器。重新开始会清除主线、信件和代码挑战进度，保留鱼类图鉴与航海纪录。',
-            'This browser saves your progress. Restarting clears the story, letters and trials. Fish and sailing records stay.',
+            '重新开始会清除本浏览器中的主线、月栖湾、信件、代码挑战、伙伴、投递和天色印记，保留鱼类图鉴与航海纪录。',
+            'Restart clears this browser’s story, Moonwake Bay, letters, trials, companions, deliveries and sky stamps. Fish and sailing records stay.',
           )
         : t('当前浏览器没有允许本地存储。', 'Browser storage is unavailable.'),
       'map',
@@ -467,6 +584,7 @@
                   () => {
                     while (top()) top().close();
                     state = fresh();
+                    window.SkyKeepsakes?.reset();
                     save();
                     sync();
                     toast(t('已开启新旅程', 'New adventure ready'));
@@ -531,6 +649,12 @@
     board.title.textContent = name(state.area);
     $('.objective', board.body).textContent = progress(state.area);
     $('.pack', board.body).lastChild.textContent = t('背包 ', 'Bag ') + count() + '/3';
+    const post = $('.post-btn', board.body);
+    post.classList.toggle(
+      'gold',
+      routes.some((r) => parcelFor(r.recipient)),
+    );
+    post.title = t('邮差手册', 'Dispatches') + ' · ' + received() + '/' + routes.length + ' (J)';
     $('.undo', board.body).hidden = state.area !== 'ruins' || done('ruins');
   }
   function solve(id) {
@@ -633,17 +757,30 @@
     if (state.area === 'beacon' && obj?.kind === 'pad') activate(obj);
   }
   function inn() {
-    const data = Legend.rumors[state.rumor++ % Legend.rumors.length];
-    save();
-    note(t('听潮旅店', 'The Low Tide Inn'), t(...data), 'otter', [
-      [t('再听一则', 'One more'), inn],
-      [t('去垂钓', 'Go fishing'), fish, 'gold'],
-    ]);
+    const d = open(t('听潮旅店', 'The Low Tide Inn'), 'house', 'low-tide');
+    const room = new BellInn(d.body, {
+      lang: config.lang,
+      motion,
+      fish,
+      courier,
+      chime,
+      rumor() {
+        const data = Legend.rumors[state.rumor++ % Legend.rumors.length];
+        save();
+        return t(...data);
+      },
+    });
+    d.destroy = () => room.destroy();
   }
   function interact(obj) {
     const { id, kind } = obj,
       area = state.area;
     if (Legend.cast[kind]) {
+      const mail = parcelFor(kind);
+      if (mail) {
+        deliver(mail, kind);
+        return;
+      }
       state.greeted[kind] = true;
       save();
       sync();
@@ -687,14 +824,11 @@
       note(
         t('阿翎的工作间', 'Quill’s workshop'),
         t(
-          '桌上放着航海手账，还有岛主 Yuxin 留下的六个项目。',
-          'A ship’s log shares the desk with six projects by Yuxin.',
+          '海风吹开了窗。阿翎的航海手账压着海图的一角，书页间还夹着一片羽毛。',
+          'The sea breeze has pushed the window open. Quill’s journal weighs down a corner of the chart, a feather tucked between its pages.',
         ),
         'hero',
-        [
-          [t('项目', 'Projects'), () => site.portfolio('projects')],
-          [t('手账', 'Journal'), journal, 'gold'],
-        ],
+        [pageAction('projects', [t('海图', 'Map'), () => atlas()]), [t('手账', 'Journal'), journal, 'gold']],
       );
     if (id === 'inn') inn();
     if (kind === 'beacon') {
@@ -714,7 +848,7 @@
   }
   function labels(o) {
     if (o.kind === 'exit') return o.to === 'beacon' ? t('灯塔', 'Tower') : name(o.to);
-    if (Legend.cast[o.kind]) return state.greeted[o.kind] ? '…' : '!';
+    if (Legend.cast[o.kind]) return parcelFor(o.kind) ? t('投递', 'Mail') : state.greeted[o.kind] ? '…' : '!';
     if (o.kind === 'brazier')
       return state.area === 'grove' ? o.id.slice(-1) : t('北东南西', 'NESW')[+o.id.slice(-1) - 1];
     if (o.kind === 'pad' && state.area === 'beacon') return t('西北东', 'WNE')[+o.id.slice(-1) - 1];
@@ -766,11 +900,25 @@
     extras.append(
       button(t('挑战', 'Trial'), () => trial(state.area), '', 'branch'),
       button(t('码头', 'Pier'), dock, '', 'sun'),
+      button(t('邮局', 'Post'), courier, 'post-btn', 'book'),
     );
     tools.append(extras);
     dpad(tools, (dir) => engine?.steer(dir));
     tools.append(button(t('互动', 'Act'), () => engine.act(), 'gold use', 'play'));
-    engine = new Overworld(canvas, state, { interact, step, change: save, active, labels, blocked, motion });
+    engine = new Overworld(canvas, state, {
+      interact,
+      step,
+      change: save,
+      active,
+      labels,
+      blocked,
+      motion,
+      bay,
+      repairs: () => Moonwake.progress(state),
+      secrets: findable,
+      discover,
+      companion: () => state.courier.companion,
+    });
     engine.start();
     d.pause = (flag) => engine?.pause(flag);
     d.destroy = () => {
@@ -797,10 +945,7 @@
         'I live in Bellport. Pip says the lighthouse went dark and thirteen boats are lost. Will you come along?',
       ),
       'hero',
-      [
-        [t('关于岛主', 'Meet Yuxin'), () => site.portfolio('profile')],
-        [t('出发', 'Let’s go'), () => play(), 'gold'],
-      ],
+      [pageAction('profile', [t('海图', 'Map'), () => atlas()]), [t('出发', 'Let’s go'), () => play(), 'gold']],
     );
   }
   function blooms() {
@@ -813,7 +958,11 @@
     chime('step');
     toast(t('捡到一朵雏菊，已夹进手账。', 'A daisy for your journal!'));
   }
+  window.SkyKeepsakes?.mount();
   window.adventure = {
+    bay,
+    courier,
+    inn,
     play,
     atlas,
     journal,
@@ -831,6 +980,18 @@
     if (e.defaultPrevented || e.repeat || e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return;
     const k = e.key.toLowerCase();
     if (!top() || top() === board) {
+      if (k === 'r') {
+        e.preventDefault();
+        site.radio();
+      }
+      if (k === 'v') {
+        e.preventDefault();
+        bay();
+      }
+      if (k === 'j') {
+        e.preventDefault();
+        courier();
+      }
       if (k === 'm') {
         e.preventDefault();
         atlas();

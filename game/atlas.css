@@ -17,7 +17,7 @@
   -webkit-user-select: none;
 }
 .qt-atlas .at-sea,
-.qt-atlas .at-island > canvas {
+.qt-atlas .at-island > .at-landmark {
   display: block;
   position: absolute;
   inset: 0;
@@ -56,7 +56,7 @@
 .qt-atlas:lang(en) button.at-island {
   font: 780 14px/1.2 var(--sans, system-ui, sans-serif);
 }
-.qt-atlas .at-island > canvas {
+.qt-atlas .at-island > .at-landmark {
   pointer-events: none;
   transition: transform 0.18s ease-out;
 }
@@ -104,7 +104,7 @@
 .qt-atlas button.at-island:is(:hover, :focus-visible) {
   z-index: 2;
 }
-.qt-atlas .at-island:is([aria-pressed='true'], :hover, :focus-visible) > canvas {
+.qt-atlas .at-island:is([aria-pressed='true'], :hover, :focus-visible) > .at-landmark {
   filter: drop-shadow(0 2px 0 #fffdec) drop-shadow(1px -1px 0 #ffe361);
 }
 .qt-atlas .at-island.at-here .at-marker {
@@ -270,10 +270,10 @@
   left: 10%;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .qt-atlas:not(.at-still) .at-island:is(:hover, :focus-visible) > canvas {
+  .qt-atlas:not(.at-still) .at-island:is(:hover, :focus-visible) > .at-landmark {
     transform: translateY(-4px);
   }
-  .qt-atlas:not(.at-still) .at-island:active > canvas {
+  .qt-atlas:not(.at-still) .at-island:active > .at-landmark {
     transform: translateY(2px);
   }
   .qt-atlas:not(.at-still) .at-marker {
@@ -379,5 +379,64 @@
   }
   80% {
     opacity: 1;
+  }
+}
+
+/* The mail and travelling companion are separate from the plaque, to avoid
+   shifting the label or its accessible target when progress changes. */
+.qt-atlas .at-island > :is(.at-mail, .at-companion) {
+  display: block;
+  position: absolute;
+  pointer-events: none;
+  image-rendering: pixelated;
+  width: clamp(23px, 15%, 34px);
+  height: auto;
+  filter: drop-shadow(0 2px 0 #10365380);
+}
+.qt-atlas .at-island > :is(.at-mail, .at-companion)[hidden] {
+  display: none;
+}
+.qt-atlas .at-mail {
+  right: 7%;
+  top: 12%;
+}
+.qt-atlas .at-companion {
+  left: 12%;
+  top: calc(7% + 23px);
+}
+.qt-atlas.at-compact .at-companion {
+  left: 8%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .qt-atlas:not(.at-still) .at-mail[data-status='waiting'] {
+    animation: at-new-mail 3.4s steps(3, end) infinite;
+  }
+  .qt-atlas:not(.at-still) .at-mail[data-status='carried'] {
+    animation: at-mail-flight 1.4s steps(4, end) infinite alternate;
+  }
+  .qt-atlas:not(.at-still) .at-companion {
+    animation: at-bob 1.3s steps(3, end) infinite alternate;
+  }
+  .qt-atlas:not(.at-still) .at-island:is(:hover, :focus-visible) > .at-companion {
+    animation: at-new-mail 0.9s steps(3, end) infinite;
+  }
+}
+@keyframes at-new-mail {
+  0%,
+  22%,
+  44%,
+  100% {
+    transform: none;
+  }
+  11% {
+    transform: translateY(-4px);
+  }
+  33% {
+    transform: translateY(-2px);
+  }
+}
+@keyframes at-mail-flight {
+  to {
+    transform: translate(3px, -2px);
   }
 }

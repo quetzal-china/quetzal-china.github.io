@@ -12,6 +12,16 @@
     voyage: ['逐星海', 'Starwake Sea', [62, 78], [27, 79]],
   };
   const names = Object.keys(sites);
+  const courierNames = {
+    waiting: ['待拾取', 'In the field'],
+    carried: ['待投递', 'In transit'],
+    done: ['已送达', 'Delivered'],
+  };
+  const companionNames = {
+    chick: ['雏鸟', 'Chick'],
+    crab: ['寄居蟹', 'Crab'],
+    wisp: ['灯灵', 'Wisp'],
+  };
   const paths = [
     ['harbor', 'grove', 0.17],
     ['harbor', 'summit', 0.22],
@@ -719,8 +729,109 @@
     box(x, y, 1, 1, '#ffea71');
   }
 
+  // The three postmarks have distinct silhouettes as well as different colors.
+  function drawMail(canvas, status) {
+    const { ctx, stamp } = brush(canvas);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    const palette = {
+      k: '#14243e',
+      c: '#fff7e1',
+      o: '#e4ac5f',
+      p: '#ff6b45',
+      r: '#cc2b2b',
+      w: '#ffffff',
+      g: '#068264',
+      f: '#19b67e',
+      b: '#2a65b7',
+      a: '#8aedff',
+    };
+    if (status === 'waiting') {
+      stamp(
+        0,
+        0,
+        `
+        ............kkk.
+        ...........kpppk
+        .kkkkkkkkkkkpwpk
+        koocccccccckpwpk
+        kccoocccoockpppk
+        kccccoooccckpwpk
+        kccccprrccckpppk
+        kcccorrrrocckkk.
+        kccoocrrcooccck.
+        kooccccccccoock.
+        koooooooooooook.
+        .kkkkkkkkkkkkk..`,
+        palette,
+      );
+    } else if (status === 'carried') {
+      stamp(
+        0,
+        1,
+        `
+        .....kkkkkkkkkk.
+        ....kbaaaaaaaabk
+        kkk.kabbwwwwbbak
+        ....kaaabbbbaaak
+        .kk.kwwwwbbwwwwk
+        ....kaabbwwbbaak
+        kkk.kabbwwwwbbak
+        ....kbbbbbbbbbbk
+        .....kkkkkkkkkk.`,
+        palette,
+      );
+    } else if (status === 'done') {
+      stamp(
+        0,
+        1,
+        `
+        .kkkkkkkkkk.....
+        kggwwwwwwggk....
+        kwggwwwwggwk.kk.
+        kwwwggggwwwkkfgk
+        kwwwwggwwkkkfgk.
+        kwwggwwgkgffgk..
+        kwggwwwwkkggk...
+        kggggggggkkk....
+        .kkkkkkkkkk.....`,
+        palette,
+      );
+    }
+  }
+
+  function drawCompanion(canvas, kind) {
+    const { ctx, stamp } = brush(canvas);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    if (window.FieldArt?.draw) {
+      window.FieldArt.draw(ctx, kind, 8, 8, { shadow: false });
+      return;
+    }
+    // A miniature face keeps the chart usable on its own.
+    const color = { chick: '#ffdc53', crab: '#ff6952', wisp: '#60eeda' }[kind];
+    stamp(
+      2,
+      2,
+      `
+      ...kkkkkk...
+      ..kwwcccck..
+      .kwccccccck.
+      kcccccccccck
+      kcckkcckkcck
+      kcckwcckwcck
+      kccccyycccck
+      .kcccyyccck.
+      ..kccwwcck..
+      ...kkkkkk...`,
+      { k: ink, c: color, w: white, y: '#f28028' },
+    );
+  }
+
   const islands = {};
   class IslandAtlas {
+    static nameOf(id, lang) {
+      return Object.hasOwn(sites, id) ? sites[id][lang === 'en' ? 1 : 0] : '';
+    }
+
     constructor(container, { select = () => {}, motion = () => true } = {}) {
       this.select = select;
       this.motion = motion;
@@ -731,6 +842,7 @@
       this.root.setAttribute('role', 'group');
       this.sea = sheet(480, 224);
       this.sea.className = 'at-sea';
+      this.sea.dataset.cursor = 'travel';
       this.sea.setAttribute('aria-hidden', 'true');
       this.root.append(this.sea);
       this.buttons = {};
@@ -743,7 +855,9 @@
         button.type = 'button';
         button.className = 'at-island';
         button.dataset.island = id;
+        button.dataset.cursor = 'travel';
         const landmark = sheet(112, 80);
+        landmark.className = 'at-landmark';
         landmark.setAttribute('aria-hidden', 'true');
         islands[id] ??= paintIsland(id);
         landmark.getContext('2d').drawImage(islands[id], 0, 0);
@@ -752,7 +866,13 @@
         const marker = document.createElement('span');
         marker.className = 'at-marker';
         marker.setAttribute('aria-hidden', 'true');
-        button.append(landmark, label, marker);
+        const mail = sheet(16, 12);
+        mail.className = 'at-mail';
+        mail.setAttribute('aria-hidden', 'true');
+        const friend = sheet(16, 16);
+        friend.className = 'at-companion';
+        friend.setAttribute('aria-hidden', 'true');
+        button.append(landmark, label, marker, mail, friend);
         button.addEventListener('click', () => {
           this.update({ selected: id });
           this.sailTo(id);
@@ -849,6 +969,7 @@
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'at-shortcut at-' + type;
+      button.dataset.cursor = 'inspect';
       button.addEventListener('click', activate);
       this.root.append(button);
       return button;
@@ -900,7 +1021,7 @@
     }
     update(state = {}) {
       Object.assign(this.state, state);
-      const { lang, current, visited = {}, done = {}, challenges = {} } = this.state;
+      const { lang, current, visited = {}, done = {}, challenges = {}, courier, companion } = this.state;
       const en = lang === 'en';
       this.root.setAttribute('aria-label', en ? 'Island chart' : '群岛航海图');
       this.root.lang = en ? 'en' : 'zh-CN';
@@ -928,6 +1049,22 @@
         else if (visited[id]) details.push(en ? 'Visited' : '已到访');
         if (done[id]) details.push(en ? 'Quest cleared' : '探索完成');
         if (challenges[id]) details.push(en ? 'Challenge cleared' : '挑战完成');
+        const status = courier?.[id];
+        const showMail = Object.hasOwn(courierNames, status);
+        const mail = el.querySelector('.at-mail');
+        mail.hidden = !showMail;
+        if (showMail) {
+          if (mail.dataset.status !== status) drawMail(mail, status);
+          mail.dataset.status = status;
+          details.push((en ? 'Mail: ' : '信件') + courierNames[status][en ? 1 : 0]);
+        }
+        const friend = el.querySelector('.at-companion');
+        friend.hidden = !here || !Object.hasOwn(companionNames, companion);
+        if (!friend.hidden) {
+          if (friend.dataset.kind !== companion) drawCompanion(friend, companion);
+          friend.dataset.kind = companion;
+          details.push((en ? 'Companion: ' : '同行伙伴 · ') + companionNames[companion][en ? 1 : 0]);
+        }
         const description = details.join(' · ');
         el.setAttribute('aria-label', description);
         el.title = description;
@@ -976,9 +1113,16 @@
       ctx.drawImage(this.water, 0, 0);
       for (const { from, to, pts } of this.courses) {
         const active = (from === pick || to === pick) && pick !== 'harbor';
-        for (const [x, y] of pts) {
+        // A moving glint travels along the selected route toward its destination.
+        const head = Math.floor(t * 7) % pts.length;
+        for (let i = 0; i < pts.length; i++) {
+          const [x, y] = pts[i];
           box(x - 1, y - 1, 3, 3, active ? '#653738' : '#067499');
           box(x - 1, y - 1, 2, 2, active ? '#ffe54a' : white);
+          if (active && this.running && (from === pick ? pts.length - 1 - i : i) === head) {
+            box(x - 2, y, 5, 1, white);
+            box(x, y - 2, 1, 5, white);
+          }
         }
       }
       for (const [x, y, phase] of this.glints) {

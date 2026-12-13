@@ -436,3 +436,32 @@
     grid-template-rows: repeat(2, 38px);
   }
 }
+
+.window.post-office,
+.window.low-tide {
+  width: 750px;
+}
+.expedition .controls p,
+.expedition .objective {
+  font-family: var(--game);
+  font-weight: 400;
+}
+@media (max-width: 760px) {
+  .game-nav {
+    gap: 6px;
+  }
+  .game-nav .mini {
+    font-size: 14px;
+    padding-block: 5px 7px;
+  }
+}
+@media (max-height: 540px) and (min-aspect-ratio: 6/5) {
+  .game-nav {
+    flex-wrap: wrap;
+    flex: 1;
+    justify-content: center;
+  }
+  .controls .dpad {
+    margin-inline: 6px;
+  }
+}

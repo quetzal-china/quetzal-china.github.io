@@ -1,0 +1,309 @@
+/* Moonwake Bay — the night of the lantern procession. */
+.lf-game {
+  font: normal 17px/1.35 var(--game);
+  color: var(--ink);
+  background: #fff8df;
+  padding-bottom: 12px;
+  container-type: inline-size;
+}
+.lf-game .lf-panorama {
+  position: relative;
+  overflow: hidden;
+  width: 100%;
+  min-width: 0;
+  aspect-ratio: 480/158;
+  min-height: 156px;
+  background: #151841;
+  border-bottom: 3px solid var(--ink);
+}
+.lf-game .lf-drawing {
+  display: block;
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+.lf-game .lf-panorama > .lf-drawing {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.lf-game .lf-lamps {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  position: absolute;
+  inset: 14% 21% 4%;
+  align-items: center;
+}
+.lf-game .lf-key {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  height: 100%;
+  color: var(--cream);
+  font: normal 21px/1 var(--pixel);
+  background: none;
+  border: 0;
+  min-width: 0;
+  touch-action: manipulation;
+}
+.lf-game .lf-key:focus-visible {
+  outline: 3px dashed #fff8b4;
+  outline-offset: -3px;
+}
+.lf-game .lf-key::before {
+  content: '';
+  pointer-events: none;
+  position: absolute;
+  left: calc(50% - 1px);
+  width: 2px;
+  bottom: 76%;
+  top: -18%;
+  background: #07193c;
+  box-shadow: 1px 0 #fb915c;
+}
+.lf-game .lf-key .lf-drawing {
+  width: clamp(45px, 10.8cqi, 98px);
+  max-width: 88%;
+  height: auto;
+  z-index: 1;
+  filter: drop-shadow(0 0 9px #ffed907d);
+}
+.lf-game .lf-key:hover .lf-drawing,
+.lf-game .lf-key:focus-visible .lf-drawing,
+.lf-game .lf-key.lf-ready .lf-drawing {
+  filter: drop-shadow(0 0 8px #fff5a2) brightness(1.15);
+  scale: 1.07;
+}
+.lf-game .lf-keycap {
+  padding: 0 9px 1px;
+  background: #112143;
+  border: 2px solid var(--cream);
+  box-shadow: 0 2px var(--ink);
+  margin-top: 3px;
+}
+.lf-game .lf-ready .lf-keycap,
+.lf-game .lf-key:hover .lf-keycap {
+  background: var(--yellow);
+  color: var(--ink);
+  border-color: var(--ink);
+}
+.lf-game .lf-ready .lf-keycap::before {
+  content: '▸ ';
+}
+.lf-game .lf-head,
+.lf-game .lf-footer,
+.lf-game .lf-status,
+.lf-game .lf-scores,
+.lf-game .lf-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.lf-game .lf-head,
+.lf-game .lf-footer {
+  justify-content: space-between;
+}
+.lf-game .lf-head {
+  padding: 5px 16px;
+  color: var(--cream);
+  background: #1c3358;
+}
+.lf-game .lf-title {
+  color: #ffe88d;
+  font: inherit;
+  font-size: 19px;
+  margin: 0;
+}
+.lf-game .lf-scores {
+  font-size: 15px;
+}
+.lf-game .lf-scores b {
+  font: normal 26px/1 var(--pixel);
+  color: #ffdf68;
+  min-width: 30px;
+}
+.lf-game .lf-hint {
+  text-align: center;
+  padding: 8px 12px 7px;
+  line-height: 1.35;
+  margin: 0;
+}
+.lf-game .lf-row {
+  justify-content: center;
+  gap: 12px;
+  flex-wrap: nowrap;
+  padding: 0 7px;
+}
+.lf-game .lf-beat {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: center;
+  min-width: 76px;
+  padding: 3px 8px;
+  border: 2px solid #543150;
+  background: #f9ebcb;
+  box-shadow: 0 2px #543150;
+  position: relative;
+}
+.lf-game .lf-beat canvas {
+  width: 32px;
+}
+.lf-game .lf-lit {
+  background: #c9efbe;
+  color: #155648;
+  border-color: #156354;
+  box-shadow: 0 2px #156354;
+}
+.lf-game .lf-lit::after {
+  content: '✓';
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  display: block;
+  background: #156354;
+  color: white;
+  padding: 2px;
+  line-height: 1;
+  font-size: 13px;
+}
+.lf-game .lf-next {
+  background: var(--yellow);
+  border-color: var(--ink);
+}
+.lf-game .lf-footer {
+  padding: 9px 16px 0;
+}
+.lf-game .lf-status {
+  color: #1b4863;
+  font-size: 15px;
+  margin: 0;
+}
+.lf-game .lf-footer .mini {
+  font: inherit;
+  font-size: 15px;
+  line-height: 1.1;
+  padding: 7px 11px 9px;
+}
+.lf-game .lf-guide[aria-pressed='true'] {
+  background: #ffdc66;
+}
+.lf-game.lf-finished .lf-hint {
+  max-width: 670px;
+  margin: 5px auto;
+  padding-inline: 22px;
+  line-height: 1.55;
+}
+.lf-game.lf-finished .lf-footer {
+  justify-content: center;
+  gap: 30px;
+}
+.lf-game.lf-finished .lf-status {
+  font-size: 18px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not(.still) .lf-game .lf-key canvas {
+    animation: lf-sway 2.4s ease-in-out infinite alternate;
+    transform-origin: 50% 2%;
+  }
+  :root:not(.still) .lf-game .lf-key:nth-child(even) canvas {
+    animation-delay: -2s;
+  }
+  :root:not(.still) .lf-game .lf-key:nth-child(3) canvas {
+    animation-delay: -1s;
+  }
+}
+@keyframes lf-sway {
+  from {
+    transform: rotate(-2deg);
+  }
+  to {
+    transform: rotate(2deg);
+  }
+}
+@container (max-width:670px) {
+  .lf-game .lf-lamps {
+    inset: 13% 17% 3%;
+  }
+  .lf-game .lf-beatname {
+    display: none;
+  }
+  .lf-game .lf-beat {
+    min-width: 0;
+    padding: 3px 5px;
+  }
+  .lf-game .lf-hint {
+    font-size: 16px;
+  }
+  .lf-game .lf-head {
+    gap: 3px;
+    padding-inline: 10px;
+  }
+  .lf-game .lf-title {
+    font-size: 17px;
+  }
+  .lf-game .lf-scores {
+    gap: 5px;
+    font-size: 14px;
+  }
+  .lf-game .lf-footer {
+    gap: 8px;
+    padding-inline: 10px;
+  }
+  .lf-game .lf-status {
+    font-size: 14px;
+    flex: 1 1 100px;
+  }
+  .lf-game.lf-finished .lf-status {
+    flex: none;
+  }
+}
+@container (max-width:440px) {
+  .lf-game .lf-lamps {
+    inset: 9% 9% 3%;
+  }
+  .lf-game .lf-key .lf-drawing {
+    width: 54px;
+  }
+  .lf-game .lf-title {
+    width: 100%;
+    text-align: center;
+  }
+  .lf-game .lf-scores {
+    margin: auto;
+  }
+  .lf-game .lf-row {
+    gap: 9px;
+  }
+  .lf-game .lf-beat canvas {
+    width: 29px;
+  }
+  .lf-game .lf-beat {
+    padding-inline: 4px;
+  }
+  .lf-game .lf-status {
+    font-size: 13px;
+  }
+  .lf-game .lf-hint:lang(en) {
+    font-size: 14px;
+  }
+  .lf-game .lf-footer .mini {
+    font-size: 14px;
+    padding: 8px;
+  }
+  .lf-game.lf-finished .lf-footer {
+    gap: 10px;
+  }
+}
+
+.lf-game.lf-finished .lf-panorama > .lf-drawing {
+  pointer-events: auto;
+  cursor: crosshair;
+  outline-offset: -3px;
+}
+@container (max-width:380px) {
+  .lf-game .lf-title:lang(en) {
+    font-size: 15px;
+  }
+}
