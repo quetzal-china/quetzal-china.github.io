@@ -485,7 +485,9 @@ NNNNNNNNNNNN
       63,
       7,
       (x, t) =>
-        (1 - exp(-2.2 * t)) * (0.54 * sin(0.998 * x) + 0.42 * sin(1.002 * x) + 0.13 * sin(2 * x)) * exp(-0.36 * t),
+        (1 - exp(-2.2 * t)) *
+        (0.54 * sin(0.998 * x) + 0.42 * sin(1.002 * x) + 0.13 * sin(2 * x)) *
+        exp(-0.36 * t),
     );
     const bass = sample(
       45,
@@ -571,6 +573,25 @@ NNNNNNNNNNNN
     return loop;
   }
 
+  // Add a licensed recording here with a stable id and a same-origin audio
+  // file, e.g. { id: 'harbor', title: 'Harbor', src: 'assets/audio/harbor.mp3',
+  // listen: 'https://…' }. A blank source is an invitation to pick a local file.
+  const records = [
+    { id: 'sea', title: 'Sea Breeze', score: 0 },
+    { id: 'glow', title: 'Afterglow', score: 1 },
+    { id: 'stars', title: 'Star Trails', score: 2 },
+    { id: 'home', title: 'All The Way Home', artist: 'WIM', bvid: 'BV149LDzVELy' },
+    { id: 'phone', title: 'Dancing With My Phone', artist: 'HYBS', bvid: 'BV1Br4y1S7fP' },
+  ];
+  const listeners = new Set();
+  const notify = () => listeners.forEach((fn) => fn());
+  let selection = 0,
+    phase = 'idle',
+    volume = 0.8,
+    offset = 0,
+    serial = 0;
+  let player, input, meter, video;
+  const bands = new Uint8Array(128);
   let context,
     voices,
     impulse,
@@ -597,15 +618,18 @@ NNNNNNNNNNNN
   // Unlock the fallback audio from the listener's gesture, before any network wait.
   async function prepare() {
     clearTimeout(suspendTimer);
-    if (!context || context.state === 'closed') context = new AudioContext();
+    if (!context || context.state === 'closed') {
+      context = new AudioContext();
+      meter = context.createAnalyser();
+      meter.fftSize = 256;
+      meter.connect(context.destination);
+    }
     await context.resume();
   }
 
-  async function play(trackIndex = 0) {
-    if (!Number.isInteger(trackIndex) || !pieces[trackIndex]) throw new RangeError('Unknown track');
-    const id = ++request;
+  async function score(trackIndex, id) {
     await prepare();
-    if (id !== request || current?.track === trackIndex) return;
+    if (id !== request) return;
     voices ??= instruments();
     impulse ??= ambience(context);
     if (!buffers.has(trackIndex)) {
@@ -623,29 +647,236 @@ NNNNNNNNNNNN
     room.buffer = impulse;
     wet.gain.value = 0.72;
     source.connect(room).connect(wet).connect(output);
-    source.connect(output).connect(context.destination);
+    source.connect(output).connect(meter);
     output.gain.value = 0;
-    output.gain.setTargetAtTime(1, context.currentTime, 0.055);
+    output.gain.setTargetAtTime(volume, context.currentTime, 0.055);
     source.onended = () => {
       source.disconnect();
       room.disconnect();
       output.disconnect();
     };
-    source.start();
-    current = { source, gain: output.gain, track: trackIndex };
+    source.start(0, offset);
+    current = { source, gain: output.gain, start: context.currentTime - offset };
+  }
+
+  function progress() {
+    const duration =
+      current?.source.buffer.duration || player?.duration || buffers.get(records[selection]?.score)?.duration;
+    const time = current ? (context.currentTime - current.start) % duration : player?.currentTime || offset;
+    return { time, duration: Number.isFinite(duration) ? duration : 0 };
+  }
+
+  function halt(immediate) {
+    offset = progress().time;
+    fade(immediate);
+    player?.pause();
+    clearTimeout(suspendTimer);
+    suspendTimer = setTimeout(() => {
+      if (context?.state === 'running') context.suspend().catch(() => {});
+    }, 420);
+  }
+
+  function detach() {
+    if (!player) return;
+    const old = player;
+    player = null;
+    input?.disconnect();
+    input = null;
+    old.removeAttribute('src');
+    old.load();
   }
 
   function stop(immediate = false) {
     ++request;
-    if (!context) return;
-    fade(immediate);
-    clearTimeout(suspendTimer);
-    suspendTimer = setTimeout(() => {
-      if (context.state === 'running') context.suspend().catch(() => {});
-    }, 420);
+    phase = 'paused';
+    halt(immediate);
+    const oldVideo = video;
+    video = null;
+    oldVideo?.release();
+    notify();
   }
 
-  window.airwaves = { play, stop, prepare };
+  // The remote frame owns playback, including its mute and pause controls.
+  // Its presence never implies that a video is playing or produced sound.
+  function openVideo(index, release) {
+    const item = records[index];
+    if (!item?.bvid || typeof release !== 'function') return;
+    stop(true);
+    video = { item, release };
+    notify();
+  }
+
+  function fail() {
+    ++request;
+    phase = 'error';
+    halt(true);
+    detach();
+    offset = 0;
+    notify();
+  }
+
+  async function recording(item, id) {
+    const src = new URL(item.local || item.src, document.baseURI);
+    if (
+      !item.local &&
+      (src.origin !== location.origin || !['https:', 'http:', 'file:'].includes(src.protocol))
+    ) {
+      throw new Error('Recordings must be self-hosted');
+    }
+    const ready = prepare();
+    if (!player) {
+      const audio = (player = new Audio());
+      audio.loop = true;
+      audio.src = src.href;
+      audio.addEventListener('error', () => {
+        if (audio === player) fail();
+      });
+      audio.addEventListener('waiting', () => {
+        if (audio === player && phase === 'playing') {
+          phase = 'loading';
+          notify();
+        }
+      });
+      audio.addEventListener('playing', () => {
+        if (audio === player && phase === 'loading' && context?.state === 'running') {
+          phase = 'playing';
+          notify();
+        }
+      });
+      audio.addEventListener('pause', () => {
+        if (audio === player && audio.paused && phase === 'playing') stop(true);
+      });
+      if (context && (item.local || location.protocol !== 'file:')) {
+        input = context.createMediaElementSource(audio);
+        input.connect(meter);
+      }
+    }
+    player.volume = volume;
+    if (request === id) await Promise.all([ready, player.play()]);
+  }
+
+  const available = (item) => !!item && (Number.isInteger(item.score) || !!item.local || !!item.src);
+  async function play(index = selection) {
+    const item = records[index];
+    if (!available(item)) return false;
+    if (video) stop(true);
+    if (index === selection && phase === 'playing') return true;
+    const id = ++request;
+    if (index !== selection) {
+      halt(false);
+      detach();
+      offset = 0;
+      selection = index;
+    }
+    phase = 'loading';
+    notify();
+    try {
+      if (Number.isInteger(item.score)) await score(item.score, id);
+      else await recording(item, id);
+      if (id !== request) return false;
+      phase = 'playing';
+      notify();
+      return true;
+    } catch {
+      if (id === request) fail();
+      return false;
+    }
+  }
+  function next(direction = 1) {
+    for (let k = 1; k <= records.length; k++) {
+      const i = (selection + k * direction + records.length) % records.length;
+      if (available(records[i])) return play(i);
+    }
+  }
+  function add(file, index = -1) {
+    if (
+      !(file instanceof File) ||
+      !file.size ||
+      !(file.type.startsWith('audio/') || /\.(mp3|wav|ogg|opus|m4a|flac|aac|webm)$/i.test(file.name))
+    )
+      return false;
+    // Match a file selected in the OS picker entirely in memory. No filenames
+    // or audio bytes are sent to any third party, or written to the save.
+    if (index < 0) {
+      const name = file.name
+        .normalize('NFKC')
+        .toLowerCase()
+        .replace(/[^a-z]/g, '');
+      index = records.findIndex((item) => {
+        if (item.local || item.src) return false;
+        if (item.id === 'home') return name.includes('allthewayhome');
+        if (item.id === 'phone') return /danc(?:ing|e)withmyphone/.test(name);
+        return false;
+      });
+    }
+    if (!records[index] || available(records[index])) {
+      const title = file.name
+        .replace(/\.[^.]+$/, '')
+        .replace(/[\p{Cc}\p{Bidi_Control}]/gu, '')
+        .trim()
+        .slice(0, 100);
+      index = records.push({ id: 'local-' + ++serial, title: title || '♫', temporary: true }) - 1;
+    }
+    records[index].local = URL.createObjectURL(file);
+    notify();
+    return true;
+  }
+  function remove(index) {
+    const item = records[index];
+    if (!item?.local) return;
+    if (index === selection) {
+      stop(true);
+      detach();
+      selection = 0;
+      offset = 0;
+    } else if (index < selection && item.temporary) selection--;
+    URL.revokeObjectURL(item.local);
+    delete item.local;
+    if (item.temporary) records.splice(index, 1);
+    notify();
+  }
+  window.airwaves = {
+    play,
+    stop,
+    openVideo,
+    get video() {
+      return video?.item;
+    },
+    prepare,
+    next,
+    add,
+    remove,
+    records,
+    available,
+    progress,
+    get index() {
+      return selection;
+    },
+    get phase() {
+      return phase;
+    },
+    get active() {
+      return phase === 'playing' || phase === 'loading';
+    },
+    get volume() {
+      return volume;
+    },
+    set volume(value) {
+      if (!Number.isFinite(value)) return;
+      volume = Math.max(0, Math.min(1, value));
+      if (current) current.gain.setTargetAtTime(volume, context.currentTime, 0.03);
+      if (player) player.volume = volume;
+    },
+    levels() {
+      if (meter && phase === 'playing' && (!player || input)) meter.getByteFrequencyData(bands);
+      else bands.fill(0);
+      return bands;
+    },
+    subscribe(fn) {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+  };
 })();
 ;
 /* voyage.js */
@@ -654,7 +885,7 @@ NNNNNNNNNNNN
   'use strict';
   const W = 480,
     H = 270,
-    bestKey = 'quetzal.voyage.best.v1';
+    bestKey = 'voyage.best.v1';
   const { sin, cos, hypot, round, floor, max, min, abs } = Math;
   const clamp = (n, lo, hi) => max(lo, min(n, hi));
   const islands = [
@@ -1037,11 +1268,8 @@ NNNNNNNNNNNN
       this.g.imageSmoothingEnabled = false;
       this.callbacks = callbacks;
       this.map = bay ??= chart();
-      this.best = 0;
-      try {
-        const saved = Number(localStorage.getItem(bestKey));
-        if (Number.isFinite(saved) && saved > 0) this.best = saved;
-      } catch {}
+      const saved = window.site?.read(bestKey, 0);
+      this.best = Number.isFinite(saved) && saved > 0 ? saved : 0;
       this.motion = matchMedia('(prefers-reduced-motion: reduce)');
       this.held = new Set();
       this.events = new AbortController();
@@ -1229,9 +1457,7 @@ NNNNNNNNNNNN
           this.active = false;
           this.seconds = round(this.seconds * 100) / 100;
           this.best = this.best ? min(this.best, this.seconds) : this.seconds;
-          try {
-            localStorage.setItem(bestKey, String(this.best));
-          } catch {}
+          window.site?.write(bestKey, this.best);
           this.callbacks.onWin?.(this.seconds, this.best);
         }
       }
@@ -1295,7 +1521,7 @@ NNNNNNNNNNNN
     INK = '#14243e',
     WHITE = '#fffdf2';
   const { sin, cos, abs, round, floor, min, max } = Math;
-  const storeKey = 'quetzal.fish.v1';
+  const storeKey = 'fish.v1';
   const species = [
     {
       id: 'citrus',
@@ -1406,8 +1632,10 @@ NNNNNNNNNNNN
               c = y > 12 ? shine : (x + floor(y / 3)) % 6 < 2 ? shadow : y < 8 ? light : base;
             break;
           case 1:
-            if (tail || (x > 7 && x < 22 && y > max(1, 9 - (x - 7) * 1.5) && y < 10)) c = x % 3 ? base : shadow;
-            if (body(x - 13, y - 11, 11, 3.7) || (y === 11 && x <= 6)) c = y > 12 ? shine : y < 11 ? base : light;
+            if (tail || (x > 7 && x < 22 && y > max(1, 9 - (x - 7) * 1.5) && y < 10))
+              c = x % 3 ? base : shadow;
+            if (body(x - 13, y - 11, 11, 3.7) || (y === 11 && x <= 6))
+              c = y > 12 ? shine : y < 11 ? base : light;
             if (x > 13 && x < 20 && y > 13 && y < 17 && x + y > 30) c = shadow;
             break;
           case 2:
@@ -1507,14 +1735,16 @@ NNNNNNNNNNNN
         w = rng(10) + 1;
       const path = abs(x - 128 + sin(y * 1.5) * 7) < (y - 50) * 0.6 + 5;
       pixel(g, path && rng(3) ? '#eaffffbb' : rng(2) ? '#146ece50' : '#8dfff959', x, y, w);
-      if (!rng(5) && (x > 112 || y > 65) && (x + w < 235 || y > 75)) swells.push([x, y, w, rng(40) / 6, path]);
+      if (!rng(5) && (x > 112 || y > 65) && (x + w < 235 || y > 75))
+        swells.push([x, y, w, rng(40) / 6, path]);
     }
 
     function shrub(x, y, r) {
       ellipse(g, '#134469', x, y, r, r);
       ellipse(g, '#10836d', x - 1, y - 1, r - 1, r - 1);
       ellipse(g, '#65c443', x - 1, y - 3, r - 2, r - 2);
-      for (let i = 0; i < r * 2; i++) pixel(g, rng(2) ? '#9bdc35' : '#d5ef47', x - rng(r), y - rng(r - 1) - 2, 2);
+      for (let i = 0; i < r * 2; i++)
+        pixel(g, rng(2) ? '#9bdc35' : '#d5ef47', x - rng(r), y - rng(r - 1) - 2, 2);
     }
     function house(x, y, w, h, red = false) {
       const roof = red ? '#ec6640' : '#1476cd';
@@ -1730,12 +1960,7 @@ NNNNNNNNNNNN
   let memory;
   function readBook() {
     if (memory) return memory;
-    let parsed;
-    try {
-      parsed = JSON.parse(localStorage.getItem(storeKey)) || {};
-    } catch {
-      return {};
-    }
+    const parsed = window.site?.read(storeKey, {}) || {};
     const book = {};
     for (const { id, size } of species) {
       const data = parsed[id];
@@ -1826,7 +2051,10 @@ NNNNNNNNNNNN
           const btn = buttons[i],
             known = !!guide[id];
           btn.setAttribute('aria-pressed', String(i === selected));
-          btn.setAttribute('aria-label', known ? label(name) : t('未发现的鱼种 ', 'Unknown species ') + (i + 1));
+          btn.setAttribute(
+            'aria-label',
+            known ? label(name) : t('未发现的鱼种 ', 'Unknown species ') + (i + 1),
+          );
           btn.dataset.known = String(known);
           const ctx = btn.firstChild.getContext('2d');
           ctx.clearRect(0, 0, 32, 20);
@@ -1840,7 +2068,9 @@ NNNNNNNNNNNN
             ? t('未发现的鱼种', 'Unknown species')
             : t('渔夫的笔记', 'A fisher’s notes');
         find('.tide-page span').textContent = record
-          ? t('钓获 ' + record.count + ' 条 · 最长 ', 'Caught ' + record.count + ' · Best ') + record.best + ' cm'
+          ? t('钓获 ' + record.count + ' 条 · 最长 ', 'Caught ' + record.count + ' · Best ') +
+            record.best +
+            ' cm'
           : '';
         find('.tide-page p').textContent = item
           ? label(record ? item.note : item.hint)
@@ -1867,12 +2097,7 @@ NNNNNNNNNNNN
         const size = low + floor(Math.random() * (high - low + 1));
         const old = guide[item.id];
         guide[item.id] = { count: (old?.count || 0) + 1, best: max(old?.best || 0, size) };
-        try {
-          localStorage.setItem(storeKey, JSON.stringify(guide));
-          memory = undefined;
-        } catch {
-          memory = guide;
-        }
+        memory = window.site?.write(storeKey, guide) ? undefined : guide;
         selected = caught = species.indexOf(item);
         album();
         const note =
@@ -1937,7 +2162,11 @@ NNNNNNNNNNNN
       listen(find('.tide-back'), 'click', () => close());
       listen(window, 'keydown', (e) => {
         if (e.defaultPrevented || e.altKey || e.metaKey || e.ctrlKey || e.code !== 'Space') return;
-        if (e.target.matches?.('input, textarea, select, [contenteditable=true], .tide-index button, .tide-back'))
+        if (
+          e.target.matches?.(
+            'input, textarea, select, [contenteditable=true], .tide-index button, .tide-back',
+          )
+        )
           return;
         if (e.target.closest?.('button,a') && !el.contains(e.target)) return;
         e.preventDefault();
@@ -1958,6 +2187,10 @@ NNNNNNNNNNNN
       this.events.abort();
       this.el.remove();
     }
+  };
+  window.Fishing.guide = () => {
+    const book = readBook();
+    return species.map(({ id, name, size }) => ({ id, name, size, record: book[id] }));
   };
 })();
 ;
@@ -2965,6 +3198,129 @@ window.IslandLabels = {
   // The two pieces of architecture need hundreds of brush strokes. Cache
   // those layers independently from the animated lights and chimney smoke.
   const buildings = new Map();
+  // Twin cottages share their footprint, but not the lives behind their windows.
+  function shopfront(g, inn) {
+    const rect = (c, x, y, w, h) => box(g, c, x, y, w, h);
+    const trim = inn ? 'r' : 'e',
+      light = inn ? 'p' : 'j';
+    // Draped eaves, little copper tacks and a shield over the front door.
+    for (const side of [-1, 1]) {
+      const left = side < 0 ? -17 : 6;
+      rect('k', left - 1, -11, 13, 4);
+      for (let i = 0; i < 11; i++) {
+        const pale = i % 4 < 2;
+        rect(pale ? 'w' : light, left + i, -11, 1, 2);
+        rect(pale ? 'd' : trim, left + i, -9, 1, i % 2 ? 2 : 1);
+      }
+      rect('k', side * 18 - 1, -12, 3, 17);
+      rect('O', side * 18, -11, 1, 15);
+      rect('Y', side * 18, -10, 1, 1);
+    }
+    rect('k', -5, -10, 10, 6);
+    rect('O', -4, -9, 8, 4);
+    if (inn) {
+      rect('w', -3, -8, 5, 2);
+      rect('h', 1, -8, 2, 1);
+      rect('d', -2, -6, 4, 1);
+      // Hanging brass sign on the sea-facing side.
+      rect('b', -24, -13, 9, 2);
+      rect('y', -23, -13, 6, 1);
+      rect('k', -23, -11, 6, 7);
+      rect('Y', -22, -10, 4, 5);
+      rect('h', -21, -9, 2, 3);
+    } else {
+      rect('w', -3, -9, 6, 4);
+      rect('u', -3, -9, 1, 1);
+      rect('u', 2, -9, 1, 1);
+      rect('r', -1, -8, 2, 2);
+      rect('k', 17, -4, 6, 10);
+      rect('r', 18, -3, 4, 5);
+      rect('b', 18, -1, 4, 1);
+      rect('p', 18, -3, 4, 1);
+      rect('O', 19, 2, 2, 4);
+    }
+  }
+  function harborLife(ctx, t, sky, lit, hx, hy) {
+    const r = (color, x, y, w = 1, h = 1) => box(ctx, color, Math.round(x), Math.round(y), w, h);
+    const night = sky === 'night';
+    // A slow-turning banner and a stream of chimney smoke above each eave.
+    for (const [x, y] of [
+      [157, 89],
+      [330, 78],
+      [192, 113],
+      [268, 113],
+      [453, 148],
+      [56, 148],
+    ]) {
+      r('k', x, y - 11, 1, 12);
+      r('Y', x - 1, y - 12, 3, 2);
+      for (let j = 0; j < 9; j++) {
+        const py = y - 10 + Math.round(Math.sin(t * 3 + j * 0.45 + x) * 1.1);
+        r('k', x + j + 1, py, 1, 5);
+        r(x === 330 || x === 453 ? 'i' : 'r', x + j + 1, py + 1, 1, 3);
+        if (j === 1 || j === 2) r('w', x + j + 1, py + 1, 1, 2);
+      }
+    }
+    // Each keeper peers over the counter, shuffles, then ducks out of sight.
+    for (const [x, y, color] of [
+      [25, 112, 'o'],
+      [485, 198, 'a'],
+    ]) {
+      const n = t * 1.3 + x;
+      const dx = x + Math.round(Math.cos(n * 0.43) * 5);
+      const dy = y - 10 + (night ? 2 : Math.round(Math.sin(n) * 0.7));
+      r('k', dx - 4, dy - 4, 9, 6);
+      r(color, dx - 3, dy - 3, 7, 4);
+      for (const i of [-3, 2]) {
+        r('k', dx + i, dy - 5, 2, 2);
+        r('k', dx + i, dy - 2);
+      }
+      r('h', dx - 1, dy - 1, 3, 2);
+      r('k', dx, dy - 1);
+    }
+    // Saltflake naps or watches the courier pass the inn.
+    const alert = Math.abs(hx - 136) < 42 && Math.abs(hy - 108) < 39;
+    const cat = 108,
+      cy = 107 + (alert ? -2 : 0);
+    r('b', cat - 6, 109, 13, 2);
+    r('w', cat - 5, 107, 10, 3);
+    r('k', cat - 3, cy - 4, 8, 5);
+    for (const j of [-3, 3]) r('k', cat + j, cy - 6, 2, 2);
+    r('w', cat - 2, cy - 3, 6, 4);
+    r('s', cat + 2, cy - 3, 2, 2);
+    for (const j of [-1, 2]) r('k', cat + j, cy - 2, 1, alert ? 2 : 1);
+    r('r', cat, cy, 1, 1);
+    r('w', cat - 7, 106 + Math.sin(t * 2), 4, 2);
+    // Wandering gulls over deep water cast small shadows below them.
+    if (!night) {
+      for (let i = 0; i < 4; i++) {
+        const u = (t * 0.055 + i * 0.34) % 1;
+        const x = (i % 2 ? 433 : 14) + Math.round(57 * u);
+        const y = 10 + Math.round(7 * Math.sin(u * 5 + i));
+        const wing = Math.round(2 * Math.sin(t * 5 + i * 4));
+        r('#14578077', x - 3, y + 11, 6, 1);
+        r('k', x - 2, y + 1, 5, 1);
+        r('w', x - 1, y, 4);
+        for (const s of [-1, 1]) {
+          r('w', x + s * 2 - 1, y - 1, 3);
+          r('w', x + s * 4 - 1, y - 1 + wing, 2);
+        }
+        r('y', x + 3, y, 1, 1);
+      }
+    }
+    if (lit) {
+      ctx.save();
+      ctx.globalAlpha = night ? 0.44 : 0.21;
+      for (let x = 0; x < 100; x++) {
+        const width = Math.floor(x * 0.1) + 1;
+        const y = 48 + Math.round(Math.sin(t * 0.71) * x * 0.38);
+        r('#fff2a7', 360 + x, y - width, 1, 2 * width);
+      }
+      ctx.restore();
+      glint(ctx, 360, 48, 'y');
+    }
+  }
+
   function building(ctx, kind, lit, t, variant) {
     const key = kind + (lit ? '+' : '-') + variant;
     if (!buildings.has(key)) {
@@ -2977,6 +3333,7 @@ window.IslandLabels = {
       else {
         if (variant) brush.scale(-1, 1);
         cottage(brush, lit);
+        shopfront(brush, variant);
       }
       buildings.set(key, image);
     }
@@ -3011,7 +3368,7 @@ window.IslandLabels = {
     if (item) {
       ctx.drawImage(item, -Math.floor(item.width / 2), -Math.floor(item.height / 2));
     } else if (npc) {
-      const bob = t && t % 3.4 < 0.2 ? -1 : 0;
+      const bob = t && (t + x / 17) % 3.4 < 0.2 ? -1 : 0;
       ctx.drawImage(npc, -8, 7 - npc.height + bob);
       if (t % 4.8 > 4.66) {
         const [dy, left, right, tint] = eyelids[kind];
@@ -3072,7 +3429,7 @@ window.IslandLabels = {
     ctx.restore();
   }
 
-  window.Sprites = { draw };
+  window.Sprites = { draw, harborLife };
 })();
 ;
 /* game/terrain.js */
@@ -3277,6 +3634,355 @@ window.IslandLabels = {
       }
     }
     ctx.putImageData(photo, 0, 0);
+  }
+
+  // The ground remains the collision map's original seeded painting. All additional
+  // architecture is stamped onto it once; scenery never occupies a new gameplay tile.
+  const ink = '#182746';
+  function enrich(ctx, area, cacheEntry) {
+    const { lamps, swells, petals } = cacheEntry;
+    const { id, rows } = area;
+    const port = id === 'harbor';
+    let seed = 871;
+    const int = (n) => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) % n;
+    const r = (c, x, y, w = 1, h = 1) => {
+      ctx.fillStyle = c;
+      ctx.fillRect(Math.round(x), Math.round(y), w, h);
+    };
+    const oval = (c, x, y, a, b) => {
+      for (let i = -b; i <= b; i++) {
+        const k = Math.round(a * Math.sqrt(1 - (i * i) / (b * b)));
+        r(c, x - k, y + i, 2 * k + 1);
+      }
+    };
+    const rope = (x, y, x2, y2, depth, flags = false) => {
+      for (let n = 0; n <= x2 - x; n++) {
+        const t = n / (x2 - x),
+          v = Math.round(y + (y2 - y) * t + depth * 4 * t * (1 - t));
+        r('#573140', x + n, v);
+        if (flags && n % 8 === 4 && n < x2 - x - 1) {
+          const c = ['#f94e47', '#fbc641', '#fff5c2', '#139aae'][Math.floor(n / 8) % 4];
+          r('#543350', x + n - 2, v + 1, 5, 2);
+          r(c, x + n - 2, v + 1, 4, 2);
+          r(c, x + n - 1, v + 3, 2);
+          r('#ffe9b2', x + n - 1, v + 1);
+        }
+      }
+    };
+    function post(x, y, lit = false) {
+      oval('#1c2d4e55', x + 3, y + 1, 5, 1);
+      r(ink, x - 2, y - 9, 5, 11);
+      r('#b45832', x - 1, y - 8, 3, 9);
+      r('#ffb75e', x - 1, y - 7, 1, 7);
+      r('#fde0a1', x - 1, y - 8, 3, 2);
+      r('#ffebaa', x - 2, y - 3, 5);
+      if (lit) {
+        r(ink, x - 3, y - 13, 7, 6);
+        r('#ed6733', x - 2, y - 12, 5, 4);
+        r('#ffef8c', x - 1, y - 12, 3, 3);
+        r(ink, x - 2, y - 14, 5);
+        r(ink, x, y - 15);
+        lamps.push([x, y - 10]);
+      }
+    }
+    function pots(x, y, size = 5) {
+      oval('#1025444d', x + 2, y, size + 2, 2);
+      for (let i = 0; i < 17; i++) {
+        const a = x - size + int(size * 2),
+          b = y - 2 - int(size);
+        r('#155746', a - 1, b, 4, 3);
+        r('#379a45', a - 1, b - 1, 3, 2);
+        r('#9fd743', a, b - 1, 2);
+      }
+      for (let i = 0; i < size; i++) {
+        const a = x - size + int(size * 2),
+          b = y - 2 - int(size);
+        r(i % 2 ? '#f25254' : '#fff4d6', a - 1, b, 3, 2);
+        r('#ffd537', a, b - 1, 1, 2);
+      }
+    }
+    function barrel(x, y) {
+      r(ink, x - 4, y - 8, 9, 9);
+      r('#ad5031', x - 3, y - 7, 7, 7);
+      r('#ef9843', x - 3, y - 6, 4, 6);
+      for (const i of [-5, -2]) {
+        r('#493340', x - 4, y + i, 9);
+        r('#9d8d81', x - 3, y + i, 4);
+      }
+      r(ink, x - 3, y - 9, 7);
+      r('#ffd083', x - 3, y - 8, 7);
+      r('#c46b3c', x - 2, y - 7, 5);
+    }
+    function jetty(x, y, w, h) {
+      oval('#0750777c', x + w / 2, y + h - 2, w / 2 + 3, 6);
+      r(ink, x - 1, y - 1, w + 2, h + 4);
+      for (let i = 0; i < w; i += 4) {
+        r('#ae5234', x + i, y, 3, h + 2);
+        r(i % 8 ? '#db803a' : '#eda353', x + i, y, 3, h);
+        r('#ffca70', x + i, y, 1, h - 1);
+        r('#a35937', x + i + 1, y + int(h - 3), 1, 3);
+      }
+      for (let i = 0; i <= w; i += 12) post(x + i, y + h + 1);
+      r('#e2fff3cc', x + 1, y + h + 5, w / 2);
+      r('#cdffff90', x + w / 2 + 2, y + h + 4, Math.max(2, w / 2 - 3));
+    }
+    function stall(x, y, blue) {
+      const red = blue ? '#1db0b3' : '#fa5543',
+        shade = blue ? '#135879' : '#ad3840';
+      oval('#16234a5e', x + 2, y + 1, 21, 4);
+      r(ink, x - 16, y - 17, 32, 18);
+      r('#553342', x - 14, y - 15, 28, 12);
+      r('#157980', x - 6, y - 14, 11, 7);
+      r('#eed893', x - 5, y - 13, 9, 4);
+      r('#b87544', x - 15, y - 14, 2, 13);
+      r('#b87544', x + 13, y - 14, 2, 13);
+      r('#e98842', x - 15, y - 5, 30, 5);
+      r('#ffcb74', x - 15, y - 5, 30);
+      r('#7f3f2a', x - 15, y - 1, 30);
+      for (let i = 0; i < 3; i++) {
+        const a = x - 14 + 10 * i;
+        r('#55292e', a, y - 7, 8, 4);
+        for (let j = 0; j < 3; j++) {
+          r(
+            blue ? ['#65ece6', '#ed8959', '#f6e7ac'][i] : ['#ffc627', '#f35649', '#7bcd45'][i],
+            a + 1 + 2 * j,
+            y - 8 + (j % 2),
+            2,
+            3,
+          );
+          r('#fff9ab', a + 1 + 2 * j, y - 8 + (j % 2));
+        }
+      }
+      for (let j = 0; j < 10; j++) {
+        const half = 14 + Math.floor(j / 2);
+        r(ink, x - half - 1, y - 24 + j, half * 2 + 2, 2);
+        for (let i = 0; i < 2 * half; i++) {
+          const stripe = Math.floor((i * 9) / (2 * half)) % 2;
+          r(stripe ? (j < 6 ? '#fff9df' : '#ffdba2') : j < 6 ? red : shade, x - half + i, y - 24 + j);
+        }
+      }
+      for (let i = 0; i < 9; i++) {
+        r(ink, x - 18 + i * 4, y - 13, 4, 3);
+        r(i % 2 ? '#fff1be' : red, x - 18 + i * 4, y - 14, 4, 2);
+        r(i % 2 ? '#ffd28e' : shade, x - 17 + i * 4, y - 12, 2);
+      }
+      r('#ffb972', x - 13, y - 24, 26);
+      lamps.push([x, y - 8]);
+    }
+
+    if (id !== 'beacon' && id !== 'summit') {
+      // Small wave crests run parallel to the local shoreline, with a second
+      // deeper band of moving light. Sample only all-water cells.
+      for (let y = 3; y < H; y += 5)
+        for (let x = 0; x < W - 12; x += 12) {
+          const nx = x + int(6),
+            row = rows[y >> 4];
+          if (!'~-'.includes(row[nx >> 4]) || !'~-'.includes(row[(nx + 9) >> 4])) continue;
+          const near = ',.*:='.includes(rows[Math.max(0, (y >> 4) - 1)][nx >> 4]);
+          if (near || int(4) === 0) swells.push([nx, y, 4 + int(6), int(21), near]);
+          if (row[nx >> 4] === '-' && int(9) === 1) {
+            r('#0086a84f', nx, y + 1, 6, 2);
+            r('#41c0ce80', nx + 1, y, 4);
+            r('#93fded80', nx + 2, y - 1, 2);
+          }
+        }
+    }
+    if (port) {
+      // Fishmongers' gallery and a jam stall stand on pilings over the shallows.
+      jetty(6, 97, 48, 20);
+      stall(25, 112, false);
+      barrel(47, 117);
+      post(5, 115, true);
+      jetty(458, 184, 48, 18);
+      stall(485, 198, true);
+      post(506, 200, true);
+      barrel(462, 200);
+      for (const [x, y] of [
+        [53, 139],
+        [53, 167],
+        [453, 137],
+        [453, 166],
+        [154, 234],
+        [182, 234],
+        [157, 264],
+        [180, 264],
+      ])
+        post(x, y, true);
+      rope(18, 162, 51, 161, 3);
+      rope(455, 161, 493, 162, 3);
+      for (const x of [18, 34, 478, 494]) post(x, 167);
+      barrel(149, 249);
+      barrel(185, 238);
+      barrel(192, 242);
+      // A schooner's spare sail drying in the wind.
+      for (const [x, y] of [
+        [95, 98],
+        [113, 94],
+        [157, 94],
+        [192, 88],
+        [328, 86],
+        [388, 86],
+      ])
+        post(x, y);
+      rope(95, 90, 113, 86, 2);
+      rope(157, 86, 192, 80, 5, true);
+      rope(329, 78, 388, 78, 5, true);
+      // Hanging flags along the high side of the square leave the main paths open.
+      for (const x of [191, 268]) post(x, 123, true);
+      rope(191, 108, 268, 108, 5, true);
+      // Inlaid compass rose around the well-worn center of the port.
+      const cx = 228,
+        cy = 157;
+      for (let i = 0; i < 48; i++) {
+        const a = (i * Math.PI) / 24;
+        r(i % 3 ? '#b88851' : '#fff1b5', cx + Math.cos(a) * 20, cy + Math.sin(a) * 13, 2, 1);
+      }
+      for (let i = 0; i < 12; i++) {
+        const thickness = Math.max(1, 4 - (i >> 1));
+        r('#ad7454', cx - i, cy - thickness, 1, thickness);
+        r('#fff5c4', cx + i, cy, 1, thickness);
+        r('#bd8151', cx - thickness, cy + i, thickness, 1);
+        r('#fff9c7', cx, cy - i, thickness, 1);
+      }
+      // Porch trellises. Small east-facing shadows extend out onto the paths.
+      for (const [x, y] of [
+        [136, 104],
+        [360, 200],
+        [360, 88],
+      ]) {
+        for (let j = 0; j < 15; j++) r('#0c294717', x - 16 + j, y - 5 + j, 35, 1);
+        for (const side of [-1, 1]) pots(x + side * 21, y + 5);
+        for (const k of [-1, 1]) {
+          post(x + 23 * k, y + 6, true);
+        }
+      }
+      for (const [x, y] of [
+        [60, 73],
+        [74, 98],
+        [141, 82],
+        [223, 84],
+        [278, 107],
+        [331, 67],
+        [395, 50],
+        [407, 184],
+        [336, 203],
+        [75, 163],
+        [323, 213],
+        [180, 198],
+        [209, 128],
+        [265, 177],
+        [53, 215],
+      ])
+        pots(x, y, 6 + int(4));
+      for (const x of [94, 98, 102, 106, 110, 114, 118, 122, 126]) {
+        r('#753f40', x, 184, 3, 8);
+        r('#ffdf94', x + 1, 184, 2, 7);
+      }
+      r('#ac5b3a', 94, 188, 34, 2);
+      r('#fff5a9', 94, 187, 34);
+      // Terraced sea rocks and coral at the far corners.
+      for (const [x, y, a] of [
+        [12, 23, 17],
+        [28, 29, 11],
+        [481, 21, 13],
+        [501, 35, 19],
+        [25, 254, 16],
+        [44, 258, 7],
+        [260, 259, 5],
+        [482, 272, 9],
+      ]) {
+        oval('#05759288', x + 5, y + 4, a + 4, 5);
+        oval('#a4fdf1', x, y, a + 2, 5);
+        oval('#303757', x, y - 1, a, 6);
+        oval('#756378', x, y - 5, a - 1, 5);
+        oval('#af8381', x - 1, y - 7, a - 3, 4);
+        oval('#f1bf80', x - 2, y - 9, a - 4, 2);
+        if (a > 10) pots(x, y - 9, a - 4);
+      }
+    }
+    if (id === 'grove') {
+      for (const y of [64, 128]) {
+        const a = y === 64 ? 223 : 207,
+          b = y === 64 ? 289 : 305;
+        r('#00365a66', a, y + 15, b - a, 3);
+        rope(a, y + 13, b, y + 13, 3);
+        for (let x = a; x <= b; x += 16) post(x, y + 17, x === a || x >= b - 4);
+      }
+      for (const [x, y] of [
+        [39, 93],
+        [86, 128],
+        [124, 67],
+        [99, 213],
+        [372, 98],
+        [327, 177],
+        [406, 210],
+        [218, 119],
+        [301, 65],
+      ])
+        pots(x, y, 7);
+      // Sunlight catching gaps in the canopy.
+      for (let i = 0; i < 7; i++) {
+        const x = 18 + int(430);
+        for (let j = 0; j < 190; j++) r('#fffaac13', x + Math.floor((190 - j) * 0.52), j, 7 + ((i * 13) % 18));
+      }
+    }
+    if (id === 'ruins') {
+      for (const [x, y] of [
+        [121, 87],
+        [174, 148],
+        [391, 155],
+        [415, 98],
+        [148, 186],
+        [63, 182],
+      ])
+        pots(x, y, 5);
+      for (const [x, y] of [
+        [214, 51],
+        [361, 51],
+        [199, 219],
+        [375, 219],
+      ])
+        post(x, y, true);
+      // Narrow seams of oxidized brass on the outer temple thresholds.
+      for (let x = 208; x < 369; x += 16) {
+        r('#664f4f', x, 44, 15, 2);
+        r('#f7cd62', x + 2, 44, 11);
+        r('#38bca6', x + 5, 45, 5);
+      }
+    }
+    if (id === 'summit') {
+      for (const [x, y] of [
+        [140, 120],
+        [385, 122],
+        [199, 199],
+        [322, 199],
+        [188, 82],
+        [329, 81],
+      ])
+        post(x, y, true);
+      rope(141, 106, 188, 68, 7, true);
+      rope(329, 67, 385, 108, 8, true);
+    }
+    if (id === 'beacon') {
+      // Small brass astrolabes at the corners of the light chamber.
+      for (const [x, y] of [
+        [105, 92],
+        [391, 92],
+        [105, 176],
+        [391, 176],
+      ]) {
+        for (let i = 0; i < 32; i++) {
+          const a = (i * Math.PI) / 16;
+          r('#fdc667', x + 8 * Math.cos(a), y + 8 * Math.sin(a));
+        }
+        r('#5de3fc', x - 5, y, 11);
+        r('#5de3fc', x, y - 5, 1, 11);
+        r('#fffbc3', x - 1, y - 1, 3, 3);
+      }
+    }
+    if (id !== 'beacon') {
+      for (let i = 0; i < 20; i++) petals.push([int(W), int(H), int(70)]);
+    }
   }
 
   function build(area) {
@@ -3779,16 +4485,100 @@ window.IslandLabels = {
     if (grove || interior || alpine) {
       for (let i = 0; i < 32; i++) motes.push([int(W), int(H), int(60)]);
     }
-    cache.set(area, { canvas, surf, butterflies, motes, fish });
+    const scenery = { canvas, surf, butterflies, motes, fish, lamps: [], swells: [], petals: [], skies: {} };
+    enrich(ctx, area, scenery);
+    cache.set(area, scenery);
     return canvas;
   }
 
-  function animate(ctx, area, t, motion) {
+  function view(area, sky) {
+    const scene = cache.get(area);
+    if (area.id === 'beacon' || !['sunset', 'night'].includes(sky)) return scene.canvas;
+    if (scene.skies[sky]) return scene.skies[sky];
+    const buffer = document.createElement('canvas');
+    buffer.width = W;
+    buffer.height = H;
+    const g = buffer.getContext('2d');
+    const night = sky === 'night';
+    g.drawImage(scene.canvas, 0, 0);
+    const dusk = g.createLinearGradient(0, H, W, 0);
+    dusk.addColorStop(0, night ? '#628bc6' : '#ffe0a1');
+    dusk.addColorStop(0.65, night ? '#6785c2' : '#f3a578');
+    dusk.addColorStop(1, night ? '#5574af' : '#c07ea3');
+    g.globalCompositeOperation = 'multiply';
+    g.fillStyle = dusk;
+    g.fillRect(0, 0, W, H);
+    g.globalCompositeOperation = 'source-over';
+    g.fillStyle = night ? '#161b6045' : '#c0445920';
+    g.fillRect(0, 0, W, H);
+    for (const [x, y] of scene.lamps) {
+      const radius = night ? 23 : 19;
+      const lit = g.createRadialGradient(x, y, 0, x, y, radius);
+      lit.addColorStop(0, '#ffe263af');
+      lit.addColorStop(0.35, '#ffa5376d');
+      lit.addColorStop(1, '#ff680900');
+      g.fillStyle = lit;
+      g.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+      g.fillStyle = '#ffb939';
+      g.fillRect(x - 2, y - 2, 5, 4);
+      g.fillStyle = '#fffab6';
+      g.fillRect(x - 1, y - 2, 3, 4);
+    }
+    scene.skies[sky] = buffer;
+    return buffer;
+  }
+
+  function animate(ctx, area, t, motion, weather = 'day') {
     if (!motion) return;
     const sky = cache.get(area);
     if (!sky) return;
     const tick = Math.floor(t * 10);
     ctx.save();
+    const port = area.id === 'harbor';
+    const night = weather === 'night',
+      evening = weather === 'sunset';
+    const wind = t * 1.4;
+    ctx.fillStyle = night ? '#8ebbf5' : evening ? '#ffdf95' : '#d6ffff';
+    for (const [x, y, len, n, near] of sky.swells) {
+      const k = (tick + n) % 21;
+      if (k >= 14) continue;
+      const a = Math.sin((k * Math.PI) / 14);
+      ctx.globalAlpha = a * (near ? 0.93 : 0.42);
+      ctx.fillRect(x + Math.floor(k / 4), y + Math.round(k / 7), Math.ceil(len * a), 1);
+    }
+    if (port) {
+      // The tips of moorings, the white sloop and the pier lamps reflected in the tide.
+      for (const [x, y, size] of [
+        [168, 271, 10],
+        [29, 122, 16],
+        [486, 207, 11],
+        [373, 260, 5],
+        [37, 169, 12],
+      ]) {
+        for (let k = 0; k < 6; k++) {
+          const shift = Math.round(Math.cos(t * 2.8 + k * 2 + x) * 2.2);
+          ctx.globalAlpha = (6 - k) * 0.088;
+          ctx.fillStyle = night ? '#ffe690' : evening ? '#efb365' : k % 2 ? '#fffdca' : '#08537b';
+          ctx.fillRect(x - size / 2 + k + shift, y + k * 2, Math.max(1, size - k * 2), 1);
+        }
+      }
+    }
+    // A short gust ripples through the grass and carries a few leaves out to sea.
+    for (const [x, y, n] of sky.petals) {
+      const age = (wind + n) % 12;
+      if (age > 5) continue;
+      const a = Math.round(x + age * 18 + 3 * Math.cos(t * 2 + n)),
+        b = Math.round(y + Math.sin(t * 2 + n) * 3 - age * 4);
+      ctx.globalAlpha = Math.sin(age * 0.62) * 0.88;
+      ctx.fillStyle = night ? '#fff99e' : n % 2 ? '#ffed97' : '#fffddd';
+      ctx.fillRect(a, b, 2, 1);
+      ctx.fillRect(a + 1, b - 1, 1, 1);
+      if (age > 2 && age < 3.5) {
+        ctx.globalAlpha *= 0.45;
+        ctx.fillRect(a - 6, b + 1, 5, 1);
+      }
+    }
+    ctx.globalAlpha = 1;
     ctx.fillStyle = '#fcffff';
     for (const [x, y, phase] of sky.surf) {
       const k = (tick + phase) % 30;
@@ -3834,7 +4624,590 @@ window.IslandLabels = {
     ctx.restore();
   }
 
-  window.Terrain = { build, animate };
+  window.Terrain = { build, view, animate };
+})();
+;
+/* game/coast.js */
+// Relic vignettes use existing blocked scenery and require no extra progress flags.
+(() => {
+  'use strict';
+  const sites = {
+    grove: {
+      id: 'coast-1',
+      kind: 'coast',
+      x: 16,
+      y: 5,
+      relic: 'bell',
+      label: ['铃桥', 'Chimes'],
+      title: ['桥下回声', 'Echo Under the Bridge'],
+      need: [
+        '桥下的空铃在等一阵风。点亮林中的火盆，带风铃回来吧。',
+        'Bring the Wind Bell from the forest braziers. The empty chime is waiting.',
+      ],
+    },
+    ruins: {
+      id: 'coast-2',
+      kind: 'coast',
+      x: 5,
+      y: 6,
+      relic: 'lens',
+      label: ['观潮台', 'Tide pool'],
+      title: ['沙上的月牙', 'Crescent in the Sand'],
+      need: [
+        '石伯曾在这儿洗过镜子。把遗迹里的石块推到菱纹上，带潮镜来看看。',
+        'Flint once cleaned his lens here. Push both stones onto the diamond seals and return with the Tide Lens.',
+      ],
+    },
+    summit: {
+      id: 'coast-3',
+      kind: 'coast',
+      x: 20,
+      y: 2,
+      relic: 'feather',
+      label: ['观星台', 'Stars'],
+      title: ['云隙北星', 'North Through the Clouds'],
+      need: [
+        '这座星盘少了一枚指针。点亮山顶的火盆，带星羽来试一试。',
+        'The brass dial is missing its needle. Light the summit braziers and bring the Star Plume.',
+      ],
+    },
+  };
+  const ink = '#14233d',
+    light = '#fffacd',
+    gold = '#ffbe42',
+    W = 320,
+    H = 164;
+  const rect = (g, c, x, y, w = 1, h = 1) => {
+    g.fillStyle = c;
+    g.fillRect(Math.round(x), Math.round(y), w, h);
+  };
+  function oval(g, c, x, y, a, b = a) {
+    for (let i = -b; i <= b; i++) {
+      const w = Math.floor(a * Math.sqrt(1 - (i * i) / (b * b)));
+      rect(g, c, x - w, y + i, w * 2 + 1);
+    }
+  }
+  function shine(g, x, y, size = 3, c = light) {
+    rect(g, c, x - size, y, size * 2 + 1);
+    rect(g, c, x, y - size, 1, size * 2 + 1);
+    rect(g, '#ffffff', x - 1, y - 1, 3, 3);
+  }
+  function mark(g, obj, x, y, t, active, focus) {
+    const r = (...a) => rect(g, ...a);
+    const top = obj.relic === 'bell' ? y - 4 : y - 8;
+    r(ink, x - 7, y + 2, 15, 5);
+    r('#c48b44', x - 6, y + 3, 13, 3);
+    r('#edcf76', x - 5, y + 3, 11);
+    r(ink, x - 4, y - 8, 9, 11);
+    r('#345675', x - 3, y - 8, 7, 10);
+    for (const s of [-1, 1]) {
+      r('#edad52', x + s * 5, y - 6, 2, 9);
+      r(light, x + s * 5, y - 6, 1, 7);
+    }
+    if (active || focus) oval(g, '#fddb5e87', x, top, 10);
+    Sprites.draw(g, obj.relic, x, top + Math.round(Math.sin(t * 2)), { shadow: false });
+    if (focus || !t || t % 3 < 1) shine(g, x + 7, top - 5, 2, gold);
+  }
+
+  // Paint the miniature landscape just once per visit.
+  function landscape(relic) {
+    const c = document.createElement('canvas');
+    c.width = W;
+    c.height = H;
+    const g = c.getContext('2d');
+    const r = (...v) => rect(g, ...v),
+      o = (...v) => oval(g, ...v);
+    let seed = 3623;
+    const rnd = (n) => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return Math.floor((seed / 4294967296) * n);
+    };
+    const forest = relic === 'bell',
+      sea = relic === 'lens';
+    const sky = g.createLinearGradient(0, 0, 0, H);
+    const colors = forest
+      ? ['#4394f7', '#b1f7fa', '#168e93']
+      : sea
+        ? ['#484693', '#ff8a73', '#ffdf80']
+        : ['#101e50', '#524c99', '#fa927c'];
+    colors.forEach((v, i) => sky.addColorStop(i * 0.5, v));
+    r(sky, 0, 0, W, H);
+    if (!forest) {
+      for (let n = 0; n < 125; n++) r('#fffeed', rnd(W), rnd(86));
+      o('#ffe3a1', 25, 29, 13);
+      o(sea ? '#7955a2' : '#283570', 30, 24, 12);
+    }
+    for (let j = 0; j < 3; j++) {
+      for (let x = 0; x < W; x += 2) {
+        const y =
+          78 + j * 21 + Math.round(12 * Math.cos(x / 18 + j) + 16 * Math.sin(x / 48 + j * 4)) + rnd(3);
+        const hue = (forest ? ['#629ec2', '#257791', '#1c5b75'] : ['#70619f', '#393a74', '#182c59'])[j];
+        r(hue, x, y, 2, H - y);
+        if (!forest && j === 1) r('#c2acf5', x, y, 2, 2 + rnd(6));
+      }
+    }
+    if (forest || sea) {
+      r(sea ? '#184379' : '#0f7994', 0, 83, W, 90);
+      for (let n = 0; n < 550; n++) {
+        const x = rnd(W),
+          y = 83 + rnd(80);
+        r(sea ? (n % 3 ? '#4685a9' : '#255575') : n % 2 ? '#23b5ae' : '#2486a8', x, y, 3 + rnd(20));
+        if (Math.abs(40 - x) < 2 + rnd(28)) r(sea ? '#ffce70' : '#cfffff', x, y, rnd(11) + 1);
+      }
+    }
+    function foliage(x, y, w) {
+      for (let j = 0; j < 11; j++) {
+        const a = x + rnd(w) - Math.floor(w / 2),
+          b = y + rnd(19) - 9;
+        const p = 12 + rnd(10);
+        const colors = forest
+          ? ['#173b47', '#117560', '#48af48', '#b4dd53']
+          : ['#172145', '#2d396a', '#4b5289', '#ca779a'];
+        for (let i = 0; i < 4; i++) o(colors[i], a + i, b - i * 3, p - i * 2, 13 - i * 2);
+      }
+    }
+    if (forest) {
+      for (const x of [18, 302]) {
+        r('#41243c', x - 8, 0, 16, 140);
+        r('#843d32', x - 6, 0, 8, 132);
+        foliage(x, 8, 116);
+        foliage(x, 32, 56);
+      }
+      for (let x = 0; x < W; x += 11) {
+        const y = 90 + Math.round(9 * Math.cos((x - 160) / 102));
+        r(ink, x, y, 11, 17);
+        r('#a34b31', x, y + 1, 10, 11);
+        r('#e29742', x, y + 2, 9, 6);
+        r('#ffd07b', x, y + 1, 9);
+        r('#aa5b37', x + 2, y + 4, 6);
+      }
+      for (const x of [55, 160, 265]) {
+        r(ink, x - 6, 67, 13, 43);
+        r('#89422c', x - 5, 68, 10, 39);
+        r('#eb994c', x - 3, 70, 4, 35);
+        r(ink, x - 8, 65, 17, 6);
+        r('#ffd373', x - 7, 65, 15, 3);
+        r('#fdca7a', x - 6, 81, 13, 3);
+        r('#fffbca', x - 6, 80, 13);
+      }
+      for (let x = 0; x < W; x++) {
+        const y = 74 + Math.round(12 * Math.abs(Math.sin(((x - 55) * Math.PI) / 105)));
+        r(ink, x, y, 1, 4);
+        r('#ffd488', x, y + 1, 1, 2);
+      }
+      foliage(6, 143, 70);
+      foliage(307, 151, 64);
+    } else if (sea) {
+      // A curved spit of gold, matching the salt mark in Flint's letter.
+      o(ink, 160, 83, 79);
+      o('#fbb753', 160, 83, 76);
+      o('#fff6ac', 157, 80, 73);
+      o(ink, 160, 83, 72);
+      o('#2a7d9e', 160, 83, 69);
+      for (let dy = -67; dy <= 67; dy += 2) {
+        const half = Math.floor(Math.sqrt(67 * 67 - dy * dy));
+        r(dy < -22 ? '#2055a4' : dy < 22 ? '#017eb1' : '#19b8bc', 160 - half, 83 + dy, half * 2 + 1, 2);
+      }
+      for (let i = 0; i < 165; i++) {
+        const x = 100 + rnd(117),
+          y = 23 + rnd(117);
+        if (Math.hypot(x - 160, y - 83) < 60) r('#87e7ed98', x, y, 2 + rnd(8));
+      }
+      for (const [color, edge] of [
+        ['#acffeb', 4],
+        ['#e69646', 2],
+        ['#ffe990', 0],
+      ]) {
+        for (let i = 0; i <= 96; i++) {
+          const a = -2.32 + i * 0.048;
+          const x = 145 + 37 * Math.cos(a),
+            y = 80 + 39 * Math.sin(a),
+            w = 1 + Math.round(6 * Math.cos(a * 0.64));
+          o(color, x, y, w + edge);
+        }
+      }
+      for (let i = 0; i < 65; i++) {
+        const a = -1.9 + i * 0.061;
+        r(i % 2 ? '#ffbd4b' : '#fffece', 143 + 37 * Math.cos(a) + rnd(5), 79 + 39 * Math.sin(a) + rnd(4), 2);
+      }
+      for (let i = 0; i < 42; i++) {
+        const a = -2.2 + i * 0.11;
+        r(light, 145 + 53 * Math.cos(a), 80 + 53 * Math.sin(a), 2, 2);
+      }
+      for (const x of [79, 241]) {
+        o(ink, x, 83, 7);
+        o(gold, x, 83, 5);
+        o('#d17e2d', x, 83, 2);
+      }
+    } else {
+      for (let j = 0; j < 19; j++) {
+        const x = rnd(W),
+          y = 91 + rnd(39);
+        for (let i = 0; i < 3; i++) o(['#c193ca', '#9d83c7', '#7979ba'][i], x, y + 4 * i, 15 + rnd(16), 8);
+      }
+      for (let n = 0; n < 8; n++) {
+        const x = rnd(66);
+        foliage(n % 2 ? x : W - x, 152 + rnd(22), 14);
+      }
+      o(ink, 160, 150, 50, 15);
+      o('#de9153', 160, 149, 47, 13);
+      o('#ffd68c', 160, 147, 46, 12);
+      o('#29507c', 160, 146, 43, 10);
+      o('#27a7bf', 160, 145, 32, 7);
+      for (let x = 126; x < 195; x += 7) r(light, x, 145, 3, 1);
+    }
+    return c;
+  }
+  function open(o, ready) {
+    if (!window.site) return;
+    const { t, motion, chime } = site;
+    const bell = o.relic === 'bell',
+      lens = o.relic === 'lens';
+    const d = site.open(t(...o.title), 'spark', 'small coast-view');
+    const canvas = document.createElement('canvas');
+    canvas.setAttribute('aria-label', t(...o.title));
+    canvas.width = W;
+    canvas.height = H;
+    Object.assign(canvas.style, {
+      width: '100%',
+      display: 'block',
+      imageRendering: 'pixelated',
+      webkitTapHighlightColor: 'transparent',
+      touchAction: 'none',
+      cursor: 'pointer',
+      border: '2px solid #14233d',
+    });
+    const g = canvas.getContext('2d');
+    g.imageSmoothingEnabled = false;
+    const hint = document.createElement('p');
+    hint.setAttribute('role', 'status');
+    Object.assign(hint.style, { fontWeight: 'bold', marginTop: '12px', lineHeight: '1.55' });
+    const bar = document.createElement('div');
+    bar.className = 'hint-nav';
+    Object.assign(bar.style, { justifyContent: 'center', gap: '9px', flexWrap: 'wrap' });
+    d.body.append(canvas, hint, bar);
+    const art = landscape(o.relic);
+    const target = Math.floor(Math.random() * (bell ? 3 : 5));
+    const birds = [
+      [55, 54],
+      [160, 54],
+      [265, 54],
+    ];
+    const stars = [
+      [45, 65],
+      [103, 29],
+      [160, 18],
+      [222, 32],
+      [278, 64],
+    ];
+    const prompts = {
+      bell: t(
+        '桥下的风铃好久没响过了。轻敲一下，听听谁会回答。',
+        'Ring the chime under the bridge. Who will answer?',
+      ),
+      lens: t(
+        '潮镜蒙上了雾。用手指或鼠标轻擦镜面，找出那弯沙洲。',
+        'Rub the mist off the Tide Lens to find the sandbar.',
+      ),
+      feather: t(
+        '云把北星藏进了星群。星羽的红尖从不骗人，它指着哪颗星？',
+        'Which star is north? Follow the red tip of the Star Plume.',
+      ),
+    };
+    let won = false,
+      rung = false,
+      paused = false,
+      frame = 0,
+      started = performance.now(),
+      hover = -1;
+    const fog = [];
+    for (let y = 19; y < 151; y += 8)
+      for (let x = 96; x <= 224; x += 8) if (Math.hypot(x - 160, y - 83) < 68) fog.push({ x, y, wet: true });
+    const r = (...a) => rect(g, ...a);
+    const token = document.createElement('canvas');
+    token.width = token.height = 24;
+    Sprites.draw(token.getContext('2d'), o.relic, 12, 12, { shadow: false });
+    function paint() {
+      const phase = motion() ? (performance.now() - started) / 1000 : 0;
+      g.drawImage(art, 0, 0);
+      if (bell) {
+        const shift = Math.round(Math.sin(phase * 2) * 3);
+        r(ink, 160, 107, 2, 16);
+        g.drawImage(token, 137 + shift, 107, 48, 48);
+        birds.forEach(([x, base], i) => {
+          const chosen = i === target && rung;
+          const y = base + (chosen ? Math.round(Math.sin(phase * 5) * 3) : 0);
+          oval(g, ink, x, y + 4, 10, 6);
+          oval(g, ['#f48534', '#58babc', '#f96771'][i], x, y + 3, 8, 5);
+          oval(g, ink, x + 4, y - 3, 7, 7);
+          oval(g, ['#fad458', '#86efe1', '#f899a0'][i], x + 4, y - 3, 6);
+          r(ink, x + 6, y - 5, 2, 3);
+          r('#fff4c5', x + 6, y - 5);
+          r(gold, x + 10, y - 2, 5, 2);
+          r(ink, x - 11, y + 1, 6, 2);
+          r(light, x - 2, y + 4, 7, 3);
+          if (chosen) {
+            for (let k = 0; k < 3; k++) r(k === 1 ? light : gold, x + 17 + 3 * k, y - 6 + k, 2, 2 + 2 * k);
+            r(ink, x + 13, y - 22, 3, 12);
+            r(ink, x + 15, y - 22, 5, 3);
+            oval(g, ink, x + 10, y - 10, 4, 2);
+            r(gold, x + 14, y - 21, 1, 10);
+            r(gold, x + 15, y - 21, 4);
+            oval(g, gold, x + 10, y - 10, 3, 1);
+          }
+          if (i === hover || (chosen && won)) shine(g, x - 13, y - 9, 4);
+        });
+      } else if (lens) {
+        for (const q of fog)
+          if (q.wet) {
+            r('#afdfe8', q.x - 4, q.y - 4, 8, 8);
+            if ((q.x + q.y) % 5 === 0) r('#ecffffbb', q.x - 2, q.y - 1, 3, 2);
+          }
+        if (won) shine(g, 196, 80, 4);
+      } else {
+        const [sx, sy] = stars[target];
+        for (let j = 0; j < 5; j++) {
+          const [x, y] = stars[j];
+          oval(g, '#9cbffc67', x, y, 10);
+          oval(g, '#14254a', x, y, 7);
+          shine(
+            g,
+            x,
+            y,
+            5 + Math.round(1.3 * Math.sin(3 * phase + j)),
+            j === hover || (won && j === target) ? gold : light,
+          );
+          if (won && j === target) shine(g, x + 10, y - 9, 2);
+        }
+        const angle = Math.atan2(sy - 145, sx - 160);
+        for (let j = 0; j < 52; j++) {
+          const x = 160 + Math.cos(angle) * j,
+            y = 145 + Math.sin(angle) * j;
+          const w = Math.round(7 * Math.sin((Math.PI * j) / 51));
+          for (let i = -w - 1; i <= w + 1; i++) {
+            const c =
+              Math.abs(i) > w
+                ? ink
+                : j > 41
+                  ? '#ff6148'
+                  : i === 0
+                    ? '#faaf44'
+                    : i > 0
+                      ? '#60d8da'
+                      : '#fffacd';
+            r(c, x + Math.sin(angle) * i, y - Math.cos(angle) * i, 2, 2);
+          }
+        }
+        oval(g, ink, 160, 145, 4);
+        oval(g, gold, 160, 145, 2);
+      }
+      if (won)
+        for (let i = 0; i < 17; i++) {
+          const y = 150 - ((i * 19 + phase * 23) % 136);
+          shine(g, 21 + ((i * 89) % 279), y, 1 + (i % 2));
+        }
+    }
+    function add(label, act, primary = false) {
+      const b = document.createElement('button');
+      b.className = 'mini' + (primary ? ' gold' : '');
+      b.textContent = label;
+      b.onclick = act;
+      bar.append(b);
+      return b;
+    }
+    function finish() {
+      if (won) return;
+      won = true;
+      hint.textContent = bell
+        ? t(
+            '它只会唱短短两声。大船的回音落下，最小的船就听见了。',
+            'Two little notes, just enough for the smallest boat to hear between the horns.',
+          )
+        : lens
+          ? t(
+              '看清了！白浪绕过月牙，和石伯信上那道盐痕一模一样。',
+              'The wake curves around the crescent, just like the salt stain on Flint’s letter.',
+            )
+          : t(
+              '羽尖和北星连成了一线。云底下的十三张帆，现在都有方向了。',
+              'Feather and star form a line. Thirteen sails have a bearing again.',
+            );
+      bar.replaceChildren();
+      add(t('回到岛上', 'Return'), d.close, true).focus({ preventScroll: true });
+      paint();
+      chime('win');
+      window.IslandTrips?.award(o.id);
+      sync();
+    }
+    function clearFog(x, y) {
+      if (won || !ready) return;
+      for (const q of fog) if (Math.hypot(x - q.x, y - q.y) < 34) q.wet = false;
+      if (fog.filter((q) => q.wet).length < 0.22 * fog.length) {
+        for (const q of fog) q.wet = false;
+        finish();
+      } else paint();
+    }
+    function wipe() {
+      const next = fog.find((q) => q.wet);
+      if (next) clearFog(next.x + 12, next.y + 10);
+    }
+    function choose(i) {
+      if (!ready || won) return;
+      if (bell && !rung) {
+        rung = true;
+        chime(555);
+        controls();
+        paint();
+        return;
+      }
+      if (i === target) return finish();
+      hint.textContent = bell
+        ? t('再看看哪只鸟的喙边冒出了音符。', 'Look for a note beside the singing bird.')
+        : t('看看红色的羽尖朝向哪里。', 'Check which way the red tip points.');
+      chime(282);
+    }
+    function controls() {
+      bar.replaceChildren();
+      hint.textContent = ready ? prompts[o.relic] : t(...o.need);
+      if (!ready) {
+        add(t('下次再来', 'Come back later'), d.close, true);
+        return;
+      }
+      if (lens) {
+        add(t('擦拭镜面', 'Wipe lens'), wipe, true);
+        return;
+      }
+      if (bell && !rung) {
+        add(t('敲桥铃', 'Ring chime'), () => choose(-1), true);
+        return;
+      }
+      if (bell)
+        hint.textContent = t('是谁应了你的铃声？点一下那只林鸟。', 'Which bird answered your chime? Tap it.');
+      const options = bell
+        ? [t('左', 'Left'), t('中', 'Middle'), t('右', 'Right')]
+        : ['1', '2', '3', '4', '5'];
+      for (let i = 0; i < options.length; i++) {
+        const b = add(options[i], () => choose(i));
+        b.onfocus = () => {
+          hover = i;
+          paint();
+        };
+        b.onblur = () => {
+          hover = -1;
+          paint();
+        };
+        b.setAttribute('aria-label', options[i] + (i === target ? t('，有回应', ' · responding') : ''));
+      }
+    }
+    function use(e) {
+      if (!ready || won || paused || e.button > 0) return;
+      const box = canvas.getBoundingClientRect(),
+        x = ((e.clientX - box.left) * W) / box.width,
+        y = ((e.clientY - box.top) * H) / box.height;
+      if (lens) {
+        clearFog(x, y);
+        return;
+      }
+      if (bell && !rung) {
+        if (Math.hypot(x - 160, y - 130) < 32) choose(-1);
+        return;
+      }
+      const idx = (bell ? birds : stars).findIndex(([a, b]) => Math.hypot(x - a, y - b) < 24);
+      if (idx >= 0) choose(idx);
+    }
+    canvas.onpointerdown = (e) => {
+      if (lens) canvas.setPointerCapture(e.pointerId);
+      use(e);
+    };
+    canvas.onpointermove = (e) => {
+      if (lens && canvas.hasPointerCapture(e.pointerId)) use(e);
+    };
+    function loop() {
+      if (paused || !motion()) return;
+      paint();
+      frame = requestAnimationFrame(loop);
+    }
+    d.pause = (flag) => {
+      paused = flag;
+      sync();
+    };
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+    function sync() {
+      cancelAnimationFrame(frame);
+      if (paused) return;
+      paint();
+      if (motion() && (!lens || won)) frame = requestAnimationFrame(loop);
+    }
+    d.destroy = () => {
+      cancelAnimationFrame(frame);
+      reduced.removeEventListener('change', sync);
+    };
+    reduced.addEventListener('change', sync);
+    controls();
+    sync();
+  }
+  // Small signs of the voyage stay in Bellport after each return.
+  function signs(g, bag, t) {
+    if (bag.bell) {
+      const dx = Math.round(Math.sin(t * 2.2) * 2);
+      rect(g, ink, 211, 112, 1, 8);
+      Sprites.draw(g, 'bell', 211 + dx, 121, { shadow: false });
+      if (dx && Math.cos(t * 2.2) > 0) shine(g, 220, 119, 2, gold);
+    }
+    if (bag.lens) {
+      for (let j = 0; j < 25; j++) {
+        const a = -2 + j / 6;
+        const x = 87 + 17 * Math.cos(a),
+          y = 264 + 9 * Math.sin(a);
+        rect(g, '#6cfcff', x - 2, y + 1, 5);
+        rect(g, j % 3 ? light : gold, x - 1, y, 3);
+        if (Math.floor(t * 9) % 25 === j) shine(g, x + 3, y, 2);
+      }
+    }
+    if (bag.feather) {
+      rect(g, ink, 370, 63, 17, 2);
+      rect(g, ink, 383, 53, 2, 18);
+      rect(g, gold, 383, 54, 1, 15);
+      g.save();
+      g.translate(384, 53);
+      g.rotate(-Math.PI / 4);
+      Sprites.draw(g, 'feather', 0, 0, { shadow: false });
+      g.restore();
+      shine(g, 384, 41, 2 + Math.round(Math.sin(t * 2)), gold);
+    }
+  }
+  function lunchbox(g, x, y, t, progress) {
+    g.save();
+    g.translate(x, y);
+    const r = (...args) => rect(g, ...args);
+    const bob = Math.round(Math.sin(t * 3));
+    for (let n = 0; n < 4; n++) {
+      const shift = Math.round(2 * Math.sin(n + t * 2));
+      r(n % 2 ? '#37c3f3' : '#b9fcff', -9 + shift + n, 5 + n * 2, 17 - 3 * n);
+    }
+    if (progress > 0 && progress < 1) {
+      const side = progress < 0.5 ? -1 : 1;
+      for (let k = 1; k <= 6; k++) r(light, side * (6 + 3 * k), 3 + bob + (k % 3), 2);
+    }
+    g.translate(0, bob);
+    r(ink, -9, -2, 19, 5);
+    r(ink, -7, 3, 15, 2);
+    r('#e44a39', -8, -1, 17, 3);
+    r('#ffd679', -7, -1, 14, 1);
+    r('#9c302c', -6, 2, 13, 2);
+    r(light, -2, 0, 4, 3);
+    r(ink, -1, 1, 2);
+    r(ink, -1, -14, 2, 13);
+    for (let i = 0; i < 10; i++) {
+      const w = 1 + Math.floor(i * 0.78);
+      r(ink, 1, -13 + i, w + 1);
+      r('#197fdb', 1, -13 + i, w);
+      r('#53efff', 1, -13 + i, Math.ceil(w * 0.6));
+    }
+    shine(g, 4, -10, Math.round(2 + Math.sin(t * 4)), '#cffffc');
+    g.restore();
+  }
+  window.Coast = { sites, mark, open, signs, lunchbox };
 })();
 ;
 /* game/overworld.js */
@@ -3862,6 +5235,7 @@ window.IslandLabels = {
   const pickups = new Set(['parcel', 'shell', 'bottle', 'sprout', 'shard']);
   // The gangway is on an existing water tile. No saved position or land route is displaced.
   const ferry = { id: 'moonwake', kind: 'ferry', x: 23, y: 15, dx: 26, dy: 18 };
+  const lunch = { id: 'lunch', kind: 'lunch', x: 12, y: 16 };
   const floor = (o) => o.kind === 'pad' || o.kind === 'exit' || pickups.has(o.kind);
   const building = (o) => o.kind === 'house' || o.kind === 'lighthouse';
   const same = (a, b) => a.x === b.x && a.y === b.y;
@@ -3879,6 +5253,7 @@ window.IslandLabels = {
     push: ['推石块', 'Push the stone'],
     collect: ['拾取', 'Pick up'],
     ferry: ['乘渡船前往月栖湾', 'Board the ferry to Moonwake Bay'],
+    lunch: ['放出午餐号', 'Launch Little Lunch'],
   };
 
   // Bellport's little packet steamer. All distances here are in native canvas pixels.
@@ -4165,12 +5540,16 @@ window.IslandLabels = {
       // clock there so the first frame in the new area isn't repeated.
       if (!this.inFrame) this.stopFrames();
       this.move = this.pulse = this.dust = this.pickupFlash = null;
+      this.launchAt = null;
+      this.lunchX = null;
       this.area = window.Isles[this.s.area];
       this.finds = this.hooks.secrets?.(this.area.id) || [];
       if (!this.cache.has(this.area.id)) this.cache.set(this.area.id, window.Terrain.build(this.area));
       this.base = this.cache.get(this.area.id);
       this.boxes = this.area.objects.filter((o) => o.kind === 'block');
       this.objects = this.area.objects.filter((o) => o.kind !== 'block');
+      const landmark = window.Coast?.sites[this.area.id];
+      if (landmark && !'.,:=+*_'.includes(this.area.rows[landmark.y][landmark.x])) this.objects.push(landmark);
       this.tiles = new Map();
       for (const obj of this.objects) {
         const size = building(obj) ? 1 : 0;
@@ -4237,7 +5616,10 @@ window.IslandLabels = {
       for (const [dir, [dx, dy]] of Object.entries(directions)) {
         const x = s.x + dx,
           y = s.y + dy;
-        const neighbor = this.tiles.get(key(x, y)) || this.secretAt(x, y);
+        const neighbor =
+          this.tiles.get(key(x, y)) ||
+          this.secretAt(x, y) ||
+          (this.lunchX && x === lunch.x && y === lunch.y ? lunch : null);
         if (!neighbor || neighbor.kind === 'lighthouse' || this.blockAt(x, y) !== -1) continue;
         if (!obj || obj === neighbor) adjacent.push({ dir, neighbor });
       }
@@ -4255,7 +5637,12 @@ window.IslandLabels = {
       if (target) {
         const { neighbor, dir } = target;
         const en = document.documentElement.lang.startsWith('en');
-        const action = neighbor === ferry ? 'ferry' : pickups.has(neighbor.kind) ? 'collect' : cursorFor(neighbor);
+        const action =
+          neighbor === ferry || neighbor === lunch
+            ? neighbor.kind
+            : pickups.has(neighbor.kind)
+              ? 'collect'
+              : cursorFor(neighbor);
         const dirName = en ? dir : { up: '上', down: '下', left: '左', right: '右' }[dir];
         text = dirName + ' · E · ' + cues[action][en ? 1 : 0];
       }
@@ -4267,8 +5654,24 @@ window.IslandLabels = {
       if (!target) return this.bump(s);
       s.dir = target.dir;
       if (target.neighbor === ferry) return this.hooks.bay();
+      if (target.neighbor === lunch) return this.castOff();
+      if (target.neighbor.kind === 'coast')
+        return window.Coast.open(target.neighbor, !!this.s.bag[target.neighbor.relic]);
       if (floor(target.neighbor)) this.walk(s.dir);
       else this.hooks.interact(target.neighbor);
+    }
+    castOff() {
+      this.launchAt = this.clock;
+      const ui = window.site;
+      if (ui) {
+        ui.chime('step');
+        ui.toast(
+          ui.t(
+            '栗子：「午餐号，开船！小心别把芝麻饼打湿啦。」',
+            'Pip: “Off you go, Little Lunch! Keep the sesame cake dry!”',
+          ),
+        );
+      }
     }
     bump(point) {
       this.clearInput();
@@ -4303,7 +5706,12 @@ window.IslandLabels = {
           // A sustained press should not immediately push the stone off its target.
           if (this.tiles.get(key(bx, by))?.kind === 'pad') this.clearInput();
         }
-        this.dust = { x: xy(this.s.x), y: xy(this.s.y) + 5, time: this.clock };
+        this.dust = {
+          x: xy(this.s.x),
+          y: xy(this.s.y) + 5,
+          time: this.clock,
+          ground: this.area.rows[this.s.y][this.s.x],
+        };
         this.follower = { x: this.s.x, y: this.s.y, dir: this.s.dir };
         this.s.x = m.x;
         this.s.y = m.y;
@@ -4345,6 +5753,7 @@ window.IslandLabels = {
         py < xy(ferry.y) + ferry.dy + 15
       )
         return ferry;
+      if (this.lunchX && px >= 192 && Math.abs(px - this.lunchX) <= 15 && py >= 255 && py <= 281) return lunch;
       if (this.blockAt(x, y) !== -1) return { x, y, kind: 'block' };
       const marker = this.markers.find((m) => px >= m.x && px < m.x + m.w && py >= m.y && py < m.y + m.h);
       let obj = marker?.obj || this.tiles.get(key(x, y)) || this.secretAt(x, y);
@@ -4355,7 +5764,8 @@ window.IslandLabels = {
         if (nearby && !building(nearby) && !floor(nearby) && py % SIZE >= 10) obj = nearby;
         if (!obj) {
           const boat = this.objects.find((o) => o.kind === 'boat');
-          if (boat && Math.abs(px - xy(boat.x)) <= 13 && py >= xy(boat.y) - 20 && py <= xy(boat.y) + 7) obj = boat;
+          if (boat && Math.abs(px - xy(boat.x)) <= 13 && py >= xy(boat.y) - 20 && py <= xy(boat.y) + 7)
+            obj = boat;
           const tower = this.objects.find((o) => o.kind === 'lighthouse');
           if (tower && Math.abs(px - xy(tower.x)) <= 12 && py >= xy(tower.y) - 54 && py < xy(tower.y)) {
             obj = this.objects.find((o) => o.to === 'beacon');
@@ -4387,6 +5797,7 @@ window.IslandLabels = {
       this.clearInput();
       // The pier is also a map shortcut. A direct tap needn't walk the hero across the port.
       if (target === ferry) return this.hooks.bay();
+      if (target === lunch) return this.castOff();
       // Tapping the square already being entered stops there. Do not reinterpret it
       // as a tap on the hero and accidentally talk to a neighboring character.
       if (this.move && same(this.move, target)) return;
@@ -4411,7 +5822,7 @@ window.IslandLabels = {
       this.pulse = { ...target, time: this.clock };
     }
     routeTo(target) {
-      if (target === ferry) return { target, steps: [] };
+      if (target === ferry || target === lunch) return { target, steps: [] };
       if (target.kind === 'house') {
         const door = { x: target.x, y: target.y + 1 };
         const steps = this.search(door, false, true) || this.search(target, true, true);
@@ -4521,8 +5932,9 @@ window.IslandLabels = {
       const dy = m && motion ? Math.round((m.dy * SIZE * m.elapsed) / m.duration) : 0;
       const px = xy(s.x) + dx,
         py = xy(s.y) + dy;
-      g.drawImage(this.base, 0, 0);
-      window.Terrain.animate(g, this.area, t, motion);
+      const weather = document.documentElement.dataset.sky || 'day';
+      g.drawImage(window.Terrain.view(this.area, weather), 0, 0);
+      window.Terrain.animate(g, this.area, t, motion, weather);
       this.markers = [];
       // One snapshot for artwork, hit-testing and label occlusion. Pickups never block paths.
       this.finds = hooks.secrets?.(this.area.id) || [];
@@ -4542,10 +5954,34 @@ window.IslandLabels = {
       for (const obj of this.objects) {
         const x = xy(obj.x),
           y = xy(obj.y);
+        if (obj.kind === 'coast') {
+          const ready = !!s.bag[obj.relic];
+          window.Coast.mark(g, obj, x, y, t, ready, this.preview?.target === obj);
+          labels.push({
+            obj,
+            text: obj.label[document.documentElement.lang.startsWith('en') ? 1 : 0],
+            x,
+            y,
+            active: ready,
+          });
+          continue;
+        }
         const active = !!hooks.active(obj);
+        if (active && obj.kind === 'pad' && this.area.id === 'beacon') {
+          // Inlaid rays carry each recovered signal from the seal back to the wick.
+          const target = this.objects.find((o) => o.kind === 'beacon');
+          const dx = xy(target.x) - x,
+            dy = xy(target.y) - y;
+          g.fillStyle = '#7bfdf1ac';
+          g.fillRect(x, y, dx || 1, dy || 1);
+          const f = (t * 0.55) % 1;
+          g.fillStyle = '#fffbd3';
+          g.fillRect(x + Math.round(dx * f) - 1, y + Math.round(dy * f) - 1, 3, 3);
+        }
         if (obj.kind === 'exit') this.exit(x, y, obj.entry, active);
         else if (obj.kind === 'pad') window.Sprites.draw(g, obj.kind, x, y, { t, active });
-        else actors.push({ kind: obj.kind, x, y, active });
+        else
+          actors.push({ kind: obj.kind, x, y, active: active || (obj.kind === 'house' && weather !== 'day') });
         const text = hooks.labels(obj);
         if (text) labels.push({ obj, text, active, x, y });
       }
@@ -4579,15 +6015,32 @@ window.IslandLabels = {
       for (const actor of actors) {
         window.Sprites.draw(g, actor.kind, actor.x, actor.y, { t, active: actor.active });
       }
+      if (this.area.id === 'harbor') {
+        window.Sprites.harborLife(g, t, weather, !!s.done.beacon, px, py);
+        window.Coast?.signs(g, s.bag, t);
+        if (window.Coast && s.courier?.delivered?.beacon) {
+          const progress =
+            motion && this.launchAt !== null ? Math.min(1, (this.clock - this.launchAt) / 2500) : 0;
+          const curve = Math.sin(progress * Math.PI);
+          this.lunchX = 203 + Math.round(36 * curve);
+          window.Coast.lunchbox(g, this.lunchX, 269 + Math.round(curve * 3), t, progress);
+        }
+      }
       if (path || (this.pulse && this.clock - this.pulse.time < 320)) {
         const target = path?.target || this.pulse;
-        if (target !== ferry) this.reticle(xy(target.x), xy(target.y), target.bad, t, !!this.preview);
+        if (target === lunch) this.reticle(this.lunchX, 266, false, t, true);
+        else if (target !== ferry) this.reticle(xy(target.x), xy(target.y), target.bad, t, !!this.preview);
       }
       if (motion && this.dust && this.clock - this.dust.time < 145) {
         const r = Math.floor((this.clock - this.dust.time) / 35);
-        g.fillStyle = '#fff4c3bd';
+        g.fillStyle = this.dust.ground === '*' ? '#fff57b' : '#fff4c3bd';
         g.fillRect(this.dust.x + r + 1, this.dust.y - r, 2, 1);
         g.fillRect(this.dust.x - r - 2, this.dust.y - r + 1, 1, 2);
+        if (this.dust.ground === ',' || this.dust.ground === '=') {
+          g.fillStyle = '#ffffe3c9';
+          g.fillRect(this.dust.x - 5 - r, this.dust.y + 2, 3, 1);
+          g.fillRect(this.dust.x + 3 + r, this.dust.y + 2, 3, 1);
+        }
       }
       window.Sprites.draw(g, 'hero', px, py, { t, dir: s.dir, walk: !!m && motion });
       for (const label of labels) this.badge(label, t, px, py);
@@ -7779,19 +9232,19 @@ window.Legend = {
     otter: {
       name: ['水獭栗子', 'Pip the Otter'],
       talk: [
-        '阿翎，昨夜风暴里塔灯灭了。十三条船，一条也没回来。去西边的林子、东边的遗迹和北面的山峰取三件信物吧，先去哪儿都行！',
-        'Quill, the lamp went dark in the storm. Thirteen boats are still out. Fetch the relics from the western grove, eastern ruins and northern peak. Any order!',
+        '信使，昨夜风暴里塔灯灭了。十三条船，一条也没回来。去西边的林子、东边的遗迹和北面的山峰取三件信物吧，先去哪儿都行！',
+        'Quetzal, the lamp went dark in the storm. Thirteen boats are still out. Fetch the relics from the western grove, eastern ruins and northern peak. Any order!',
       ],
       after: [
         '三件都齐了！东北角的灯塔就交给你啦。我再把十三根系船桩敲牢些，免得船回来了，码头跑了。',
-        'All three! The lighthouse in the northeast is yours, Quill. I’ll nail down these thirteen posts. Can’t have the pier float off just as the boats get home.',
+        'All three! The lighthouse in the northeast is yours, Quetzal. I’ll nail down these thirteen posts. Can’t have the pier float off just as the boats get home.',
       ],
     },
     owl: {
       name: ['猫头鹰墨点', 'Inky the Owl'],
       talk: [
-        '嘘，阿翎。我把昨夜的风声抄了三遍。照着回声依次敲响三座火盆，风铃就会应你。第一声从北边来。',
-        'Hush, Quill. I wrote down last night’s wind. Echo its tune on the three braziers and the Wind Bell will answer. The first note came from the north.',
+        '嘘，信使。我把昨夜的风声抄了三遍。照着回声依次敲响三座火盆，风铃就会应你。第一声从北边来。',
+        'Hush, Quetzal. I wrote down last night’s wind. Echo its tune on the three braziers and the Wind Bell will answer. The first note came from the north.',
       ],
       after: [
         '好听！明天就把这三声写进谱子。你说还有一声低低的长音？咳，那是我的肚子。',
@@ -7823,12 +9276,12 @@ window.Legend = {
     gull: {
       name: ['守塔鸥芦白', 'Reed the Keeper'],
       talk: [
-        '阿翎，带着三件信物，踏过西边的风、东边的潮，最后是北方的星。等三块石板都亮了，去碰一碰灯芯。',
-        'Quill, carry the relics over the west wind, the east tide, then the north star. Once all three tiles glow, touch the wick.',
+        '信使，带着三件信物，踏过西边的风、东边的潮，最后是北方的星。等三块石板都亮了，去碰一碰灯芯。',
+        'Quetzal, carry the relics over the west wind, the east tide, then the north star. Once all three tiles glow, touch the wick.',
       ],
       after: [
-        '一盏，两盏……十三盏！船都回了灯号。阿翎，我守了三十年的塔，头一回见大海给我写信。',
-        'One, two… thirteen! Every boat flashed back. Thirty years I’ve kept this light, Quill, and this is the first letter the sea has ever written me.',
+        '一盏，两盏……十三盏！船都回了灯号。信使，我守了三十年的塔，头一回见大海给我写信。',
+        'One, two… thirteen! Every boat flashed back. Thirty years I’ve kept this light, Quetzal, and this is the first letter the sea has ever written me.',
       ],
     },
   },
@@ -7864,8 +9317,8 @@ window.Legend = {
     beacon: {
       name: ['留给信使的回信', 'For the Courier'],
       body: [
-        '阿翎，是我亲手熄了灯。它还照着旧航道，再亮一刻，就要把船引上沙洲。谢谢你穿过风暴，把一条新路送到我手里。——芦白',
-        'Quill, I put out the light myself. It still pointed down the old channel. One more flash might have run them aground. You brought me a new way home. — Reed',
+        '信使，是我亲手熄了灯。它还照着旧航道，再亮一刻，就要把船引上沙洲。谢谢你穿过风暴，把一条新路送到我手里。——芦白',
+        'Quetzal, I put out the light myself. It still pointed down the old channel. One more flash might have run them aground. You brought me a new way home. — Reed',
       ],
     },
   },
@@ -7963,8 +9416,8 @@ window.Legend = {
       'Can you skip the coding challenges? Of course. Our captain is still counting on his toes.',
     ],
     [
-      '点一下远处，阿翎会自己找路。也可以直接点居民，轻点儿，墨点怕痒。',
-      'Tap a distant spot and Quill will find a path. You can tap a villager too. Gently, though. Inky’s ticklish.',
+      '点一下远处，信使会自己找路。也可以直接点居民，轻点儿，墨点怕痒。',
+      'Tap a distant spot and Quetzal will find a path. You can tap a villager too. Gently, though. Inky’s ticklish.',
     ],
   ],
 };
@@ -8467,15 +9920,29 @@ window.Legend = {
         still = false,
         last = -1;
       this.canvas = canvas;
+      canvas.tabIndex = 0;
+      canvas.setAttribute('role', 'button');
+      canvas.setAttribute('aria-label', window.site?.t?.('在夜空放烟花', 'Light a firework') || 'Light a firework');
       this.celebrate = (e) => {
-        if (!motion()) return;
         const box = canvas.getBoundingClientRect();
-        const x = ((e.clientX - box.left) * W) / box.width;
-        const y = ((e.clientY - box.top) * H) / box.height;
-        if (events.length >= 5) events.shift();
-        events.push({ x, y: Math.min(x > 315 ? 55 : 95, y), time: t });
+        const x = e.detail ? ((e.clientX - box.left) * W) / box.width : 207;
+        const y = Math.min(x > 315 ? 55 : 95, e.detail ? ((e.clientY - box.top) * H) / box.height : 43);
+        if (motion()) {
+          if (events.length >= 5) events.shift();
+          events.push({ x, y, time: t });
+        } else {
+          paint(g, landscape, 0, true, []);
+          burst(g, x, y, 22, 0.65, x);
+        }
+        window.IslandTrips?.award?.('beacon-8');
+      };
+      this.celebrateKey = (event) => {
+        if (event.repeat || !['Enter', ' '].includes(event.key)) return;
+        event.preventDefault();
+        canvas.click();
       };
       canvas.addEventListener('click', this.celebrate);
+      canvas.addEventListener('keydown', this.celebrateKey);
       const frame = (now) => {
         const freeze = !motion();
         if (!freeze && !document.hidden) t += Math.max(0, Math.min(0.1, (now - previous) / 1000));
@@ -8494,6 +9961,7 @@ window.Legend = {
     destroy() {
       cancelAnimationFrame(this.frame);
       this.canvas.removeEventListener('click', this.celebrate);
+      this.canvas.removeEventListener('keydown', this.celebrateKey);
     }
   };
 })();
@@ -8828,8 +10296,8 @@ window.CourierRoutes = [
       'A score for thirteen foghorns, with two beats left blank at the end. Take it to Inky in Echo Grove.',
     ],
     thanks: [
-      '这两拍空得好！最小那条船的笛声细，得等大船的回音散了，才听得见。阿翎，咱们再听一遍。',
-      'Oh, that pause! The smallest boat has such a soft whistle. You only hear it once the big horns fade. Listen again, Quill.',
+      '这两拍空得好！最小那条船的笛声细，得等大船的回音散了，才听得见。信使，咱们再听一遍。',
+      'Oh, that pause! The smallest boat has such a soft whistle. You only hear it once the big horns fade. Listen again, Quetzal.',
     ],
   },
   {
@@ -8912,8 +10380,8 @@ window.CourierRoutes = [
       'This bit of glass looks like a tiny sail. What boat could use it? Ask Pip in Bellport.',
     ],
     thanks: [
-      '别笑，我的午饭盒真能下水！插上这面帆，风铃港就有十四条船了。第十四条，就叫它「阿翎号」吧。',
-      'Don’t laugh, my lunchbox really floats! With this sail, Bellport has fourteen boats. Let’s call the fourteenth one the Quill.',
+      '别笑，我的午饭盒真能下水！插上这面帆，风铃港就有十四条船了。第十四条，就叫它「午餐号」吧。',
+      'Don’t laugh, my lunchbox really floats! With this sail, Bellport has fourteen boats. Let’s call the fourteenth one the Lunchbox.',
     ],
   },
 ];
@@ -10505,7 +11973,7 @@ window.CourierRoutes = [
       ],
       2,
     );
-    // Reflections, dust, steam and a fresh cup for Quill.
+    // Reflections, dust, steam and a fresh cup for Quetzal.
     for (let i = 0; i < 16; i++) {
       const x = 41 + ((i * 19) % 108),
         y = 80 + ((i * 17) % 23);
@@ -10613,8 +12081,8 @@ window.CourierRoutes = [
       say(
         host,
         tr(
-          '阿翎，给你留了靠窗的位置。炉子旁那张椅子嘛……盐花先来的。',
-          'Quill! I saved you a seat by the window. As for the one by the stove… Flake got there first.',
+          '信使，给你留了靠窗的位置。炉子旁那张椅子嘛……盐花先来的。',
+          'Quetzal! I saved you a seat by the window. As for the one by the stove… Flake got there first.',
         ),
       );
       const purr = [
@@ -10660,8 +12128,14 @@ window.CourierRoutes = [
         state.since = state.t;
         state.choice = id;
         if (id === 'rumor') say(host, rumor());
-        if (id === 'tea') say(host, pours[teas++ % pours.length]);
-        if (id === 'cat') say(tr('店猫 · 盐花', 'Flake · Inn cat'), purr[pats++ % purr.length]);
+        if (id === 'tea') {
+          say(host, pours[teas++ % pours.length]);
+          window.IslandTrips?.award?.('harbor-11');
+        }
+        if (id === 'cat') {
+          say(tr('店猫 · 盐花', 'Flake · Inn cat'), purr[pats++ % purr.length]);
+          window.IslandTrips?.award?.('harbor-12');
+        }
         for (const b of bar.children) b.classList.toggle('bell-active', b.dataset.spot === id);
         if (id === 'cat' && pats % 3 === 0) chime('win');
         this.paint();
@@ -12094,7 +13568,7 @@ window.CourierRoutes = [
         elapsed = 0;
         encore = null;
       }
-      const interactive = motion() && !paused && selected === 'ascii';
+      const interactive = !paused && selected === 'ascii';
       const hint = interactive ? t('点亮流星，唤起浪花', 'Send a shooting star and call the whale') : '';
       canvas.tabIndex = interactive ? 0 : -1;
       canvas.setAttribute('role', interactive ? 'button' : 'img');
@@ -12114,6 +13588,7 @@ window.CourierRoutes = [
       dialog.el.dataset.scene = key;
       for (const [k, button] of Object.entries(choices)) button.setAttribute('aria-pressed', String(k === key));
       if (remember) write('radio.scene', key);
+      if (key === 'ascii') window.IslandTrips?.award?.('radio-2');
       elapsed = 0;
       encore = null;
       update();
@@ -12143,8 +13618,10 @@ window.CourierRoutes = [
       update();
     };
     function cue(x, y) {
-      if (selected !== 'ascii' || paused || !motion()) return;
+      if (selected !== 'ascii' || paused) return;
       encore = { at: elapsed / 1000, x: Math.min(298, Math.max(18, x)), y: Math.max(18, y) };
+      if (!motion()) RadioNight.draw(g, 0, { ...encore, at: -1 });
+      window.IslandTrips?.award?.('radio-3');
       site.chime('step');
     }
     canvas.addEventListener('click', (e) => {
@@ -12210,6 +13687,7 @@ window.CourierRoutes = [
   window.openIslandRadio = (audio) => {
     const { t, open } = site;
     const dialog = open('Claude FM', 'music', 'radio-room');
+    window.IslandTrips?.award?.('radio-1');
     dialog.el.querySelector('.win-head .ico').replaceWith(RadioArt.badge());
     const web = ['http:', 'https:'].includes(location.protocol);
     const add = (where, tag, cls, caption) => {
@@ -12279,6 +13757,7 @@ window.CourierRoutes = [
     function status(key, message) {
       if (disposed) return;
       phase = key;
+      if (key === 'live' || key === 'local') window.IslandTrips?.award?.('radio-4');
       dialog.el.dataset.state = key;
       mode.textContent = t(...labels[key]);
       copy.textContent = message;
@@ -12554,6 +14033,360 @@ window.CourierRoutes = [
   };
 })();
 ;
+/* game/profiles.js */
+// Local player records are separate from the site's public identity. Each page
+// captures one save prefix for its entire lifetime, including delayed callbacks.
+(() => {
+  'use strict';
+  const registry = 'quetzal.players.v1.';
+  const last = registry + 'last';
+  const pin = registry + 'tab';
+  const base = 'default';
+  const validID = (id) => typeof id === 'string' && /^(?:default|[a-f0-9]{24})$/.test(id);
+  const prefix = (id) => (id === base ? 'quetzal.' : 'quetzal.player.' + id + '.');
+  const portraits = {
+    hero: ['信使', 'Quetzal'],
+    otter: ['栗子', 'Pip'],
+    owl: ['墨点', 'Inky'],
+    tortoise: ['石伯', 'Flint'],
+    fox: ['柚枝', 'Yuzu'],
+    gull: ['芦白', 'Reed'],
+  };
+
+  function get(key, tab = false) {
+    try {
+      return JSON.parse((tab ? sessionStorage : localStorage).getItem(key));
+    } catch {
+      return null;
+    }
+  }
+  function put(key, value, tab = false) {
+    try {
+      const encoded = JSON.stringify(value);
+      if (encoded === undefined) return false;
+      (tab ? sessionStorage : localStorage).setItem(key, encoded);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  const clean = (value) => {
+    if (typeof value !== 'string' || value.length > 64) return '';
+    const text = value.trim().normalize('NFC');
+    // Reject control characters and direction overrides. A name is only a
+    // display label and is never used as a storage key, markup, or a URL.
+    if (
+      !text ||
+      Array.from(text).length > 16 ||
+      /[\p{Cc}\p{Bidi_Control}]/u.test(text) ||
+      !/[^\p{White_Space}\p{Cf}\p{M}]/u.test(text)
+    )
+      return '';
+    return text;
+  };
+  function player(id) {
+    const raw = get(registry + id);
+    const label = clean(raw?.name);
+    const avatar =
+      typeof raw?.avatar === 'string' && Object.hasOwn(portraits, raw.avatar) ? raw.avatar : 'hero';
+    const created = Number.isSafeInteger(raw?.created) && raw.created > 0 ? raw.created : 0;
+    return { id, label, avatar, created };
+  }
+  // One key per person avoids lost registrations when two tabs create players
+  // at once. A damaged name can be repaired without touching the save itself.
+  function list() {
+    const ids = new Set([base]);
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (key?.startsWith(registry)) {
+          const id = key.slice(registry.length);
+          if (validID(id)) ids.add(id);
+        } else {
+          const match = /^quetzal\.player\.([a-f0-9]{24})\./.exec(key);
+          if (match) ids.add(match[1]);
+        }
+      }
+    } catch {
+      return null;
+    }
+    return [...ids]
+      .map(player)
+      .sort((a, b) => (a.id === base ? -1 : b.id === base ? 1 : a.created - b.created));
+  }
+  const available = list();
+  const current = [get(pin, true), get(last)].find((id) => available?.some((p) => p.id === id)) || base;
+  if (available) put(pin, current, true);
+  const scope = prefix(current);
+  const safe = (key) => typeof key === 'string' && key.length > 0 && !/^players?\./.test(key);
+  // Keep the snapshot that the current page's writer started from. The album
+  // and other read-only views can re-read newer data without adopting it for
+  // an older game that is still running in this tab.
+  const snapshots = new Map();
+  const stale = new Set();
+  const ignoredFields = new Set(['__proto__', 'prototype', 'constructor', 'toString', 'valueOf']);
+  let lastWarning = -Infinity;
+  function conflict(key) {
+    stale.add(key);
+    const now = performance.now();
+    if (now - lastWarning >= 4000) {
+      lastWarning = now;
+      // Replace any generic storage warning the caller shows on a false result.
+      queueMicrotask(() => {
+        const ui = window.site;
+        if (!ui?.toast || !ui.t) return;
+        ui.toast(
+          ui.t(
+            '另一标签页已更新这份存档。本页未覆盖它，请刷新后继续。',
+            'Another tab updated this save. Your changes here were not saved. Reload to continue.',
+          ),
+        );
+      });
+    }
+    return false;
+  }
+  function read(key, fallback) {
+    if (!safe(key)) return fallback;
+    try {
+      const raw = localStorage.getItem(scope + key);
+      if (!snapshots.has(key)) snapshots.set(key, raw);
+      if (raw === null) return fallback;
+      return JSON.parse(raw, (field, value) => (ignoredFields.has(field) ? undefined : value)) ?? fallback;
+    } catch {
+      // If storage becomes available later, never overwrite an existing slot
+      // with a blank game that was started while the first read was blocked.
+      if (!snapshots.has(key)) snapshots.set(key, null);
+      return fallback;
+    }
+  }
+  function write(key, value) {
+    if (!safe(key)) return false;
+    if (stale.has(key)) return conflict(key);
+    try {
+      const encoded = JSON.stringify(value);
+      if (encoded === undefined) return false;
+      const slot = scope + key;
+      if (snapshots.has(key) && localStorage.getItem(slot) !== snapshots.get(key)) return conflict(key);
+      localStorage.setItem(slot, encoded);
+      snapshots.set(key, encoded);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  function display(p) {
+    if (p.label) return p.label;
+    const en = window.site?.config.lang === 'en';
+    return p.id === base ? (en ? 'Default player' : '默认玩家') : (en ? 'Player ' : '玩家 ') + p.id.slice(-6);
+  }
+  const name = () => display(player(current));
+
+  const node = (tag, cls, text) => {
+    const el = document.createElement(tag);
+    if (cls) el.className = cls;
+    if (text !== undefined) el.textContent = text;
+    return el;
+  };
+  function avatar(id) {
+    const c = node('canvas', 'ip-avatar');
+    c.width = c.height = 28;
+    c.dataset.portrait = id;
+    c.setAttribute('aria-hidden', 'true');
+    Sprites.draw(c.getContext('2d'), id, 14, 16, { shadow: false });
+    return c;
+  }
+  const unavailable = () =>
+    site.t(
+      '无法保存档案，请检查浏览器的本地存储设置或剩余空间。',
+      'Cannot save profiles. Check browser storage permissions and free space.',
+    );
+  function switchTo(id) {
+    if (!list()?.some((p) => p.id === id)) return false;
+    // sessionStorage remembers the player in this tab across reloads. New tabs
+    // without a selection start with the last player chosen in the browser.
+    const pinned = put(pin, id, true);
+    if (!pinned && get(pin, true) != null) return false;
+    if (!put(last, id) && !pinned) return false;
+    location.reload();
+    return true;
+  }
+  function newID() {
+    const bytes = crypto.getRandomValues(new Uint8Array(12));
+    return Array.from(bytes, (n) => n.toString(16).padStart(2, '0')).join('');
+  }
+  function edit(existing) {
+    const { t } = site;
+    const d = site.open(
+      existing ? t('编辑档案', 'Edit profile') : t('新建档案', 'New profile'),
+      'bird',
+      'ip-editor',
+    );
+    const label = node('label', 'ip-name-label', t('玩家名', 'Player name'));
+    const input = node('input', 'ip-input');
+    input.type = 'text';
+    input.maxLength = 32;
+    input.autocomplete = 'off';
+    input.spellcheck = false;
+    input.value = existing ? display(existing) : '';
+    input.placeholder = t('1 至 16 个字符', '1 to 16 characters');
+    label.append(input);
+    const portraitsLabel = node('span', 'ip-portrait-label', t('选择头像', 'Choose a portrait'));
+    const group = node('div', 'ip-choices');
+    group.role = 'group';
+    group.setAttribute('aria-label', portraitsLabel.textContent);
+    let selected =
+      existing?.avatar || Object.keys(portraits)[(list()?.length || 0) % Object.keys(portraits).length];
+    function choose(id) {
+      selected = id;
+      for (const b of group.children) b.setAttribute('aria-pressed', b.dataset.avatar === id);
+    }
+    for (const [id, names] of Object.entries(portraits)) {
+      const b = node('button', 'ip-choice');
+      b.title = t(...names);
+      b.setAttribute('aria-label', b.title);
+      b.dataset.avatar = id;
+      b.append(avatar(id));
+      b.onclick = () => choose(id);
+      group.append(b);
+    }
+    choose(selected);
+    const hint = node(
+      'p',
+      'ip-feedback',
+      existing
+        ? t('更换名字或头像会保留现有进度。', 'Changing the name or portrait keeps your progress.')
+        : t('新玩家从头开始，切换时会刷新此页。', 'Start a fresh adventure. This tab will reload.'),
+    );
+    hint.role = 'status';
+    const buttons = node('div', 'ip-tools');
+    const cancel = node('button', 'mini', t('取消', 'Cancel'));
+    cancel.onclick = d.close;
+    const save = node(
+      'button',
+      'mini gold ip-confirm',
+      existing ? t('保存', 'Save') : t('创建并切换', 'Create & switch'),
+    );
+    buttons.append(cancel, save);
+    function error(text, focus = false) {
+      hint.classList.add('ip-error');
+      hint.textContent = text;
+      if (focus) input.focus();
+    }
+    save.onclick = () => {
+      const label = clean(input.value);
+      if (!label)
+        return error(t('请输入 1 至 16 个可见字符。', 'Enter a name with 1 to 16 visible characters.'), true);
+      const all = list();
+      if (!all) return error(unavailable());
+      const normalized = (s) => s.normalize('NFKC').toLowerCase();
+      const duplicate = (p) =>
+        p.id !== existing?.id &&
+        (normalized(display(p)) === normalized(label) ||
+          (p.id === base && !p.label && ['默认玩家', 'default player'].includes(normalized(label))));
+      if (all.some(duplicate)) {
+        return error(t('这个名字已有人使用，请换一个。', 'That name is in use. Try another.'), true);
+      }
+      const id = existing?.id || newID();
+      const latest = all.find((p) => p.id === id);
+      if (
+        existing ? !latest || latest.label !== existing.label || latest.avatar !== existing.avatar : latest
+      ) {
+        return error(
+          t('档案已在别处更新，请重新打开。', 'Profile changed in another tab. Reopen this panel.'),
+        );
+      }
+      if (!put(registry + id, { name: label, avatar: selected, created: existing?.created || Date.now() }))
+        return error(unavailable());
+      if (existing) {
+        d.close();
+        window.dispatchEvent(new Event('profile-updated'));
+      } else if (!switchTo(id)) {
+        d.close();
+        site.toast(unavailable());
+      }
+    };
+    input.onkeydown = (e) => {
+      if (e.key === 'Enter' && !e.isComposing && !e.repeat) {
+        e.preventDefault();
+        save.click();
+      }
+    };
+    d.body.append(label, portraitsLabel, group, hint, buttons);
+    input.focus();
+    input.select();
+  }
+
+  function open() {
+    const { t } = site;
+    const d = site.open(t('玩家档案', 'Player profiles'), 'book', 'ip-window');
+    const info = node(
+      'p',
+      'ip-info',
+      t(
+        '进度和设置仅保存在此浏览器。共用设备的人都能切换档案，切换会刷新当前页。',
+        'Progress and settings stay in this browser. Anyone using it can switch profiles. Switching reloads this tab.',
+      ),
+    );
+    const active = node('div', 'ip-current');
+    const others = node('div', 'ip-list');
+    const make = node('button', 'mini gold ip-create', t('＋ 新建档案', '＋ New profile'));
+    make.onclick = () => edit();
+    d.body.append(active, others, make, info);
+    function render() {
+      const players = list();
+      if (!players) {
+        make.disabled = true;
+        info.textContent = unavailable();
+        info.classList.add('ip-error');
+      }
+      const self = players?.find((p) => p.id === current) || player(current);
+      function card(p, isActive) {
+        const row = node('div', 'ip-card');
+        const text = node('div', 'ip-caption');
+        const nick = node('bdi', 'ip-nickname', display(p));
+        const detail = node('span', 'ip-detail');
+        const save = get(prefix(p.id) + 'save1');
+        const count = ['grove', 'ruins', 'summit'].filter((id) => save?.done?.[id] === true).length;
+        const status =
+          save?.done?.beacon === true
+            ? t('灯塔已点亮', 'Beacon lit')
+            : save?.started === true
+              ? t('信物 ' + count + '/3', count + '/3 relics')
+              : t('新旅程', 'New journey');
+        detail.textContent = (p.id === base && p.label ? t('默认档案 · ', 'Default · ') : '') + status;
+        if (isActive) text.append(node('span', 'ip-tag', t('当前玩家', 'Now playing')));
+        text.append(nick, detail);
+        const action = node(
+          'button',
+          isActive ? 'mini ip-edit' : 'mini ip-switch',
+          isActive ? t('编辑', 'Edit') : t('切换', 'Switch'),
+        );
+        action.setAttribute('aria-label', action.textContent + ' · ' + display(p));
+        action.disabled = !players;
+        action.onclick = () => {
+          if (isActive) edit(self);
+          else if (!switchTo(p.id)) site.toast(unavailable());
+        };
+        row.append(avatar(p.avatar), text, action);
+        return row;
+      }
+      active.replaceChildren(card(self, true));
+      others.replaceChildren(...(players || []).filter((p) => p.id !== current).map((p) => card(p, false)));
+      others.hidden = !others.childElementCount;
+    }
+    d.resume = render;
+    render();
+    const changed = (e) => {
+      if (e.key === null || e.key?.startsWith(registry)) render();
+    };
+    window.addEventListener('storage', changed);
+    d.destroy = () => window.removeEventListener('storage', changed);
+    return d;
+  }
+  const nickname = () => player(current).label;
+  window.IslandProfiles = { read, write, name, nickname, open };
+})();
+;
 /* site.js */
 // Shared navigation, presentation, and opt-in sound. Runs from file:// as well as Pages.
 (() => {
@@ -12561,27 +14394,14 @@ window.CourierRoutes = [
   const $ = (s, node = document) => node.querySelector(s);
   const $$ = (s, node = document) => [...node.querySelectorAll(s)];
   const root = document.documentElement;
-  function read(key, fallback) {
-    try {
-      return JSON.parse(localStorage.getItem('quetzal.' + key)) ?? fallback;
-    } catch {
-      return fallback;
-    }
-  }
-  function write(key, value) {
-    try {
-      localStorage.setItem('quetzal.' + key, JSON.stringify(value));
-      return true;
-    } catch {
-      return false;
-    }
-  }
+  const { read, write } = window.IslandProfiles;
   const stored = read('options', {});
   const config = {
     lang: stored.lang === 'en' ? 'en' : 'zh',
     sfx: stored.sfx === true,
     motion: stored.motion !== false,
-    cycle: stored.cycle === true,
+    autoSky: stored.autoSky !== false,
+    manualSky: ['day', 'sunset', 'night'].includes(stored.manualSky) ? stored.manualSky : 'day',
     pointer: stored.pointer !== false,
   };
   const t = (zh, en) => (config.lang === 'zh' ? zh : en);
@@ -12678,48 +14498,55 @@ window.CourierRoutes = [
     });
   }
   const skies = ['day', 'sunset', 'night'];
-  const tracks = ['Sea Breeze', 'Afterglow', 'Star Trails'];
-  let track = 0,
-    music = false,
-    cycleTimer,
-    rev = 0;
+  const tracks = airwaves.records;
+  let music = false,
+    cycleTimer;
   function syncMusic() {
-    $('.song').textContent = tracks[track];
-    $('.sound').classList.toggle('playing', music);
-    $('.play-toggle').innerHTML = icon(music ? 'pause' : 'play');
+    const remote = airwaves.video;
+    music = airwaves.active || !!remote;
+    const title = remote ? remote.artist + ' · MV' : tracks[airwaves.index].title;
+    const song = $('.song');
+    song.textContent = title;
+    song.style.maxWidth = title.length > 11 ? 'min(9em, 25vw)' : '';
+    song.style.whiteSpace = 'nowrap';
+    song.style.overflow = 'hidden';
+    song.style.textOverflow = 'ellipsis';
+    $('.sound').classList.toggle('playing', airwaves.phase === 'playing');
+    $('.play-toggle').innerHTML = icon(remote ? 'close' : music ? 'pause' : 'play');
     $('.listen').setAttribute('aria-pressed', music);
-    label($('.listen'), music ? t('暂停音乐', 'Pause music') : t('播放音乐', 'Play music'));
+    const caption = remote
+      ? t('关闭 B 站播放器', 'Stop Bilibili')
+      : music
+        ? t('暂停音乐', 'Pause music')
+        : t('播放音乐', 'Play music');
+    label($('.listen'), caption + ' · ' + title);
   }
-  async function sound(on, immediate = false) {
-    music = on;
+  airwaves.subscribe(() => {
     syncMusic();
-    const request = ++rev;
-    if (!on) {
-      airwaves.stop(immediate);
-      return false;
-    }
-    try {
-      await airwaves.play(track);
-      return request === rev && music;
-    } catch {
-      if (request === rev) {
-        music = false;
-        syncMusic();
-        toast(t('此浏览器无法播放音乐', 'Audio unavailable'));
-      }
-      return false;
-    }
+    if (airwaves.phase === 'error')
+      toast(t('无法播放，请换一首或检查音频格式。', 'Audio unavailable. Try another track or file format.'));
+  });
+  async function sound(on, immediate = false, index = airwaves.index) {
+    if (on) return airwaves.play(index);
+    airwaves.stop(immediate);
+    return false;
+  }
+  function localSky() {
+    const hour = new Date().getHours();
+    if (hour >= 6 && hour < 17) return 'day';
+    return hour >= 17 && hour < 19 ? 'sunset' : 'night';
   }
   function cycle() {
     clearTimeout(cycleTimer);
-    if (config.cycle && motion() && !document.hidden)
-      cycleTimer = setTimeout(() => {
-        if (top()) cycle();
-        else sky(skies[(skies.indexOf(root.dataset.sky) + 1) % 3]);
-      }, 45000);
+    if (document.hidden || !config.autoSky) return;
+    cycleTimer = setTimeout(followClock, 60000 - (Date.now() % 60000));
+  }
+  function followClock() {
+    if (config.autoSky && !document.hidden && localSky() !== root.dataset.sky) sky(localSky(), false);
+    else cycle();
   }
   let skyRequest = 0;
-  async function sky(key) {
+  async function sky(key, manual = true) {
     if (!skies.includes(key)) return false;
     const request = ++skyRequest;
     const image = $('.sky-' + key);
@@ -12737,9 +14564,10 @@ window.CourierRoutes = [
     if (request !== skyRequest) return false;
     root.dataset.sky = key;
     for (const btn of $$('button[data-sky]')) btn.setAttribute('aria-pressed', btn.dataset.sky === key);
-    if (track !== skies.indexOf(key)) {
-      track = skies.indexOf(key);
-      sound(music);
+    if (manual) {
+      config.manualSky = key;
+      config.autoSky = false;
+      write('options', config);
     }
     cycle();
     return true;
@@ -12793,14 +14621,15 @@ window.CourierRoutes = [
     $('meta[property="og:description"]').content = description;
     if (data.image) $('meta[property="og:image"]').content = data.image;
     $('.brand span').textContent = data.brand;
-    $('.player').textContent = data.kicker;
+    const player = $('.player');
+    player.textContent = IslandProfiles.nickname() || data.kicker;
+    player.dataset.action = 'profiles';
+    label(player, t('切换玩家', 'Switch player') + ' · ' + IslandProfiles.name());
     $('.player').hidden = $('.eyebrow .divider').hidden = !data.kicker;
     $('h1 span').textContent = data.headline;
     $('h1 span').classList.toggle('cjk', /[\u3400-\u9fff]/u.test(data.headline));
-    for (const el of [$('.player'), $('h1 button')]) {
-      el.dataset.action = page;
-      el.title = page === 'profile' ? Content.label(page, lang) : t('认识信使阿翎', 'Meet Quill');
-    }
+    $('h1 button').dataset.action = page;
+    $('h1 button').title = page === 'profile' ? Content.label(page, lang) : t('认识信使', 'Meet Quetzal');
     const workshop = $('.place.cottage');
     const showWork = Content.connectGame && Content.visible('projects');
     workshop.dataset.action = showWork ? 'projects' : 'journal';
@@ -12841,7 +14670,8 @@ window.CourierRoutes = [
     title.style.removeProperty('font-size');
     const width = parseFloat(getComputedStyle($('.identity')).fontSize) * 36;
     if (title.offsetWidth > width) {
-      title.style.fontSize = (parseFloat(getComputedStyle(title).fontSize) * width) / title.offsetWidth + 'px';
+      title.style.fontSize =
+        (parseFloat(getComputedStyle(title).fontSize) * width) / title.offsetWidth + 'px';
     }
   }
   // Measure after the pixel fonts arrive, including on a cache-cold first visit.
@@ -12910,6 +14740,10 @@ window.CourierRoutes = [
       }
       paint();
     }
+    const players = row(t('玩家档案', 'Player profiles'), () => IslandProfiles.open());
+    players.dataset.action = 'profiles';
+    players.textContent = t('切换', 'Switch');
+    players.setAttribute('aria-label', t('玩家档案', 'Player profiles'));
     if (window.PointerArt && matchMedia('(pointer:fine)').matches) {
       toggle(
         'pointer',
@@ -12943,14 +14777,14 @@ window.CourierRoutes = [
       reduce.matches,
     );
     toggle(
-      'cycle',
-      t('自动轮换天色 · 45 秒', 'Cycle skies · 45s'),
-      () => config.cycle,
+      'autoSky',
+      t('跟随本地时间切换天色', 'Sky follows local time'),
+      () => config.autoSky,
       (v) => {
-        config.cycle = v;
-        cycle();
+        config.autoSky = v;
+        if (!v) config.manualSky = root.dataset.sky;
+        followClock();
       },
-      reduce.matches,
     );
     if (document.fullscreenEnabled) {
       const b = row(t('屏幕显示', 'Display'), async () => {
@@ -12969,12 +14803,6 @@ window.CourierRoutes = [
       postcard(true);
     }).textContent = t('隐藏菜单', 'Hide menu');
     row(t('本地存档', 'Local save'), () => adventure.manage()).textContent = t('管理', 'Manage');
-    if (!motion()) {
-      const note = document.createElement('p');
-      note.style.marginTop = '12px';
-      note.textContent = t('减少动态效果时暂停自动轮换。', 'Automatic sky changes pause while motion is reduced.');
-      d.body.append(note);
-    }
   }
   function portfolio(page) {
     if (!Content.modules.includes(page)) return;
@@ -13063,6 +14891,10 @@ window.CourierRoutes = [
     }
   }
   const actions = {
+    profiles: () => IslandProfiles.open(),
+    trips: () => IslandTrips.open(),
+    album: () => IslandAlbum.open(),
+    records: () => IslandTrips.go('music'),
     profile: () => portfolio('profile'),
     projects: () => portfolio('projects'),
     contributions: () => portfolio('contributions'),
@@ -13073,18 +14905,25 @@ window.CourierRoutes = [
       translate();
     },
     radio: () => {
+      if (airwaves.video) airwaves.stop(true);
+      const prior = airwaves.index;
+      const local = tracks[prior].src && !tracks[prior].local ? 0 : prior;
+      let restoring = false;
       openIslandRadio({
-        set: (on) => sound(on, true),
+        set: (on) => sound(on, true, restoring ? prior : local),
         playing: () => music,
-        title: () => tracks[track],
+        title: () => tracks[local].title,
         prepare: () => airwaves.prepare(),
       });
+      const room = top();
+      const release = room.destroy;
+      room.destroy = () => {
+        restoring = true;
+        release();
+      };
     },
     music: () => sound(!music),
-    next() {
-      track = (track + 1) % 3;
-      sound(true);
-    },
+    next: () => airwaves.next(),
     home: () => postcard(true),
   };
   document.addEventListener('click', (e) => {
@@ -13097,10 +14936,24 @@ window.CourierRoutes = [
   });
   document.addEventListener('visibilitychange', () => {
     sync();
-    cycle();
+    followClock();
   });
   reduce.addEventListener('change', cycle);
-  window.site = { t, open, top, read, write, config, toast, chime, motion, portfolio, sky, radio: actions.radio };
+  window.site = {
+    t,
+    open,
+    top,
+    read,
+    write,
+    config,
+    toast,
+    chime,
+    motion,
+    portfolio,
+    sky,
+    radio: actions.radio,
+  };
+  window.addEventListener('profile-updated', landing);
   window.PointerArt?.enable(config.pointer !== false);
   root.classList.toggle('still', !config.motion);
   translate();
@@ -13112,7 +14965,4848 @@ window.CourierRoutes = [
     reveal();
   });
   ambient();
-  cycle();
+  sky(config.autoSky ? localSky() : config.manualSky, false);
+})();
+;
+/* game/breeze.js */
+/* The original 1672 × 941 landscape stays in place. Each cutout is painted
+ * once, with its own branch joint or stem base and a soft seam in the sky. */
+(() => {
+  'use strict';
+  const home = document.querySelector('.island-page');
+  const coast = home?.querySelector('.seascape');
+  if (!coast || !window.site || !Element.prototype.animate) return;
+  const W = 1672,
+    H = 941;
+  let density = 1;
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+  const wind = document.createElement('div');
+  wind.className = 'coast-wind';
+  wind.setAttribute('aria-hidden', 'true');
+  coast.insertBefore(wind, coast.querySelector('.breeze'));
+
+  // Pixel-space pivots, angular travel and contours. Positive angles carry
+  // standing blades to the right, negative angles carry the hanging boughs.
+  // prettier-ignore
+  const branches = [
+    // Overhanging leaves in the top right. Leave the heavy branches fixed.
+    [1192, 0, -3.7, [1086,-9,1207,-9,1207,33,1138,48,1089,48]],
+    [1305, 5, -4.2, [1191,37,1224,9,1253,15,1276,17,1297,-4,1325,-3,1340,41,1312,76,1281,88,1245,97,1195,94]],
+    [1412, 20, -3.1, [1336,-5,1415,-4,1442,29,1436,59,1392,93,1343,88,1353,46]],
+    [1495, 86, -3.8, [1387,69,1455,52,1485,69,1493,91,1492,117,1461,141,1381,135]],
+    [1546, 99, -3.7, [1491,109,1512,92,1546,92,1569,111,1548,151,1512,168,1481,145]],
+    [1646, 184, -3.8, [1535,149,1588,129,1612,134,1638,157,1649,184,1607,219,1552,219]],
+    [1667, 210, -2.7, [1604,205,1649,193,1678,202,1681,273,1629,266,1609,245]],
+
+    // Tall conifers and the two broad tree crowns above the paths.
+    [908, 596, 1.52, [877,530,894,492,923,487,934,536,930,578,894,591,851,585]],
+    [1200, 389, 1.36, [1149,365,1181,305,1185,269,1212,269,1233,323,1243,370,1212,391,1146,391]],
+    [1502, 331, 1.17, [1454,300,1482,237,1488,204,1514,207,1541,296,1515,315,1472,316]],
+    [1021, 489, 1.44, [933,406,969,357,1026,349,1064,331,1117,345,1146,386,1128,417,1063,429,1013,443,956,445]],
+    [985, 464, 1.76, [880,437,910,406,960,381,991,413,981,461,975,507,922,516,884,474]],
+    [1057, 464, 1.33, [965,445,1000,397,1057,380,1118,399,1149,429,1137,455,1108,465,1057,450,981,470]],
+    [1604, 383, 1.72, [1516,301,1548,277,1597,249,1651,260,1687,290,1687,351,1614,354,1542,353,1514,341]],
+
+    // Flowers beside the cottage and under the fence.
+    [1150, 627, 2.1, [1109,601,1146,570,1175,562,1200,586,1179,609,1145,620,1115,632]],
+    [1384, 674, 2.0, [1349,654,1381,628,1415,626,1425,646,1415,672,1350,681]],
+    [1629, 727, 2.45, [1571,694,1601,658,1639,651,1669,672,1667,707,1641,723,1588,723]],
+
+    // Close blades in the foreground. Neighbouring stalks sway out of phase.
+    [45, 805, 4.7, [-8,738,48,723,96,725,112,750,102,784,70,798,-7,805]],
+    [215, 858, 4.9, [192,819,203,803,232,807,242,829,237,866,203,862]],
+    [263, 886, 4.45, [231,814,239,804,286,794,318,808,310,842,288,867,261,895,244,858]],
+    [330, 891, 4.7, [300,846,327,823,368,829,398,847,388,872,335,891,316,880]],
+    [487, 923, 4.1, [462,884,480,871,513,886,501,916,483,927,464,909]],
+    [536, 931, 4.9, [497,894,527,873,556,867,569,889,554,926,532,932,510,921]],
+    [598, 945, 5.1, [561,872,584,860,624,854,644,875,633,907,610,942,583,939,571,916]],
+    [638, 942, 5.3, [622,908,654,890,684,897,675,915,646,942,621,938]],
+
+    // Daisies rooted in the deeper layer of grass.
+    [46, 889, 3.55, [2,810,42,805,72,810,71,832,41,850,38,886,13,878]],
+    [83, 905, 3.35, [62,839,78,828,104,834,134,848,130,873,87,896,63,872]],
+    [130, 941, 4.4, [107,886,127,873,156,878,176,895,155,932,122,938]],
+    [269, 943, 3.95, [237,898,273,894,299,927,276,948,243,944]],
+  ];
+
+  const palette = {
+    day: { strength: 1, light: '#ffef9e', edge: '#faff99', blade: '#96d51e', dark: '#488130' },
+    sunset: { strength: 0.88, light: '#ffb544', edge: '#fff189', blade: '#f29922', dark: '#82531e' },
+    night: { strength: 0.62, light: '#b5e9ff', edge: '#94e6bc', blade: '#2c9e73', dark: '#0a5546' },
+  };
+
+  function place(node, x, y, width, height) {
+    node.style.left = (100 * x) / W + '%';
+    node.style.top = (100 * y) / H + '%';
+    node.style.width = (100 * width) / W + '%';
+    node.style.height = (100 * height) / H + '%';
+  }
+
+  function patch(layer, x, y, w, h) {
+    const canvas = document.createElement('canvas');
+    // On large displays preserve the image's stepped outlines before
+    // subpixel rotation. Only these small transparent cutouts are doubled.
+    canvas.width = w * density;
+    canvas.height = h * density;
+    place(canvas, x, y, w, h);
+    layer.append(canvas);
+    const pen = canvas.getContext('2d');
+    pen.imageSmoothingEnabled = false;
+    pen.scale(density, density);
+    pen.translate(-x, -y);
+    return pen;
+  }
+
+  function cut(layer, paint, points) {
+    const shape = new Path2D();
+    let minX = W,
+      maxX = 0,
+      minY = H,
+      maxY = 0;
+    for (let i = 0; i < points.length; i += 2) {
+      const x = points[i],
+        y = points[i + 1];
+      if (i === 0) shape.moveTo(x, y);
+      else shape.lineTo(x, y);
+      minX = Math.min(minX, x);
+      maxX = Math.max(maxX, x);
+      minY = Math.min(minY, y);
+      maxY = Math.max(maxY, y);
+    }
+    shape.closePath();
+    const ctx = patch(layer, minX, minY, maxX - minX, maxY - minY);
+    // Integer source coordinates. Deliberately no readback, even on file://.
+    const sx = Math.max(0, minX),
+      sy = Math.max(0, minY);
+    const w = Math.min(W, maxX) - sx,
+      h = Math.min(H, maxY) - sy;
+    paint.push((image) => {
+      ctx.clearRect(minX, minY, maxX - minX, maxY - minY);
+      ctx.save();
+      ctx.clip(shape);
+      ctx.drawImage(image, sx, sy, w, h, sx, sy, w, h);
+      if (minY < 0) ctx.drawImage(image, sx, 0, w, 1, sx, minY, w, -minY);
+      if (minX < 0) ctx.drawImage(image, 0, sy, 1, h, minX, sy, -minX, h);
+      if (maxX > W) ctx.drawImage(image, W - 1, sy, 1, h, W, sy, maxX - W, h);
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = 'rgba(0,0,0,.38)';
+      for (const weight of [14, 9, 6, 3]) {
+        ctx.lineWidth = weight;
+        ctx.stroke(shape);
+      }
+      ctx.restore();
+    });
+    return [ctx.canvas, minX, minY];
+  }
+
+  // Wind carries a gust across the hill. Slow stems follow it; short shoots
+  // flutter on faster harmonics. All frequencies join cleanly after 23 s.
+  const period = 23000;
+  function sway(node, x, y, angle, phase) {
+    const turns = angle > 2.3 ? 11 : 7;
+    const flutter = 1.6 * phase;
+    const frames = [];
+    for (let step = 0; step <= 100; step++) {
+      const q = (2 * Math.PI * step) / 100;
+      const pulse = 0.69 + 0.2 * Math.cos(3 * q - phase) + 0.11 * Math.sin(2 * q + phase);
+      const bend =
+        0.18 +
+        0.72 * Math.sin(turns * q - phase) * pulse +
+        0.31 * Math.sin(4 * q + phase) +
+        0.13 * Math.sin(17 * q + flutter) * pulse +
+        0.08 * Math.sin(28 * q - phase);
+      frames.push({ transform: 'rotate(' + (angle * bend).toFixed(3) + 'deg)' });
+    }
+    node.style.transformOrigin =
+      (100 * x * density) / node.width + '% ' + (100 * y * density) / node.height + '%';
+    return node.animate(frames, { iterations: Infinity, duration: period });
+  }
+
+  function wildGrass(layer, paint, motions) {
+    // Hand-placed tufts along the grass line. Fine blades move before the
+    // flowers, and sit in front of their stems to hide the joints.
+    // prettier-ignore
+    const roots=[[11,790],[107,833],[201,856],[239,866],[291,897],[409,906],[483,915],[573,934],[640,936],
+      [793,636],[902,640],[989,624],[1043,602],[1093,684],[1191,706],[1239,724],[1317,726]];
+    roots.forEach(([x, y], index) => {
+      const tall = y > 760;
+      const ctx = patch(layer, x - 13, y - 28, 28, 30);
+      ctx.globalAlpha = 0.87;
+      paint.push((_, tone) => {
+        ctx.clearRect(x - 13, y - 28, 28, 30);
+        for (let i = 0; i < 5; i++) {
+          const height = (tall ? 11 : 6) + ((7 * i + index * 5) % (tall ? 12 : 8));
+          const reach = (i - 1.5) * (tall ? 3 : 2);
+          const base = x + (i - 2) * 2;
+          for (let j = 0; j < height; j++) {
+            const t = j / height;
+            ctx.fillStyle = t > 0.79 ? tone.edge : t > 0.25 ? tone.blade : tone.dark;
+            const u = Math.round(base + reach * t * t);
+            ctx.fillRect(u, y - j - Math.abs(i - 2), t > 0.83 || !tall ? 1 : 2, 1);
+          }
+        }
+      });
+      motions.push(sway(ctx.canvas, 13, 28, tall ? 9 : 6, x * 0.014 + index * 0.37));
+    });
+  }
+
+  function illumination(layer, paint, motions) {
+    // A bank of cloud shade crosses only the land. Its front and tail are
+    // invisible when the loop changes direction beyond the edges of the cape.
+    const mask = document.createElement('div'),
+      shade = document.createElement('div');
+    mask.className = 'wind-shadow';
+    mask.append(shade);
+    layer.append(mask);
+    motions.push(
+      shade.animate(
+        [
+          { transform: 'translate(-31%, -5%)', opacity: 0 },
+          { transform: 'translate(-12%, -4%)', opacity: 1, offset: 0.23 },
+          { transform: 'translate(28%, 1%)', opacity: 1, offset: 0.68 },
+          { transform: 'translate(61%, 3%)', opacity: 0 },
+        ],
+        { duration: 24800, iterations: Infinity },
+      ),
+    );
+    // Sun through foliage. These narrow broken strokes follow the actual
+    // canopies and grassy ledges rather than falling across windows or roofs.
+    const strokes = [
+      [940, 427, 973, 397, 1009, 388, 1065, 372, 1029, 426, 998, 443, 959, 458],
+      [994, 595, 1011, 589, 1029, 581, 1062, 580, 1088, 584, 1007, 606],
+      [1213, 447, 1227, 445, 1256, 457, 1288, 469, 1323, 476, 1351, 482],
+      [1088, 671, 1117, 662, 1171, 669, 1211, 680, 1231, 694],
+      [53, 790, 79, 860, 102, 867, 171, 857, 204, 868],
+      [283, 897, 332, 904, 376, 906, 455, 918, 504, 930, 551, 936],
+    ];
+    strokes.forEach((line, index) => {
+      const xs = line.filter((_, i) => i % 2 === 0),
+        ys = line.filter((_, i) => i % 2);
+      const x = Math.min(...xs) - 16,
+        y = Math.min(...ys) - 12;
+      const ctx = patch(layer, x, y, Math.max(...xs) - x + 16, Math.max(...ys) - y + 14);
+      paint.push((_, tone) => {
+        ctx.clearRect(x, y, Math.max(...xs) - x + 16, Math.max(...ys) - y + 14);
+        ctx.fillStyle = tone.light;
+        ctx.globalAlpha = tone.strength;
+        xs.forEach((u, i) => {
+          const v = ys[i];
+          for (let j = 0; j < 8; j++) {
+            const px = u + ((i * 7 + j * 11) % 21) - 10;
+            const py = v + ((i * 9 + j * 7) % 15) - 7;
+            ctx.fillRect(px, py, 5 + ((i + j) % 4), 2);
+            ctx.fillRect(px + 2, py - 2, 3 + ((i + j) % 4), 2);
+          }
+        });
+      });
+      const amplitude = index < 4 ? 0.17 : 0.23;
+      motions.push(
+        ctx.canvas.animate(
+          [
+            { transform: 'translateX(-2%)', opacity: 0 },
+            { transform: 'translateX(-1%)', opacity: amplitude * 0.68 },
+            { transform: 'translateX(-1.3%)', opacity: amplitude * 0.32 },
+            { transform: 'translateX(.8%)', opacity: amplitude },
+            { transform: 'translateX(1.4%)', opacity: amplitude * 0.4 },
+            { transform: 'translateX(2.1%)', opacity: 0 },
+          ],
+          { duration: 5200 + index * 631, delay: -1700 * index, iterations: Infinity, easing: 'ease-in-out' },
+        ),
+      );
+    });
+  }
+
+  function build() {
+    const layer = document.createElement('div');
+    const motions = [],
+      paint = [];
+    branches.forEach(([x, y, angle, outline], i) => {
+      const [canvas, left, top] = cut(layer, paint, outline);
+      motions.push(sway(canvas, x - left, y - top, angle, x * 0.012 + i * 0.28));
+    });
+    wildGrass(layer, paint, motions);
+    illumination(layer, paint, motions);
+    wind.replaceChildren(layer);
+    return { layer, motions, paint, density };
+  }
+
+  let scene, pending;
+  function refresh() {
+    pending = 0;
+    const sky = document.documentElement.dataset.sky;
+    if (!site.motion() || document.hidden || site.top() || !Object.hasOwn(palette, sky)) return;
+    const image = coast.querySelector('.sky-' + sky);
+    if (!image?.naturalWidth) return;
+    if (!scene || scene.density !== density) {
+      scene?.motions.forEach((animation) => animation.cancel());
+      scene = build();
+    }
+    // Keep the same animation clocks through weather changes. Only the
+    // original cutouts and their local illumination need to be repainted.
+    const tone = palette[sky];
+    if (scene.layer.dataset.light !== sky) {
+      for (const draw of scene.paint) draw(image, tone);
+      for (const motion of scene.motions) motion.updatePlaybackRate?.(tone.strength);
+      scene.layer.dataset.light = sky;
+    }
+    wind.classList.add('wind-visible');
+  }
+
+  function scale() {
+    const ratio = window.devicePixelRatio || 1;
+    const enlarged = Math.min(coast.clientWidth / W, coast.clientHeight / H) * ratio;
+    const next = enlarged >= 1.36 ? 2 : 1;
+    if (next === density) return;
+    density = next;
+    coast.classList.toggle('coast-upscaled', density === 2);
+    update();
+  }
+  if (window.ResizeObserver) new ResizeObserver(scale).observe(coast);
+  window.addEventListener('resize', scale, { passive: true });
+
+  let stopped = false;
+  function update() {
+    const root = document.documentElement;
+    const pause = !site.motion() || document.hidden || !!site.top();
+    if (scene && pause !== stopped) {
+      for (const motion of scene.motions) pause ? motion.pause() : motion.play();
+    }
+    stopped = pause;
+    if (pause || !root.classList.contains('ready')) return;
+    const replace = !scene || scene.layer.dataset.light !== root.dataset.sky || scene.density !== density;
+    if (!replace) {
+      wind.classList.add('wind-visible');
+      return;
+    }
+    wind.classList.remove('wind-visible');
+    // Paint after the initial menu, and during the sky's crossfade. Fast
+    // changes coalesce into one short repaint using the most recent sky.
+    if (!pending) pending = setTimeout(refresh, scene ? 300 : 0);
+  }
+  const observer = new MutationObserver(update);
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-sky'] });
+  observer.observe(document.body, { childList: true });
+  coast.addEventListener('load', update, true);
+  document.addEventListener('visibilitychange', update);
+  reduce.addEventListener('change', update);
+  scale();
+  update();
+})();
+;
+/* game/trips.js */
+// A common passport for the original island save and independent excursions.
+// IDs remain stable even when a trip is moved in the travel guide.
+(() => {
+  'use strict';
+  const { t, config, motion, read, write } = site;
+  const places = {
+    harbor: ['风铃港', 'Bellport'],
+    grove: ['回声林', 'Echo Grove'],
+    ruins: ['潮汐遗迹', 'Tide Ruins'],
+    summit: ['星落峰', 'Starfall Peak'],
+    beacon: ['灯塔之心', 'Beacon Core'],
+    bay: ['月栖湾', 'Moonwake Bay'],
+    courier: ['风铃港邮局', 'Post Office'],
+    voyage: ['逐星海', 'Starwake Sea'],
+    fish: ['潮汐垂钓', 'Tide Fishing'],
+    sky: ['天色印记', 'Sky Stamps'],
+    radio: ['Claude FM', 'Claude FM'],
+    coast: ['群岛秘境', 'Hidden Shores'],
+    room: ['海边小屋', 'Seaside Cottage'],
+    stars: ['星落天文馆', 'Planetarium'],
+    orbit: ['深空观测站', 'Deep Space'],
+    cloud: ['浮空群岛', 'Sky Islands'],
+    snow: ['极北雪境', 'Polar Springs'],
+    train: ['海岸环线', 'Coast Express'],
+    reef: ['珊瑚水族馆', 'Reef Aquarium'],
+    forge: ['微缩机械工坊', 'Clockwork Lab'],
+    music: ['唱片收藏室', 'Record Room'],
+    arcade: ['像素街机厅', 'Pixel Arcade'],
+    neon: ['霓虹雨巷', 'Neon City'],
+    ascii: ['鲸歌夜海', 'Whalesong Sound'],
+    valley: ['夜谷', 'Night Vale'],
+    eclipse: ['日蚀台', 'Eclipse Dais'],
+    diorama: ['风铃港沙盘', 'Port Diorama'],
+    magic: ['星芒魔典', 'Star Grimoire'],
+  };
+  const chapters = [
+    [['风铃群岛', 'The Islands'], 'harbor grove ruins summit beacon coast courier sky diorama'],
+    [['海湾日常', 'Bay Life'], 'bay room voyage fish reef'],
+    [['风与星辰', 'Sky & Stars'], 'cloud snow train stars orbit'],
+    [['灯下时光', 'After Hours'], 'radio music neon arcade forge'],
+    [['夜海三部曲', 'Nightfall'], 'ascii valley eclipse magic'],
+  ];
+  const extras = {
+    coast: [
+      [
+        '桥下回声',
+        'Echo Under the Bridge',
+        '用风铃找到北桥的林鸟',
+        'Call the bird at the north bridge with the bell.',
+      ],
+      [
+        '沙上的月牙',
+        'Crescent in the Sand',
+        '用潮镜寻出月牙沙洲',
+        'Reveal the crescent sandbar with the lens.',
+      ],
+      ['云隙北星', 'North Through Clouds', '用星羽在山巅找到北星', 'Find the north star with the plume.'],
+    ],
+    room: [
+      ['掌心小屋', 'A House in Hand', '近观海边小屋', 'Take a closer look at the cottage.'],
+      ['晚霞入窗', 'Sunset through Glass', '近观落日下的小屋', 'View the cottage in sunset light.'],
+      [
+        '转角见海',
+        'Around the Corner',
+        '转动小屋看看海，或近看挂画',
+        'Turn the cottage or inspect the sail painting.',
+      ],
+    ],
+    stars: [
+      ['蓝星来信', 'Blue Marble', '在天文馆聚焦地球', 'Focus on Earth at the planetarium.'],
+      ['岩星手札', 'Rocky Worlds', '观察四颗岩石行星', 'Visit all four rocky planets.'],
+      ['八星图册', 'Planet Atlas', '观察太阳系八颗行星', 'Observe all eight planets.'],
+    ],
+    orbit: [
+      ['归航信标', 'Homing Beacon', '对准并调谐第一处信号', 'Tune in to the first signal.'],
+      ['脉冲回声', 'Pulsar Echo', '锁定第二处信号', 'Lock onto the second signal.'],
+      ['星海和弦', 'Cosmic Chord', '解读第三处信号', 'Decode the third signal.'],
+    ],
+    cloud: [
+      ['风邮戳', 'Wind Postmark', '乘飞艇穿过第一道金色风环', 'Fly through a golden wind ring.'],
+      ['云海罗盘', 'Cloud Compass', '点亮三座浮岛的信标', 'Light all three island beacons.'],
+      ['晴空信笺', 'Sky Letter', '点亮信标后回港投递', 'Carry the letter back to the skyport.'],
+    ],
+    snow: [
+      ['雪松别针', 'Pine Pin', '一趟滑雪穿过三面旗门', 'Ski through three gates in one run.'],
+      ['温泉石', 'Spring Stone', '到山脚的温泉歇一歇', 'Relax at the foot of the slope.'],
+      ['极光底片', 'Aurora Film', '在观测台对齐三颗星拍下极光', 'Align three stars and capture the aurora.'],
+    ],
+    train: [
+      ['海风车票', 'Sea Breeze Ticket', '首次为环线车票打孔', 'Punch your first ticket.'],
+      ['月台夜灯', 'Platform Lantern', '夜间打开车厢阅读灯', 'Turn on the reading light at night.'],
+      ['环线通票', 'Loop Pass', '集齐五站的车票孔印', 'Punch your ticket at all five stations.'],
+    ],
+    reef: [
+      ['开饭铃', 'Dinner Bell', '给鱼群投喂一次', 'Feed the school once.'],
+      ['掌心潮汐', 'Palm Tide', '触碰三条不同的鱼', 'Touch three different fish.'],
+      ['六色珊瑚海', 'Six-Color Reef', '让钓到的六种鱼在馆中相聚', 'Display six caught species together.'],
+    ],
+    forge: [
+      ['齿间合拍', 'Teeth in Time', '依次装好三只传动轮', 'Fit the three gears in sequence.'],
+      ['层层机关', 'Layers Revealed', '装配完成，拉开分层视图', 'Pull apart the assembled mechanism.'],
+      ['一圈潮声', 'A Turn of the Tide', '让输出轮走完一圈', 'Turn the output wheel one full cycle.'],
+    ],
+    music: [
+      ['第一声海风', 'First Spin', '在唱片室播放一首曲子', 'Play a record in the listening room.'],
+      ['口袋卡带', 'Pocket Mixtape', '收藏任意一首曲子', 'Save a favorite track.'],
+      ['三色回声', 'Three Tides', '在唱片室点播三首原创曲', 'Play the three island originals.'],
+    ],
+    neon: [
+      ['雨巷底片', 'Rainy Negative', '拍下雨巷街景', 'Snap a street photograph.'],
+      ['末班车票', 'Last Tram Ticket', '修复站牌，接通三段线路', 'Reconnect the three route segments.'],
+      ['夜市便当', 'Midnight Bento', '按客人点单组合便当', 'Fill the night market order.'],
+    ],
+    arcade: [
+      ['湾岸车神', 'Coast Driver', '赛车超过十二辆车', 'Pass twelve cars.'],
+      ['星光弹珠', 'Star Marble', '弹球击中十二块砖', 'Break twelve bricks.'],
+      ['青柠蛇', 'Lime Snake', '吃掉五颗果子', 'Eat five fruits.'],
+      ['仓库钥匙', 'Warehouse Key', '解开一幅推箱地图', 'Solve a warehouse puzzle.'],
+      ['霓虹节拍', 'Neon Beat', '节奏机命中十次', 'Hit ten beats.'],
+      ['月尘胶囊', 'Moon Dust', '收集八颗太空晶体', 'Collect eight crystals.'],
+      ['终端磁盘', 'Terminal Disk', '在复古电脑解开口令', 'Solve the terminal code.'],
+    ],
+    ascii: [
+      ['月盐', 'Moon Salt', '驾船拾齐三枚星屑', 'Collect three star fragments.'],
+      ['雾铃', 'Fog Bell', '按顺序触响三盏浮标', 'Ring three buoys in order.'],
+      ['鲸歌', 'Whale Song', '循着回声鸣笛唤鲸', 'Follow the echo and call the whale.'],
+      ['黑潮鳞', 'Undertow Scale', '循鲸而行，击退渊潮巨触', 'Follow the whale and beat the Undertow.'],
+      ['雾门钥匙', 'Mistgate Key', '穿过三处雾标，战胜沉钟水母', 'Pass the fog markers and defeat the Bell.'],
+    ],
+    valley: [
+      ['雾中灯', 'Mist Lantern', '沿星屑点亮夜谷古灯', 'Light the old lamp in the mist.'],
+      ['灰烬印', 'Ember Seal', '战胜守渊魔弥烬', 'Defeat the Emberwarden.'],
+      ['听潮咒', 'Tidesong', '在回音祭坛解开声纹', 'Solve the altar sound pattern.'],
+      ['回声之羽', 'Echo Feather', '让缄海交还被吞没的回声', 'Win back the echo from the Hushed Deep.'],
+    ],
+    eclipse: [
+      ['回声星图', 'Echo Atlas', '用回声之羽唤醒三座星阵', 'Awaken the three constellations.'],
+      ['长夜破晓', 'First Light', '击退蚀日鲸的暗影', 'Overcome the eclipse shadow.'],
+      [
+        '万星归港',
+        'A Sky Brought Home',
+        '选择归航星座，为港口亮灯',
+        'Choose a constellation and light the port.',
+      ],
+    ],
+    diorama: [
+      ['港湾全景', 'Port Panorama', '展开立体风铃港沙盘', 'Unfold the port diorama.'],
+      ['蓝调灯火', 'Blue Hour', '把沙盘的灯光调至星夜', 'Bring nightfall to the diorama.'],
+      ['探访地标', 'Harbor Tour', '在沙盘点选三处不同地标', 'Inspect three different landmarks.'],
+    ],
+    magic: [
+      ['初燃星火', 'First Spark', '赢得第一场魔法战斗', 'Win your first magical duel.'],
+      ['五芒魔典', 'Prism Grimoire', '战胜三种不同的魔物', 'Overcome three different creatures.'],
+      ['日蚀余辉', 'Eclipse Afterglow', '击败终章的日蚀魔物', 'Defeat the creature of the eclipse.'],
+    ],
+  };
+  const factories = new Map();
+  const awarded = new Set();
+  const cache = new Map();
+  const slot = 'souvenirs.v1';
+  const valid = (id) =>
+    typeof id === 'string' && /^[a-z]+-[1-9][0-9]?$/.test(id) && Object.hasOwn(places, id.split('-')[0]);
+  function refresh() {
+    const previous = read(slot, []);
+    if (Array.isArray(previous)) for (const id of previous) if (valid(id)) awarded.add(id);
+  }
+  refresh();
+  const has = (id) => awarded.has(id);
+  function items() {
+    refresh();
+    const all = IslandRelics.collect();
+    all.unshift({
+      id: 'harbor-13',
+      group: 'harbor',
+      title: t('初见风铃港', 'Welcome to Bellport'),
+      desc: t('风把第一张明信片，送到了你手上。', 'A first postcard, carried to you by the breeze.'),
+      unlocked: true,
+      motif: 'stamp',
+    });
+    for (const [group, lines] of Object.entries(extras)) {
+      lines.forEach(([zh, en, info, hint], i) =>
+        all.push({
+          group,
+          id: group + '-' + (i + 1),
+          title: t(zh, en),
+          desc: t(info, hint),
+        }),
+      );
+    }
+    return all.map((item, i) => {
+      const area = places[item.group] || places.harbor;
+      const chapter = chapters.find(([, names]) => names.split(' ').includes(item.group));
+      return {
+        ...item,
+        number: i + 1,
+        lang: config.lang,
+        category: t(...chapter[0]),
+        region: t(...area),
+        regionEn: area[1],
+        unlocked: !!item.unlocked || has(item.id),
+      };
+    });
+  }
+  let warned = false;
+  function persist(key, value) {
+    cache.set(key, value);
+    const ok = write(key, value);
+    if (!ok && !warned) {
+      warned = true;
+      site.toast(
+        t('存储空间不足，本次探索暂存在页面中。', 'Storage unavailable. Progress will last for this visit.'),
+      );
+    }
+    return ok;
+  }
+  function award(id) {
+    if (!valid(id) || has(id)) return false;
+    refresh();
+    if (has(id)) return false;
+    awarded.add(id);
+    const ok = persist(slot, [...awarded]);
+    const card = items().find((item) => item.id === id);
+    if (card && ok) {
+      const button = site.top()?.el.querySelector('.trip-collection');
+      if (button) button.classList.add('new-card');
+      const note = document.createElement('button');
+      note.className = 'souvenir-alert';
+      note.type = 'button';
+      const c = document.createElement('canvas');
+      c.setAttribute('aria-hidden', 'true');
+      IslandCardArt.icon(c, card);
+      const label = document.createElement('span');
+      label.textContent = t('新卡 · ', 'Card · ') + card.title;
+      note.append(c, label);
+      const host = site.top()?.el || document.body;
+      host.querySelector('.souvenir-alert')?.remove();
+      note.addEventListener('click', () => {
+        note.remove();
+        IslandAlbum.open(id);
+      });
+      host.append(note);
+      setTimeout(() => note.remove(), 2600);
+    }
+    return true;
+  }
+  function register(id, fn) {
+    if (!Object.hasOwn(places, id) || factories.has(id)) throw new Error('Unknown or duplicate trip ' + id);
+    factories.set(id, fn);
+  }
+  function button(text, fn, cls = '') {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = text;
+    b.className = cls;
+    b.onclick = fn;
+    return b;
+  }
+  function albumLink(d) {
+    const b = button(
+      '',
+      () => {
+        b.classList.remove('new-card');
+        IslandAlbum.open();
+      },
+      'trip-collection',
+    );
+    b.innerHTML = icon('book');
+    b.title = t('纪念卡册', 'Card album');
+    b.setAttribute('aria-label', b.title);
+    d.el.querySelector('.win-close').before(b);
+  }
+  const locks = { valley: 'ascii-5', eclipse: 'valley-4' };
+  function go(id) {
+    refresh();
+    if (locks[id] && !has(locks[id])) {
+      site.toast(
+        id === 'valley'
+          ? t('先从鲸歌夜海取得雾门钥匙。', 'Find the Mistgate Key in Whalesong Sound.')
+          : t('先从夜谷取回回声之羽。', 'Recover the Echo Feather in Night Vale.'),
+      );
+      return;
+    }
+    if (id === 'harbor') {
+      while (site.top()) site.top().close();
+      return;
+    }
+    if (id === 'play') return adventure.play();
+    if (['inn', 'sail', 'fish', 'atlas', 'courier'].includes(id)) return adventure[id]();
+    if (id === 'voyage') return adventure.sail();
+    if (id === 'radio') return site.radio();
+    if (id === 'room' || id === 'bay') return adventure.bay(id === 'room' ? 'cottage' : 'home');
+    if (id === 'album') return IslandAlbum.open();
+    const build = factories.get(id);
+    if (!build) return;
+    const d = site.open(t(...places[id]), id === 'music' ? 'music' : 'spark', 'trip trip-' + id);
+    albumLink(d);
+    const key = 'excursion.' + id + '.v1';
+    const jump = (next) => {
+      if (site.top() !== d) return;
+      if (next === 'fish' || next === 'album') return go(next);
+      if (!locks[next] || has(locks[next])) d.close();
+      go(next);
+    };
+    build({
+      d,
+      t,
+      motion,
+      award,
+      has,
+      go: jump,
+      read: (fallback) => (cache.has(key) ? cache.get(key) : read(key, fallback)),
+      write: (data) => persist(key, data),
+    });
+  }
+  const pages = [
+    [
+      ['远行', 'Travel'],
+      ['cloud', 'train', 'snow', 'reef', 'stars', 'orbit', 'forge', 'room'],
+    ],
+    [
+      ['不夜街', 'City lights'],
+      ['neon', 'arcade', 'music', 'radio'],
+    ],
+    [
+      ['夜海传说', 'Nightfall'],
+      ['ascii', 'valley', 'eclipse', 'magic'],
+    ],
+    [
+      ['港湾', 'Port'],
+      ['diorama', 'bay', 'fish', 'voyage'],
+    ],
+  ];
+  const descriptions = {
+    diorama: ['三维沙盘 · 漫游', 'Explore in 3D'],
+    bay: ['耕种 · 赴灯会', 'Restore the town'],
+    fish: ['垂钓 · 收集鱼谱', 'Cast a line'],
+    voyage: ['扬帆 · 追星', 'Sail for the stars'],
+    cloud: ['穿风环 · 点亮信标', 'Fly the airship'],
+    train: ['五站风景 · 车票打孔', 'Punch a ticket'],
+    snow: ['滑雪 · 追极光', 'Ski the aurora'],
+    reef: ['观鱼 · 喂食', 'Feed the shoal'],
+    stars: ['环游八颗行星', 'Visit eight planets'],
+    orbit: ['调谐星际信号', 'Decode signals'],
+    forge: ['装配 · 拆解齿轮', 'Build a gear train'],
+    room: ['布置 · 立体观察', 'Decorate in 3D'],
+    neon: ['夜市 · 雨中摄影', 'Explore the night market'],
+    arcade: ['七台复古游戏机', 'Seven retro games'],
+    music: ['放唱片 · 私人导入', 'Spin your records'],
+    radio: ['录音室 · 字符码头', 'Studio & ASCII pier'],
+    magic: ['魔物图鉴 · 试咏', 'Bestiary & spells'],
+    ascii: ['第一章 · 黑潮与鲸歌', 'I · Into the mist'],
+    valley: ['第二章 · 古神的低语', 'II · A silent god'],
+    eclipse: ['终章 · 万星归港', 'III · Home by starlight'],
+  };
+  function open(start = 0) {
+    const d = site.open(t('群岛旅行手册', 'Island travel guide'), 'map', 'trip-guide');
+    const tabs = document.createElement('div'),
+      grid = document.createElement('div');
+    const summary = document.createElement('div'),
+      nav = document.createElement('div');
+    tabs.className = 'guide-tabs';
+    grid.className = 'guide-grid';
+    nav.className = 'guide-nav';
+    summary.className = 'guide-synopsis';
+    let selected = start;
+    const stamps = new Map();
+    function sync() {
+      const cards = items();
+      profiles.textContent = IslandProfiles.name();
+      for (const [id, { stamp, tile }] of stamps) {
+        const local = cards.filter((c) => c.group === id);
+        const score = local.filter((c) => c.unlocked).length;
+        const locked = !!locks[id] && !has(locks[id]);
+        stamp.textContent = locked ? t('未解锁', 'Locked') : score + ' / ' + local.length;
+        tile.classList.toggle('guide-locked', locked);
+        tile.classList.toggle('guide-complete', !locked && score === local.length);
+      }
+      book.textContent =
+        t('纪念卡册 ', 'Cards ') + cards.filter((c) => c.unlocked).length + '/' + cards.length;
+    }
+    function page(i) {
+      selected = i;
+      Array.from(tabs.children).forEach((b, j) => b.setAttribute('aria-pressed', i === j));
+      stamps.clear();
+      grid.replaceChildren();
+      grid.dataset.chapter = i;
+      summary.hidden = i !== 2;
+      summary.textContent = t(
+        '远海来了一封空白的信。循着鲸歌，找回黑潮吞下的回声。',
+        'A blank letter washes ashore. Follow the whales to recover the stolen echo.',
+      );
+      for (const id of pages[i][1]) {
+        const tile = button('', () => go(id), 'guide-tile');
+        tile.dataset.trip = id;
+        const art = document.createElement('canvas');
+        art.setAttribute('aria-hidden', 'true');
+        IslandCardArt.landscape(art, id);
+        const heading = document.createElement('strong'),
+          desc = document.createElement('span');
+        const stamp = document.createElement('small');
+        heading.textContent = t(...places[id]);
+        desc.textContent = t(...descriptions[id]);
+        tile.append(art, stamp, heading, desc);
+        grid.append(tile);
+        stamps.set(id, { stamp, tile });
+      }
+      sync();
+      grid.scrollTop = 0;
+    }
+    pages.forEach(([name], i) => {
+      const b = button(t(...name), () => page(i));
+      b.dataset.chapter = i;
+      tabs.append(b);
+    });
+    const book = button('', () => IslandAlbum.open(), 'mini gold');
+    const profiles = button('', () => IslandProfiles.open(), 'mini');
+    profiles.title = t('切换玩家', 'Switch player');
+    nav.append(profiles, book);
+    d.body.append(tabs, summary, grid, nav);
+    page(selected);
+    d.resume = sync;
+  }
+  window.IslandTrips = { register, open, go, items, award, has, albumLink };
+  // Only open curated destinations. Deep links never start media or mark an episode complete.
+  function arrive() {
+    if (site.top()) return;
+    const id = location.hash.slice(1);
+    if (id === 'trips') open();
+    else if (id === 'nightfall') open(2);
+    else if (id === 'profiles') IslandProfiles.open();
+    else if (id === 'album' || factories.has(id)) {
+      if (locks[id] && !has(locks[id])) open(2);
+      else go(id);
+    }
+  }
+  window.addEventListener('hashchange', arrive);
+  window.addEventListener('DOMContentLoaded', arrive, { once: true });
+  document.addEventListener('keydown', (e) => {
+    if (
+      site.top() ||
+      e.altKey ||
+      e.ctrlKey ||
+      e.metaKey ||
+      e.repeat ||
+      e.isComposing ||
+      e.defaultPrevented ||
+      document.querySelector('.island-page.postcard')
+    )
+      return;
+    const action = { t: open, i: () => IslandAlbum.open(), l: () => go('music') }[e.key.toLowerCase()];
+    if (action) {
+      e.preventDefault();
+      action();
+    }
+  });
+})();
+;
+/* game/card-art.js */
+// Quetzal's island postcards. The landscape, postage seal and lettering
+// occupy separate pixel grids so even small print stays legible on export.
+(() => {
+  'use strict';
+
+  const ink = '#142540',
+    paper = '#fff3cf',
+    ivory = '#fffeec',
+    gilt = '#ffcf62';
+  const { sin, cos, PI, round, floor, abs, sqrt, max, min } = Math;
+  const tau = PI * 2;
+  const domain = 'quetzal-china.github.io';
+  const profiles = {
+    // Place, English label, sky and water palette, ink, collectible.
+    diorama: ['风铃港沙盘', 'Port Diorama', 'day', '#14608a', 'tower'],
+    harbor: ['风铃港', 'Bellport', 'day', '#14608a', 'boat'],
+    grove: ['回声林', 'Echo Grove', 'grove', '#126450', 'bell'],
+    ruins: ['潮汐遗迹', 'Tidal Ruins', 'jade', '#036366', 'lens'],
+    summit: ['星落峰', 'Starfall Peak', 'dawn', '#614a95', 'feather'],
+    beacon: ['灯塔之心', 'Beacon Core', 'night', '#3b4b94', 'lamp'],
+    bay: ['月栖湾', 'Moonwake Bay', 'sunset', '#963954', 'shell'],
+    voyage: ['逐星海', 'Starwake Sea', 'dusk', '#265d94', 'star'],
+    fish: ['潮汐垂钓', 'Tide Fishing', 'jade', '#065c75', 'fish'],
+    sky: ['天色印记', 'Sky Stamps', 'dawn', '#904c74', 'sun'],
+    radio: ['海岛电台', 'Island Radio', 'sunset', '#813e42', 'radio'],
+    courier: ['群岛邮局', 'Island Post', 'day', '#a14637', 'mail'],
+    coast: ['晴空海岸', 'Sunny Coast', 'day', '#167370', 'flower'],
+    room: ['海边小屋', 'Seaside Room', 'day', '#925231', 'key'],
+    stars: ['星空', 'Starlight', 'night', '#583991', 'star'],
+    orbit: ['环星轨道', 'Orbit', 'cosmos', '#673789', 'planet'],
+    cloud: ['云海', 'Cloud Sea', 'day', '#256aa2', 'cloud'],
+    snow: ['雪境', 'Snowfall', 'snow', '#325895', 'snow'],
+    arcade: ['街机厅', 'Arcade', 'neon', '#893566', 'game'],
+    neon: ['霓虹', 'Neon', 'neon', '#863366', 'disc'],
+    ascii: ['字符夜海', 'Whalesong Sound', 'matrix', '#005d72', 'whale'],
+    valley: ['夜谷', 'Night Valley', 'night', '#423677', 'star'],
+    eclipse: ['日蚀台', 'Eclipse Dais', 'cosmos', '#81294a', 'eclipse'],
+    magic: ['魔法战斗', 'Star Magic', 'night', '#452084', 'spellbook'],
+    train: ['海岸列车', 'Coast Express', 'sunset', '#89374b', 'ticket'],
+    reef: ['珊瑚礁', 'Coral Reef', 'jade', '#105b80', 'coral'],
+    music: ['海岸乐章', 'Sea Songs', 'dusk', '#683b80', 'note'],
+    forge: ['工坊', 'Workshop', 'forge', '#903734', 'gem'],
+    islands: ['群岛', 'The Islands', 'day', '#185580', 'compass'],
+  };
+  const palettes = {
+    // Sky zenith / middle / horizon, water at horizon / shore, mountain / earth.
+    day: ['#1765c6', '#43c8f1', '#ffefa1', '#1474c7', '#20cbbf', '#547eae', '#175685'],
+    jade: ['#036fa7', '#52e4d4', '#fff7bc', '#1689ad', '#1cd9b0', '#3c94a9', '#1d667c'],
+    grove: ['#036783', '#5fc897', '#fffaa0', '#62bda2', '#126685', '#4baf81', '#147c60'],
+    dawn: ['#6353b9', '#ef91bf', '#ffe69b', '#9e76b3', '#2b66ae', '#a876aa', '#674c90'],
+    sunset: ['#442a89', '#f36784', '#ffd86c', '#f88a56', '#3e397a', '#b95772', '#713963'],
+    dusk: ['#142b85', '#8054bd', '#ffb387', '#f08487', '#143e79', '#774f97', '#3d377d'],
+    night: ['#050f43', '#263a96', '#e888a3', '#166ac2', '#141c5c', '#414b9b', '#132264'],
+    snow: ['#274592', '#74bcea', '#ffe4be', '#63a8db', '#3666a1', '#6389ba', '#315088'],
+    cosmos: ['#140835', '#592386', '#e773aa', '#60317a', '#280f52', '#9447a9', '#442563'],
+    neon: ['#15083a', '#7f168e', '#ff8b61', '#ab297e', '#2e1458', '#8a328d', '#42155c'],
+    matrix: ['#041c2d', '#07504d', '#91f982', '#107356', '#002733', '#008b70', '#01575b'],
+    forge: ['#241539', '#983157', '#ff993a', '#f36527', '#581b37', '#963850', '#4a203e'],
+  };
+  const locationFor = (item) => (Object.hasOwn(profiles, item.group) ? item.group : 'islands');
+  function groupName(group, lang) {
+    return Object.hasOwn(profiles, group) ? profiles[group][lang === 'en' ? 1 : 0] : '';
+  }
+  function hash(str) {
+    let n = 0x31be92d;
+    for (const c of str) n = Math.imul(n ^ c.codePointAt(0), 16777619);
+    return n >>> 0;
+  }
+  function grid(width, height) {
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const g = canvas.getContext('2d', { willReadFrequently: width === 24 });
+    g.imageSmoothingEnabled = false;
+    function box(c, x, y, w = 1, h = 1) {
+      g.fillStyle = c;
+      g.fillRect(round(x), round(y), round(w), round(h));
+    }
+    function line(c, x, y, u, v, w = 1) {
+      const n = max(1, Math.ceil(max(abs(x - u), abs(y - v))));
+      for (let j = 0; j <= n; j++) box(c, x + ((u - x) * j) / n, y + ((v - y) * j) / n, w, w);
+    }
+    function oval(c, x, y, r, s = r) {
+      s = max(0, round(s));
+      for (let i = -s; i <= s; i++) {
+        const half = round(r * sqrt(1 - (i * i) / (s + 0.16) ** 2));
+        box(c, x - half, y + i, 2 * half + 1);
+      }
+    }
+    function shape(c, points) {
+      const ys = points.map((pt) => pt[1]);
+      for (let y = round(min(...ys)); y < max(...ys); y++) {
+        const hits = [];
+        for (let i = 0; i < points.length; i++) {
+          const [x1, y1] = points[i],
+            [x2, y2] = points[(i + 1) % points.length];
+          if (y1 > y !== y2 > y) hits.push(x1 + ((x2 - x1) * (y - y1)) / (y2 - y1));
+        }
+        hits.sort((a, b) => a - b);
+        for (let i = 0; i < hits.length; i += 2)
+          box(c, round(hits[i]), y, max(1, round(hits[i + 1]) - round(hits[i]) + 1));
+      }
+    }
+    function wash(colors, y, stop) {
+      const fill = g.createLinearGradient(0, y, 0, stop);
+      colors.forEach((color, i) => fill.addColorStop(i / (colors.length - 1), color));
+      box(fill, 0, y, width, stop - y);
+    }
+    function glow(c, x, y, r) {
+      const fill = g.createRadialGradient(x, y, 0, x, y, r);
+      fill.addColorStop(0, c + 'ed');
+      fill.addColorStop(0.38, c + '52');
+      fill.addColorStop(1, c + '00');
+      box(fill, x - r, y - r, 2 * r + 1, 2 * r + 1);
+    }
+    function spark(c, x, y, r = 2) {
+      box(c, x - r, y, r * 2 + 1);
+      box(c, x, y - r - 1, 1, r * 2 + 3);
+      if (r > 2) box(c, x - 1, y - 1, 3, 3);
+      box(ivory, x, y);
+    }
+    return { canvas, g, box, line, oval, shape, wash, glow, spark };
+  }
+
+  // The four night maps share a little character press. At 6 by 8 pixels
+  // per cell every +, # and slash survives the exact 2× zoom on the print.
+  const matrices = {
+    '.': [0, 0, 0, 0, 0, 4, 4],
+    ':': [0, 4, 4, 0, 0, 4, 4],
+    ',': [0, 0, 0, 0, 0, 4, 8],
+    '-': [0, 0, 0, 31, 0, 0, 0],
+    '=': [0, 0, 31, 0, 31, 0, 0],
+    '~': [0, 0, 9, 22, 0, 0, 0],
+    _: [0, 0, 0, 0, 0, 0, 31],
+    '+': [0, 4, 4, 31, 4, 4, 0],
+    '*': [4, 21, 14, 31, 14, 21, 4],
+    x: [0, 0, 17, 10, 4, 10, 17],
+    X: [17, 17, 10, 4, 10, 17, 17],
+    '#': [10, 31, 10, 10, 31, 10, 0],
+    '%': [17, 17, 2, 4, 8, 17, 17],
+    '@': [14, 17, 23, 21, 23, 16, 15],
+    o: [0, 0, 14, 17, 17, 14, 0],
+    O: [14, 17, 17, 17, 17, 17, 14],
+    '|': [4, 4, 4, 4, 4, 4, 4],
+    '/': [1, 1, 2, 4, 8, 16, 16],
+    '\\': [16, 16, 8, 4, 2, 1, 1],
+    '^': [4, 10, 17, 0, 0, 0, 0],
+    '[': [14, 8, 8, 8, 8, 8, 14],
+    ']': [14, 2, 2, 2, 2, 2, 14],
+    '<': [0, 2, 4, 8, 4, 2, 0],
+    '>': [0, 8, 4, 2, 4, 8, 0],
+    V: [17, 17, 17, 17, 17, 10, 4],
+    A: [4, 10, 17, 17, 31, 17, 17],
+    '!': [4, 4, 4, 4, 4, 0, 4],
+    M: [17, 27, 21, 17, 17, 17, 17],
+  };
+
+  function nightPrint(place, seed, variant) {
+    const { canvas, box, wash, glow } = grid(396, 300);
+    const sea = ['#0d1b41', '#164576', '#1782ab', '#39cbdc', '#8efefa', '#fffecc'];
+    const mist = ['#191944', '#373372', '#6d6bca', '#ae95ff', '#e7c3ff', '#fffaeb'];
+    const dawn = ['#361739', '#72233e', '#cb4053', '#ff7750', '#ffcb6b', '#ffffc2'];
+    const magic = ['#2b1548', '#612784', '#a153be', '#e677fd', '#ffa8d4', '#fff7d2'];
+    const palette = { ascii: sea, valley: mist, eclipse: dawn, magic }[place];
+    const rand = (n) => floor(((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296) * n);
+    const width = 66,
+      height = 37;
+    const cells = new Array(width * height);
+    function put(x, y, symbol, inks = palette, level = 4) {
+      x = round(x);
+      y = round(y);
+      if (x < 0 || y < 0 || x >= width || y >= height) return;
+      cells[x + y * width] = symbol === ' ' ? null : [symbol, inks[min(5, max(0, round(level)))]];
+    }
+    const string = (x, y, s, inks, tone) => {
+      for (let i = 0; i < s.length; i++) put(x + i, y, s[i], inks, tone);
+    };
+    function star(x, y, inks = palette, size = 1) {
+      for (let i = 1; i <= size; i++) {
+        put(x - i, y, '-', inks, 5 - i);
+        put(x + i, y, '-', inks, 5 - i);
+        put(x, y - i, '|', inks, 5 - i);
+        put(x, y + i, '|', inks, 5 - i);
+      }
+      put(x, y, '*', inks, 5);
+    }
+    function stroke(x, y, u, v, char, inks, tone) {
+      const steps = max(1, Math.ceil(max(abs(x - u), abs(y - v))));
+      for (let i = 0; i <= steps; i++)
+        put(x + ((u - x) * i) / steps, y + ((v - y) * i) / steps, char, inks, tone);
+    }
+    function shine(x, y, inks, r) {
+      glow(inks[2], x * 6 + 3, y * 8 + 4, r);
+    }
+    function sliver(x, y, r, inks, eclipse = false) {
+      shine(x, y, inks, r * 13);
+      for (let j = -r - 2; j <= r + 2; j++)
+        for (let i = -r - 2; i <= r + 2; i++) {
+          const d = Math.hypot(i, j * 1.33);
+          if (d > r + 1.25) continue;
+          if (d > r) put(x + i, y + j, '*', inks, 3 + rand(3));
+          else if (eclipse && d < r - 1.35) {
+            put(x + i, y + j, ' ');
+            box('#08061a', (x + i) * 6, (y + j) * 8 + 1, 6, 8);
+          } else put(x + i, y + j, rand(4) === 0 ? '@' : '#', inks, 4 + rand(2));
+        }
+    }
+    // The night sea, violet ravine, eclipse and star duel each have
+    // their own horizon. Only the ink behind the letters is continuous.
+    wash(['#030816', palette[0], '#060318'], 0, 300);
+    for (let i = 0; i < 320; i++) {
+      const x = rand(width),
+        y = rand(30);
+      if (i % 61 === 0) star(x, y);
+      else put(x, y, ['.', '.', ':', '+'][rand(4)], palette, 1 + rand(4));
+    }
+    function mountains(y, inks) {
+      for (let x = 0; x < width; x++) {
+        const top = round(y - 1.5 * cos(x * 0.43) - 2 * sin(x * 0.2) - abs(x - 33) * 0.12) - rand(2);
+        for (let j = top; j <= y; j++) put(x, j, j === top ? '^' : 'x%#:'[rand(4)], inks, j === top ? 3 : 1);
+      }
+    }
+    function tide(start, xLight, inks) {
+      for (let y = start; y < height; y++)
+        for (let x = 0; x < width; x++) {
+          const d = abs(x - xLight),
+            light = d < rand(7) + (y - start) * 0.42;
+          const symbol = light ? '~-===*'[rand(6)] : ' .,~-='[rand(6)];
+          put(x, y, symbol, light ? inks : sea, light ? 3 + rand(3) : rand(3));
+        }
+    }
+    if (place === 'ascii') {
+      sliver(21, 9, 7, sea);
+      mountains(21, sea);
+      tide(22, 20, sea);
+      // The lamp, distant harbor lights and the whale surfacing.
+      const tower = [
+        '    +    ',
+        '   /^\\   ',
+        '  /===\\  ',
+        '  [*O*]  ',
+        ' =|###|= ',
+        '  |x%x|  ',
+        '  |x.x|  ',
+        ' /#xxx#\\ ',
+      ];
+      tower.forEach((s, j) => string(47, 8 + j, s, sea, 3 + rand(2)));
+      shine(51, 11, dawn, 22);
+      string(50, 11, '***', dawn, 5);
+      for (let i = 0; i < 21; i++) put(44 + rand(21), 17 + rand(4), 'o', dawn, 3 + rand(3));
+      // A bright arched back, forked tail and one golden eye.
+      const whale = [
+        '         ___==~~~~~==___',
+        '     _=##XXXX######XXXX##=_',
+        '   /##XX%xxxxxxxxxxxxx%XX##\\       ___  ___',
+        '  /#X%xx:::.........::::x%X#\\      \\#%\\/%#/',
+        ' |#Xx: O    ..........   .:x%\\      \\#%%#/',
+        ' \\Xx:..  ..___..    ..   .:XX#====##XX#/',
+        '  \\________\\##\\_____________~========~/',
+        '    ~=xxxxx=\\XX\\===xxxx====~~',
+        '       ~=====\\%#\\===~~',
+        '              \\_V',
+      ];
+      whale.forEach((row, j) => {
+        const start = row.search(/[^ ]/);
+        for (let u = start; u < row.length; u++) {
+          const ch = row[u];
+          const level =
+            ch === 'X' || ch === 'x' ? 2 : ch === '.' || ch === ':' ? 1 : ch === '%' ? 3 : ch === '#' ? 4 : 5;
+          put(8 + u, 14 + j, ch, ch === 'O' ? dawn : sea, level);
+        }
+      });
+      string(25, 13, '// \\\\', sea, 3);
+      string(24, 12, '~  |  ~', sea, 3);
+      star(34 + variant, 23, sea);
+      for (let j = 0; j < 25; j++) put(7 + rand(40), 24 + rand(3), '~', sea, 3 + rand(3));
+    } else if (place === 'valley') {
+      sliver(31, 8, 6, mist);
+      mountains(23, mist);
+      for (let x = 0; x < 66; x++) {
+        const y = round(33 - 0.8 * abs(x - 32) - 2 * sin(x * 0.72));
+        for (let i = y; i < 37; i++) put(x, i, i === y ? '^' : '#%x.'[rand(4)], mist, i === y ? 3 : rand(2));
+      }
+      for (let i = 0; i < 3; i++) {
+        const cx = [10, 33, 55][i],
+          cy = [21, 17, 22][i];
+        shine(cx, cy - 3, sea, 24);
+        for (let j = 0; j < 8; j++) {
+          const w = 7 - j;
+          for (let u = -w; u <= w; u++)
+            put(cx + u, cy + j, j === 0 ? '=' : 'x%#'[rand(3)], mist, j === 0 ? 5 : 2 + rand(2));
+        }
+        put(cx - 5, cy - 2, '|', mist, 3);
+        put(cx + 5, cy - 2, '|', mist, 3);
+        star(cx, cy - 4, i === 1 ? dawn : sea, 2);
+      }
+      for (let i = 0; i < 2; i++) {
+        const start = i === 0 ? 13 : 37;
+        for (let dx = 0; dx < 16; dx++) {
+          const h = (i === 0 ? 21 : 17) + ((i === 0 ? -4 : 5) * dx) / 15 + sin((PI * dx) / 15) * 3;
+          put(start + dx, h, '=', dawn, 4);
+          put(start + dx, h - 2, '~', mist, 3);
+          if (dx % 4 === 0) put(start + dx, h - 1, '|', mist, 5);
+        }
+      }
+      // A waterfall from the hanging temple.
+      for (let x = 29; x <= 36; x++)
+        for (let j = 22; j < 37; j++) {
+          put(x, j, rand(3) ? '|' : ':', sea, 1 + rand(4));
+        }
+      for (let i = 0; i < 8; i++) star(rand(66), 22 + rand(11), dawn);
+    } else if (place === 'eclipse') {
+      // Ember corona with a cool star shrine in the center.
+      for (let i = 0; i < 70; i++) {
+        const angle = (tau * i) / 70,
+          r = 13 + rand(8);
+        stroke(
+          33 + cos(angle) * 11,
+          11 + sin(angle) * 8,
+          33 + cos(angle) * r,
+          11 + sin(angle) * r * 0.75,
+          '=~*:'[rand(4)],
+          dawn,
+          1 + rand(3),
+        );
+      }
+      sliver(33, 11, 10, dawn, true);
+      star(41, 6, dawn, 2);
+      mountains(24, magic);
+      tide(25, 33, dawn);
+      for (const x of [13, 21, 45, 53]) {
+        const h = x === 13 || x === 53 ? 10 : 7;
+        for (let j = 0; j < h; j++) string(x - 1, 24 - j, '|#|', mist, 3);
+        string(x - 2, 24 - h, '[===]', dawn, 4);
+        star(x, 21 - h, magic);
+      }
+      for (let j = 0; j < 12; j++) {
+        const w = 4 + j;
+        string(33 - w, 22 + j, '[' + '='.repeat(w * 2 - 1) + ']', mist, 2 + (j % 2));
+        put(33, 22 + j, j % 2 ? '*' : '+', dawn, 4);
+      }
+      star(33, 19, sea, 2);
+    } else {
+      // Radiating wheel of spells and a pair of rising waves.
+      shine(33, 14, magic, 116);
+      const side = variant % 2 === 0 ? sea : dawn;
+      for (const r of [8, 13, 15, 19])
+        for (let i = 0; i < 128; i++) {
+          const angle = (i * tau) / 128;
+          put(
+            33 + cos(angle) * r,
+            14 + sin(angle) * r * 0.75,
+            r === 15 ? '#' : r === 13 ? 'o' : i % 2 ? '.' : '+',
+            r === 19 ? magic : side,
+            3 + rand(3),
+          );
+        }
+      for (let i = 0; i < 6; i++) {
+        const a = (tau * i) / 6 - PI / 2,
+          b = a + tau / 3;
+        const x = 33 + cos(a) * 13,
+          y = 14 + sin(a) * 9.75;
+        stroke(x, y, 33 + cos(b) * 13, 14 + sin(b) * 9.75, '+', magic, 4);
+        star(x, y, dawn, 1);
+      }
+      for (let y = 0; y < 7; y++)
+        string(
+          30,
+          11 + y,
+          ['   ^   ', '  /#\\  ', ' /@@@\\ ', '<@***@>', ' \\@@@/ ', '  \\#/  ', '   V   '][y],
+          dawn,
+          5,
+        );
+      for (const dir of [-1, 1]) {
+        const spell = dir === 1 ? dawn : sea;
+        for (let i = 0; i < 25; i++) {
+          const x = 33 + dir * (9 + i),
+            y = 20 + sin(i * 0.21) * 6;
+          for (let j = 0; j < 4; j++) put(x, y + rand(5), '#~*x'[rand(4)], spell, 2 + j);
+        }
+        star(33 + dir * 13, 23, spell, 2);
+        for (let i = 0; i < 18; i++) {
+          const y = round(29 - 2 * sin(i / 6));
+          for (let j = 0; j < 4; j++) put(33 + dir * i, y + j, j === 0 ? '=' : '~', j === 3 ? dawn : mist, 4);
+        }
+      }
+    }
+    // A small amount of the local ink fills each glyph's footprint. It
+    // keeps silhouettes visible when the handbook uses half-size thumbnails.
+    cells.forEach((cell, i) => {
+      if (!cell) return;
+      const [ch, c] = cell;
+      const dots = matrices[ch],
+        x = (i % width) * 6,
+        y = floor(i / width) * 8 + 1;
+      if (!dots) return;
+      box(c + '2a', x, y, 6, 8);
+      dots.forEach((mask, j) => {
+        for (let u = 0; u < 5; u++) if (mask & (16 >> u)) box(c, x + u, y + j);
+      });
+    });
+    return canvas;
+  }
+
+  // A landscape has no clock or personal metadata. The card identity only
+  // controls fixed variations in light, foliage, waves and distant settlements.
+  function scene(place, seed, item) {
+    if (['ascii', 'valley', 'eclipse', 'magic'].includes(place))
+      return nightPrint(place, seed, edition(item));
+    const { canvas, g, box, line, oval, shape, wash, glow, spark } = grid(198, 150);
+    const rand = (n) => floor(((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296) * n);
+    const pick = (xs) => xs[rand(xs.length)];
+    const v = edition(item);
+    const climate = {
+      diorama: ['sunset', 'night', 'day'],
+      harbor: ['day', 'sunset', 'night'],
+      grove: ['grove', 'sunset', 'night'],
+      ruins: ['jade', 'dawn', 'night'],
+      beacon: ['night', 'sunset', 'dusk'],
+      bay: ['sunset', 'dusk', 'night'],
+      coast: ['day', 'dawn', 'night'],
+      train: ['sunset', 'day', 'night'],
+      sky: ['day', 'sunset', 'night'],
+      room: ['day', 'sunset', 'dusk'],
+      cloud: ['day', 'dawn', 'jade'],
+      voyage: ['dusk', 'day', 'night'],
+      fish: ['jade', 'sunset', 'day'],
+      snow: ['snow', 'sunset', 'night'],
+      radio: ['sunset', 'night', 'dusk'],
+      music: ['dusk', 'night', 'sunset'],
+      stars: ['night', 'dusk', 'night'],
+      orbit: ['cosmos', 'dusk', 'neon'],
+    };
+    const type = climate[place]?.[v] || profiles[place][2],
+      [a, b, c, sea, shore, hills, rock] = palettes[type];
+    const evening = ['night', 'cosmos', 'neon', 'dusk', 'forge', 'matrix'].includes(type);
+    const warm = ['sunset', 'dawn', 'dusk', 'forge'].includes(type);
+    const cloudTop = warm ? '#ffefab' : evening ? '#aaaeff' : '#ffffff';
+    const cloudMid = warm ? '#ffad86' : evening ? '#5655a3' : '#c9f6ff';
+    const cloudBase = warm ? '#ce6491' : evening ? '#303c84' : '#609cdb';
+    const sunX = ['train', 'radio', 'voyage', 'music'].includes(place) ? 144 : 48 + rand(18);
+    const sunY = evening ? 31 : 55;
+    const seaY = 91;
+
+    function cloud(x, y, r) {
+      const shapes = [];
+      for (let i = 0; i < 12; i++) {
+        const dx = rand(2 * r) - r;
+        const size = round((r * 0.26 + rand(5)) * (1 - abs(dx / r) * 0.78)) + 2;
+        shapes.push([x + dx, y - size - rand(5), size]);
+      }
+      oval(cloudBase, x, y - 3, r + 6, 4);
+      for (const [u, v, s] of shapes) oval(cloudMid, u, v, s + 1, s);
+      for (const [u, v, s] of shapes) oval(cloudTop, u - 2, v - 2, s, s - 1);
+      for (let i = 0; i < r; i++) {
+        const u = x - r + rand(r * 2),
+          v = y - 7 + rand(6);
+        oval(cloudMid, u, v, 4, 2);
+        box(cloudTop, u - 2, v - 2, 3);
+      }
+      for (let i = 0; i < r / 2; i++) box(cloudTop, x - r + rand(r * 2), y - 1 + rand(5), 1 + rand(8));
+    }
+
+    function stars(n) {
+      for (let i = 0; i < n; i++) {
+        const x = rand(198),
+          y = rand(82);
+        if (rand(27) === 0) spark('#a7e9ff', x, y, 1);
+        else box(pick([ivory, '#ffffff8c', '#ffd1a9', '#76c9f3']), x, y);
+      }
+    }
+    function heavens() {
+      wash([a, b, c], 0, seaY + 1);
+      if (evening) stars(182);
+      if (!['cosmos', 'neon', 'matrix'].includes(type)) {
+        glow(evening ? '#9dd9ff' : '#ffea8e', sunX, sunY, 46);
+        oval('#ffefb0', sunX, sunY, 15);
+        oval(ivory, sunX - 1, sunY - 1, 13);
+      }
+      if (!['cosmos', 'neon', 'matrix'].includes(type)) {
+        for (const [x, y, r] of [
+          [14, 39, 23],
+          [172, 35, 28],
+          [117, 66, 16],
+          [36, 79, 12],
+          [180, 76, 27],
+        ])
+          cloud(x + rand(16) - 8, y + rand(7), r);
+        for (let i = 0; i < 35; i++) box('#fff5b774', rand(198), 40 + rand(50), rand(13) + 1);
+      }
+    }
+    function ridge(color, start, base, amplitude, off) {
+      for (let x = 0; x < 198; x++) {
+        const y =
+          round(
+            start +
+              amplitude * (0.45 * sin(x * 0.064 + off) + 0.27 * sin(x * 0.147) + 0.12 * sin(x * 0.264 + off)),
+          ) + rand(2);
+        box(color, x, y, 1, base - y);
+      }
+    }
+    function ocean() {
+      ridge(hills, 82, seaY, 11, 1);
+      ridge(rock, 90, seaY, 8, 2.5);
+      for (let x = 0; x < 198; x += 3) {
+        const h = round(1.5 + sin(x * 0.05) * 2 + rand(3));
+        if (h >= 3 && x % 8 !== 0) {
+          box(warm ? '#ffd780' : evening ? '#cdc3ff' : ivory, x, seaY - h, 2, h);
+          box(evening ? gilt : '#db7556', x, seaY - h, 2);
+        }
+      }
+      wash([sea, shore], seaY, 150);
+      box('#fff9d08a', 0, seaY, 198);
+      for (let i = 0; i < 465; i++) {
+        const x = rand(198),
+          y = seaY + rand(59),
+          w = 1 + rand(5);
+        box(pick(['#f8ffff61', '#060e541f', '#ffcea344', '#001a4736']), x, y, w);
+      }
+      for (let i = 0; i < 113; i++) {
+        const y = rand(55),
+          w = 4 + floor(y * 0.27);
+        box(pick([ivory, gilt, '#ffd475c2', '#ffefae75']), sunX - w + rand(2 * w), seaY + y, 1 + rand(5));
+      }
+      for (let i = 0; i < 10; ++i) spark(creamColor(), sunX + rand(52) - 26, seaY + 3 + rand(42), 1);
+    }
+    function creamColor() {
+      return warm ? '#ffdf99' : '#e2ffff';
+    }
+    function gulls(x, y) {
+      for (const [dx, dy] of [
+        [0, 0],
+        [-9, 4],
+        [6, 7],
+      ]) {
+        const u = x + dx,
+          v = y + dy;
+        box(rock, u - 4, v - 1, 3);
+        box(rock, u - 1, v, 3);
+        box(rock, u + 2, v - 1, 3);
+        box(ivory, u - 1, v - 1, 2);
+      }
+    }
+    function pine(x, y, h, snow = false, shade = ink) {
+      box(ink, x - 1, y - h, 3, h);
+      for (let i = 0; i < 4; i++) {
+        const r = round(h * (0.085 + i * 0.042)),
+          v = y - h + round(i * h * 0.18);
+        shape(shade, [
+          [x, v],
+          [x + r, v + 3 + r],
+          [x, v + 2 + r],
+          [x - r, v + 3 + r],
+        ]);
+        if (snow)
+          shape('#d6efef', [
+            [x, v],
+            [x + r - 1, v + r],
+            [x, v + r - 2],
+            [x - r + 1, v + r + 1],
+          ]);
+        else line('#287980', x, v, x - r, v + 1 + r);
+      }
+    }
+    function bush(x, y, r, autumn = false) {
+      const palette = autumn
+        ? ['#502751', '#9d3d50', '#de5936', '#ffa449']
+        : ['#122f4b', '#09595b', '#16996e', '#97d248'];
+      oval(palette[0], x, y, r + 1, r);
+      for (let i = 0; i < r * 3; i++) {
+        const dx = rand(r * 2) - r,
+          dy = rand(r * 2) - r;
+        if (dx * dx + dy * dy > r * r) continue;
+        oval(palette[1], x + dx, y + dy, 3);
+        oval(palette[2], x + dx, y + dy - 1, 2);
+        if (dy < 1) box(palette[3], x + dx - 1, y + dy - 3, 3);
+      }
+    }
+    function flowers(x, y, n) {
+      for (let i = 0; i < n; i++) {
+        const u = x + rand(38),
+          v = y + rand(12),
+          petal = pick([ivory, '#ff8477', '#ffca52', '#fac4ed']);
+        box('#6fb743', u, v, 1, 4);
+        box(petal, u - 1, v, 3);
+        box(petal, u, v - 1, 1, 3);
+        box('#ff9220', u, v);
+      }
+    }
+    function sail(x, y, s) {
+      box(ink, x, y - 2 * s, 1, 2 * s + 1);
+      shape(ivory, [
+        [x - 1, y - 2 * s],
+        [x - 1, y - 2],
+        [x - s, y - 2],
+      ]);
+      shape('#f99a57', [
+        [x + 1, y - 1.5 * s],
+        [x + 1, y - 2],
+        [x + s, y - 2],
+      ]);
+      box(ink, x - s - 1, y, s * 2 + 3, 2);
+      box('#ba462b', x - s + 1, y + 2, s * 2 - 2);
+      box(ivory, x - s - 3, y + 3, s * 2 + 5);
+      if (s > 7) {
+        box('#e84435', x, y - 2 * s - 1, 7, 2);
+        line('#a5c5e4', x - s + 3, y - 4, x - 2, y - s);
+        line(ink, x - s, y - 1, x + 2, y - 2 * s);
+        line(ink, x + 2, y - 2 * s, x + s + 1, y);
+        for (let i = 0; i < 11; i++) box('#ffc47e9a', x - s + rand(2 * s), y + 4 + rand(s), 3);
+      }
+    }
+    function cottage(x, y, w, snow = false) {
+      const h = round(w * 0.65);
+      box(ink, x - 1, y - h - 1, w + 2, h + 1);
+      box(warm ? '#fba96c' : '#fff4c2', x, y - h, w, h - 1);
+      box('#b76d59', x + round(w * 0.74), y - h, round(w * 0.26), h - 1);
+      for (let j = 2; j < w - 2; j += 5) {
+        box(rock, x + j, y - h + 2, 3, 5);
+        box(evening || snow ? gilt : '#4d9fc3', x + j, y - h + 3, 2, 3);
+      }
+      if (w > 26) {
+        box('#7a473b', x, y - 8, w, 1);
+        for (let j = 2; j < w - 3; j += 9) {
+          box(ink, x + j, y - 13, 5, 7);
+          box(evening || snow ? gilt : '#67b6c5', x + j + 1, y - 12, 3, 5);
+          box('#e69658', x + j + 2, y - 12, 1, 5);
+        }
+        for (let i = 0; i < 14; i++) box('#f19655', x + rand(w - 3), y - 2 - rand(h - 2), 2);
+      }
+      box(ink, x + round(w * 0.42), y - 7, 5, 7);
+      box('#ae5233', x + round(w * 0.42) + 1, y - 6, 3, 6);
+      const roof = round(w * 0.32);
+      box(ink, x + w - 5, y - h - roof - 3, 3, 7);
+      for (let i = roof; i >= 0; i--) {
+        const xx = x + roof - i - 2,
+          yy = y - h - roof + i;
+        box(ink, xx - 1, yy - 1, w + 6 - 2 * (roof - i), 2);
+        box(snow ? '#fff4d9' : i % 3 === 2 ? '#9d3542' : '#dc4730', xx, yy, w + 4 - 2 * (roof - i));
+        for (let j = xx; j < x + w - roof + i; j += 4) box(snow ? '#b3e3fa' : '#fe9348', j, yy, 2);
+      }
+      if (snow || evening) glow('#fba241', x + 4, y - h + 4, 8);
+    }
+    function tower(x, y) {
+      const lens = y - 55;
+      for (let i = 0; i < 55; i++) {
+        const r = 6 + floor(i / 13),
+          red = (i >= 12 && i <= 21) || (i >= 35 && i <= 44);
+        box(ink, x - r - 1, lens + i, r * 2 + 3);
+        box(red ? '#922547' : '#8596bc', x - r, lens + i, r * 2 + 1);
+        box(red ? '#f1533c' : '#fff6d0', x - r, lens + i, r + 3);
+        box(red ? '#ff9e62' : ivory, x - r, lens + i, 2);
+      }
+      for (let i = 6; i < 48; i += 12) {
+        box(ink, x - 2, lens + i, 4, 5);
+        box(evening ? gilt : '#56a8be', x - 1, lens + i + 1, 2, 3);
+      }
+      box(ink, x - 3, y - 9, 6, 9);
+      box('#90412b', x - 2, y - 8, 4, 8);
+      box(ink, x - 8, lens - 12, 17, 14);
+      box('#ffb72e', x - 6, lens - 11, 13, 9);
+      box('#fff2a3', x - 3, lens - 10, 7, 8);
+      for (let i = -6; i < 7; i += 4) box(ink, x + i, lens - 11, 1, 10);
+      box(ink, x, lens - 25, 1, 10);
+      box(gilt, x - 1, lens - 26, 3, 3);
+      for (let j = 8; j >= 0; j--) {
+        box(ink, x - j - 1, lens - 22 + j, j * 2 + 3, 2);
+        box('#db3838', x - j, lens - 21 + j, j * 2 + 1);
+        box('#ff985b', x - j, lens - 21 + j, j + 1);
+      }
+      box(ink, x - 12, lens, 25, 4);
+      box('#d8c6a3', x - 11, lens + 1, 22);
+      for (let i = -12; i <= 12; i += 4) box(ink, x + i, lens - 5, 1, 6);
+      box(ink, x - 12, lens - 5, 25);
+      glow('#ffc05c', x, lens - 7, 16);
+      if (evening) {
+        shape('#fff1b73a', [
+          [x - 1, lens - 8],
+          [0, lens - 25],
+          [0, lens + 4],
+          [x - 1, lens - 6],
+        ]);
+        spark(ivory, x, lens - 7, 4);
+      }
+    }
+    function headland(x, y) {
+      let crack = 7;
+      for (let u = x - 53; u < 198; u++) {
+        const v = y + max(0, x - 15 - u) * 0.62 + sin(u * 0.31) * 2 + rand(3);
+        const len = max(1, 113 - v);
+        crack = crack < 1 ? 5 + rand(10) : crack - 1;
+        box(ink, u, v, 1, len);
+        const body = evening ? '#49315d' : '#7d5977';
+        if (crack > 0) {
+          box(body, u, v, 1, len - 2);
+          box(evening ? '#835284' : '#bc8068', u, v, 1, min(len - 1, 3 + crack * 2 + rand(2)));
+          box(evening ? '#ba5771' : '#ffbe6d', u, v, 1, min(len - 1, 4 + floor(crack * 0.95) + rand(2)));
+        }
+        box(evening ? '#24576a' : '#7fb439', u, v - 2, 1, 4);
+        box(evening ? '#989067' : '#c9e54f', u, v - 2);
+      }
+      for (let i = 0; i < 37; i++) oval(rock, x - 51 + rand(105), 111 + rand(4), 3 + rand(5), 1 + rand(4));
+      for (let i = 0; i < 38; i++) box('#c8e7e7', x - 55 + rand(101), 114 + rand(4), 2 + rand(4));
+    }
+
+    function forest() {
+      for (let i = 0; i < 22; i++) {
+        const x = rand(198),
+          h = rand(30) + 45;
+        box('#4e947a', x, 38, 4, h);
+        oval('#309477', x, 31, 16, 18);
+      }
+      glow('#fff494', 89, 62, 58);
+      for (let i = 0; i < 74; i++) {
+        const w = round((80 - i) * 0.58),
+          x = 90 + sin(i * 0.12) * 12;
+        box('#176153', 0, 149 - i, 198);
+        box('#88bb3c', x - w - 22, 149 - i, w * 2 + 44);
+        box('#d3da66', x - w - 9, 149 - i, w * 2 + 17);
+        box('#2e8889', x - w, 149 - i, w * 2);
+        for (let j = 0; j < 2; j++) box('#fbffb3a8', x + rand(w * 2) - w, 149 - i, 4);
+      }
+      for (const x of [6, 29, 157, 181]) {
+        box('#102643', x, 0, 14, 120);
+        box('#76423d', x + (x > 100 ? 1 : 8), 0, 5, 116);
+        for (let i = 0; i < 20; i++) box('#b16039', x + rand(12), rand(90), 1, rand(19));
+        line('#123c44', x + 4, 62, x < 100 ? 82 : 114, 9, 9);
+        bush(x, 114, 17);
+      }
+      for (let x = 3; x < 208; x += 11) bush(x, 12 + 12 * cos(x * 0.04), 16);
+      for (let x = 58; x < 132; x += 25) {
+        const yy = x === 83 ? 60 : 45;
+        box(ink, x, 12, 1, yy - 12);
+        oval(ink, x, yy, 6);
+        oval(gilt, x, yy, 5);
+        oval('#eba23d', x + 2, yy + 1, 3);
+        box(ink, x - 6, yy + 2, 13, 2);
+        box(ink, x, yy + 4, 1, 5);
+        box('#f85e39', x - 1, yy + 9, 3, 9);
+      }
+      for (let y = 96; y <= 112; y += 4) {
+        box(ink, 41, y, 99, 5);
+        box('#c07c46', 42, y, 97, 3);
+        box('#ffc877', 42, y, 97);
+      }
+      for (let x = 42; x < 150; x += 24) box(ink, x, 88, 3, 11);
+      box(ink, 42, 89, 99, 2);
+      for (let i = 0; i < 68; i++) spark(gilt, rand(198), 20 + rand(130), rand(2));
+    }
+    function mountains() {
+      if (place === 'snow' && v === 2) {
+        for (let i = 0; i < 198; i++) {
+          const y = 33 + sin(i / 23) * 11 + sin(i / 9) * 3;
+          const length = 20 + rand(12);
+          box('#84fbd928', i, y - length, 1, length);
+          box('#67f7c856', i, y - 9, 1, 9);
+          box('#a3ffcd98', i, y - 2, 1, 3);
+        }
+      }
+      for (const [x, y, r] of [
+        [33, 51, 59],
+        [153, 44, 66],
+        [90, 21, 73],
+      ]) {
+        shape(rock, [
+          [x - r, 110],
+          [x, y],
+          [x + r, 110],
+        ]);
+        shape(hills, [
+          [x - r, 110],
+          [x, y],
+          [x - 7, y + 41],
+          [x + 3, y + 49],
+          [x - 12, 110],
+        ]);
+        shape('#fbf1d0', [
+          [x - r * 0.54, y + (110 - y) * 0.54],
+          [x, y],
+          [x + r * 0.46, y + (110 - y) * 0.46],
+          [x + 6, y + 22],
+          [x + 2, y + 27],
+          [x - 8, y + 19],
+          [x - 12, y + 29],
+        ]);
+        shape('#fdadc0', [
+          [x, y],
+          [x + r * 0.46, y + (110 - y) * 0.46],
+          [x + 6, y + 22],
+          [x + 2, y + 27],
+          [x + 1, y + 14],
+          [x - 7, y + 21],
+        ]);
+        for (let j = 0; j < 19; j++) {
+          const u = x + rand(21) - 11,
+            v = y + 18 + rand(19);
+          line('#ffdab390', u, v, u - 2 - rand(10), v + 6 + rand(12));
+        }
+      }
+      ridge('#244e77', 97, 150, 11, 2);
+      for (let x = 0; x < 205; x += 6) pine(x, 114, rand(25) + 17, true, '#285277');
+      oval('#c2dfef', 123, 141, 140, 32);
+      oval('#eff6ed', 29, 144, 94, 30);
+      if (place === 'snow') {
+        cottage(v === 1 ? 24 : 53, 121, 51, true);
+        if (v === 1) {
+          oval('#264463', 107, 118, 41, 11);
+          oval('#2fabc3', 107, 117, 38, 9);
+          for (let i = 0; i < 20; i++) box('#eefee5b0', 85 + rand(44), 112 + rand(11), 7);
+          for (let j = 0; j < 5; j++)
+            for (let i = 0; i < 20; i++) box('#fff9e584', 89 + j * 9 + sin(i / 3) * 3, 116 - i, 3);
+        }
+        for (let i = 0; i < 185; i++) box(ivory, rand(198), rand(150), 1 + rand(2));
+      } else {
+        box(ink, 93, 76, 3, 38);
+        shape('#ef4937', [
+          [96, 76],
+          [117, 81],
+          [96, 86],
+        ]);
+        box('#ffbe47', 97, 79, 7);
+        gulls(128, 31);
+      }
+      for (const x of [9, 26, 172, 193]) pine(x, 139, rand(32) + 56, true);
+    }
+    function arch(x, y, w, h) {
+      const stone = '#dab172',
+        shade = '#976254';
+      for (const u of [x, x + w]) {
+        box(ink, u - 2, y, 15, h);
+        box(shade, u, y + 2, 12, h - 2);
+        for (let j = 2; j < h; j += 8) {
+          box(stone, u, y + j, 9, 7);
+          box('#fff2b7', u, y + j, 2, 6);
+          if (rand(2) === 0) box(shade, u + rand(7), y + j + 3, 2);
+        }
+        for (let k = 0; k < 2; k++) {
+          box(ink, u - 5, y + k * 6, 21, 6);
+          box(stone, u - 4, y + k * 6, 19, 4);
+          box('#fff6cd', u - 4, y + k * 6, 19);
+        }
+        box(shade, u - 5, y + h - 5, 21, 5);
+        box(stone, u - 4, y + h - 5, 19, 3);
+        bush(u + 4, y + 2, 6);
+        bush(u + 3, y + h - 2, 9);
+      }
+      box(ink, x - 6, y - 6, w + 24, 8);
+      box(stone, x - 5, y - 5, w + 22, 5);
+      box(creamColor(), x - 4, y - 5, w + 19);
+      for (let i = 0; i < 18; i++) {
+        const u = x + rand(w + 8),
+          h = rand(20);
+        oval('#267957', u, y - 6, 4, 2);
+        box('#499443', u, y - 5, 1, h);
+        box('#94c640', u - 1, y - 4, 2);
+      }
+      spark(ivory, x + round(w / 2), y + 27, 5);
+      glow('#7ffff3', x + round(w / 2), y + 27, 17);
+    }
+    function platform() {
+      for (let y = 0; y < 5; y++) {
+        box(ink, 25 - y * 6, 112 + 6 * y, 141 + y * 12, 7);
+        box('#d0835c', 26 - y * 6, 113 + 6 * y, 139 + y * 12, 4);
+        box('#ffe597', 26 - y * 6, 112 + 6 * y, 140 + y * 12, 2);
+      }
+      arch(46, 45, 75, 69);
+      gulls(143, 23);
+    }
+    function balloon(x, y, r) {
+      oval(ink, x, y, r, r + 3);
+      oval('#ff5845', x, y, r - 2, r + 1);
+      oval('#fff5cd', x, y, r * 0.58, r + 1);
+      oval('#ef4030', x, y, r * 0.25, r + 1);
+      box(ink, x - r / 3, y + r + 1, r * 0.67, 3);
+      line(ink, x - r / 3, y + r + 2, x - 3, y + r + 9);
+      line(ink, x + r / 3, y + r + 2, x + 3, y + r + 9);
+      box(ink, x - 4, y + r + 8, 9, 6);
+      box('#c36232', x - 3, y + r + 9, 7, 4);
+      box(gilt, x - 3, y + r + 9, 7);
+      box(ivory, x - r + 3, y - 6, 2, 5);
+    }
+    function deep() {
+      wash(['#85f7e2', '#139aaf', '#006281', '#01274e'], 0, 150);
+      for (let i = 0; i < 13; i++) {
+        const x = rand(214);
+        shape('#cffff61c', [
+          [x, 0],
+          [x + rand(15), 0],
+          [x - 57, 123],
+          [x - 92, 150],
+        ]);
+      }
+      for (let i = 0; i < 190; i++) box('#e7fee4aa', rand(198), rand(9), 2 + rand(14));
+      for (let i = 0; i < 59; i++) {
+        const x = rand(198),
+          y = rand(111),
+          r = rand(3) + 1;
+        oval('#84e3dc9c', x, y, r);
+        oval('#095f7f98', x, y, r - 1);
+        box(ivory, x - r + 1, y - r + 1);
+      }
+      function swimmer(x, y, s, c) {
+        shape(ink, [
+          [x - s + 1, y],
+          [x - s * 1.5, y - s * 0.45],
+          [x - s * 1.5, y + s * 0.45],
+        ]);
+        shape(c, [
+          [x - s, y],
+          [x - s * 1.5 + 2, y - s * 0.45 + 2],
+          [x - s * 1.5 + 2, y + s * 0.45 - 2],
+        ]);
+        oval(ink, x, y, s, s * 0.52);
+        oval(c, x, y, s - 2, s * 0.52 - 2);
+        for (const dx of [-0.42, 0.21]) {
+          const w = round(s * 0.12);
+          for (let i = -w; i <= w; i++) {
+            const r = round(s * 0.52 * sqrt(1 - (dx + i / s) ** 2)) - 2;
+            box('#ffedd4', x + s * dx + i, y - r, 1, r * 2 + 1);
+          }
+        }
+        oval(ink, x + 0.59 * s, y - 2, s * 0.12);
+        box(ivory, x + 0.59 * s, y - 3);
+      }
+      swimmer(86, 65, 29, '#ff7632');
+      swimmer(137, 36, 13, '#ffcc55');
+      swimmer(151, 56, 9, '#f7a34b');
+      ridge('#07455c', 113, 150, 18, 3);
+      function branch(x, y, h, deep) {
+        if (h < 2) return;
+        const dx = rand(8) - 4;
+        line(deep ? '#ff5164' : '#fbab63', x, y, x + dx, y - h, deep ? 3 : 2);
+        for (let side of [-1, 1]) {
+          const end = x + dx + side * h * 0.8;
+          line('#ff926a', x + dx, y - h, end, y - h - 3, 2);
+          if (deep > 0) branch(end, y - h - 3, floor(h * 0.6), deep - 1);
+        }
+      }
+      for (let x = -3; x < 216; x += 37) branch(x, 135, 11 + rand(12), 3);
+      for (let i = 0; i < 49; i++) oval('#03213e', rand(198), 147, 12, rand(17));
+    }
+    function planet(x, y, r) {
+      glow('#db60ff', x, y, r * 2);
+      for (let i = -r; i <= r; i++) {
+        const w = round(sqrt(r * r - i * i));
+        box(
+          ['#ff9d81', '#ffda97', '#fb8558', '#f66c7e', '#ac478c', '#562579'][
+            min(5, floor((6 * (i + r)) / (2 * r + 1)))
+          ],
+          x - w,
+          y + i,
+          2 * w + 1,
+        );
+        if (rand(3) === 0) box('#ffeaba79', x - w, y + i, w * 1.7);
+      }
+      for (let i = -r * 2; i < r * 2; i++) {
+        const h = sqrt(1 - (i / (r * 2)) ** 2) * r * 0.22;
+        const v = y - i * 0.27;
+        if (abs(i) > r) box('#e19fda', x + i, v - h, 1, 3);
+        box('#ffbfad', x + i, v + h, 1, 4);
+        box('#fffaad', x + i, v + h);
+      }
+    }
+    function nightSky() {
+      if (place === 'orbit') {
+        planet(102, 59, 33);
+        planet(22, 31, 7);
+        ridge('#97459c', 113, 150, 29, 2);
+        ridge('#331e60', 124, 150, 28, 5);
+        for (let i = 0; i < 15; i++) oval('#27164f', rand(198), 134 + rand(15), 12, 5);
+      } else {
+        for (let i = 0; i < 81; i++) {
+          const x = rand(198),
+            y = round(95 - x * 0.42 + rand(22) - rand(22));
+          box('#f5bdf3c5', x, y, 1, 1);
+        }
+        for (let i = 0; i < 4; i++) {
+          const x = 75 + rand(94),
+            y = 41 + rand(43);
+          line('#f29cd2', x, y, x + 31, y - 22);
+          line('#ffe4a0', x, y, x + 16, y - 11);
+          spark(ivory, x, y, 2);
+        }
+        if (v === 0) {
+          glow('#33baee', 103, 63, 55);
+          oval('#183267', 103, 63, 27);
+          oval('#17519f', 103, 62, 26);
+          oval('#26a7c7', 100, 58, 22);
+          shape('#b0e572', [
+            [87, 45],
+            [97, 40],
+            [100, 47],
+            [95, 53],
+            [97, 61],
+            [89, 56],
+            [83, 54],
+          ]);
+          shape('#65d388', [
+            [99, 61],
+            [111, 62],
+            [116, 69],
+            [111, 71],
+            [104, 81],
+            [100, 72],
+          ]);
+          shape('#85ee9c', [
+            [109, 42],
+            [121, 49],
+            [126, 61],
+            [117, 58],
+            [113, 51],
+          ]);
+          for (let i = 0; i < 29; i++) box('#dbffffb4', 90 + rand(24), 42 + rand(35), rand(9) + 1);
+          spark(ivory, 84, 44, 4);
+        } else if (v === 1) {
+          for (let i = 0; i < 4; i++) {
+            const x = 34 + i * 39,
+              y = 72 - i * 8,
+              r = [7, 14, 17, 11][i];
+            glow('#ffc691', x, y, r * 2);
+            oval(ink, x, y, r + 1);
+            oval(['#ca927d', '#d57857', '#4594c6', '#cf674a'][i], x, y, r);
+            for (let j = 0; j < 9; j++) box('#ffffff66', x - r / 2 + rand(r), y - r / 2 + rand(r), 3);
+          }
+        } else planet(105, 68, 28);
+        ridge('#24396c', 117, 150, 25, 4);
+        for (let x = -4; x < 211; x += 7) pine(x, 137, 24 + rand(24));
+        for (let i = 0; i < 16; i++) spark(gilt, rand(198), 105 + rand(27), 1);
+      }
+    }
+    function city() {
+      oval('#ffe08f', 94, 66, 37);
+      for (let i = 0; i < 11; i++) box('#f54b84', 58, 61 + i * 4, 73, 1 + floor(i / 5));
+      for (let x = -5; x < 206;) {
+        const w = 8 + rand(15),
+          y = 50 + rand(41) + round((90 - abs(x - 90)) * 0.24);
+        box(ink, x, y, w, 105 - y);
+        box('#aa2c88', x, y, w, 2);
+        box('#53dbe2', x + (x < 90 ? w - 1 : 0), y, 1, 104 - y);
+        for (let u = x + 2; u < x + w - 2; u += 3)
+          for (let v = y + 4; v < 102; v += 4)
+            if (rand(3) !== 0) box(pick(['#dd56e1', '#2ad6ec', gilt]), u, v, 2);
+        x += w;
+      }
+      box('#210d41', 0, 103, 198, 47);
+      for (let x = -160; x <= 380; x += 26) line('#d443a9', 98, 103, x, 150);
+      for (const y of [105, 108, 112, 117, 125, 137]) box('#ff60ba', 0, y, 198);
+    }
+    function terminal(center) {
+      const x = center - 38;
+      box(ink, x - 3, 26, 83, 110);
+      box('#864863', x, 28, 77, 104);
+      box('#e67c51', x + 2, 29, 60, 102);
+      box('#f7c687', x + 2, 29, 55, 3);
+      box(ink, x + 4, 35, 65, 65);
+      box('#67516b', x + 6, 37, 60, 60);
+      box('#082841', x + 9, 40, 54, 54);
+      g.drawImage(token(item, place), x + 12, 42, 48, 48);
+      for (let i = 0; i < 7; i++) box(gilt, x + 14 + i * 2, 43);
+      for (let i = 0; i < 54; i += 2) box('#070a345f', x + 9, 40 + i, 54);
+      box(ink, x - 4, 100, 80, 15);
+      box('#ff9070', x - 3, 103, 75, 6);
+      box(ink, x + 15, 92, 3, 14);
+      oval(ink, x + 16, 92, 6);
+      oval('#ff3357', x + 16, 91, 5);
+      box(ivory, x + 14, 88, 3);
+      for (let i = 0; i < 3; i++) oval([gilt, '#17caa0', '#ff5566'][i], x + 36 + i * 11, 102, 4, 2);
+    }
+
+    function station() {
+      // Oak window frame and a desk overlooking the boats.
+      for (const x of [0, 29, 157, 189]) {
+        box(ink, x, 0, 9, 127);
+        box('#813b3b', x + 2, 0, 5, 127);
+        box('#ff9244', x + 5, 0, 1, 127);
+      }
+      box(ink, 0, 0, 198, 8);
+      box(ink, 0, 108, 198, 42);
+      for (let i = 0; i < 17; i++) {
+        const x = i * 13,
+          y = round(9 + sin(i * 0.44) * 10);
+        line(ink, x, y, x + 13, round(9 + sin((i + 1) * 0.44) * 10));
+        box(ink, x, y, 1, 5);
+        oval(gilt, x, y + 6, 2);
+        glow('#ffaf33', x, y + 7, 10);
+      }
+      for (let y = 110; y < 150; y += 8) box('#935133', 0, y, 198, 7);
+      for (let i = 0; i < 118; i++) box('#57283a91', rand(198), 111 + rand(40), rand(16) + 4);
+      if (place === 'room') {
+        for (let i = 0; i < 4; i++) {
+          const w = 45 + rand(8);
+          box(ink, 22 - i * 2, 103 - i * 9, w + 2, 10);
+          box(['#178483', '#bf4c35', '#331a50', '#d87b37'][i], 23 - i * 2, 105 - i * 9, w, 7);
+          box('#ffe4a3', 27 - i * 2, 106 - i * 9, w - 6, 4);
+        }
+        oval(ink, 123, 95, 14);
+        oval(creamColor(), 123, 95, 12);
+        oval(rock, 123, 95, 8);
+        box(ink, 88, 82, 35, 32);
+        box('#fffbcc', 90, 85, 30, 26);
+        box('#f2764b', 109, 85, 11, 26);
+        oval(ink, 105, 83, 17, 4);
+        oval('#e58740', 105, 83, 14, 2);
+        oval(ink, 105, 83, 12, 1);
+        for (let i = 0; i < 19; i++) box('#fff9d78a', 104 + sin(i * 0.48) * 2, 77 - i, 2);
+      } else {
+        box(ink, 38, 63, 102, 54);
+        box('#ac4533', 40, 65, 98, 49);
+        box('#ffb14e', 43, 67, 91, 43);
+        if (place === 'music') {
+          oval(ink, 79, 87, 33, 21);
+          for (let r = 31; r > 3; r -= 2) oval(r % 4 === 3 ? '#332044' : ink, 79, 87, r, r * 0.6);
+          oval('#fd5851', 79, 87, 10, 6);
+          oval(gilt, 79, 87, 3, 2);
+          line(ink, 121, 73, 99, 94, 4);
+          line(creamColor(), 121, 73, 99, 94, 2);
+        } else {
+          oval(ink, 67, 88, 20);
+          oval('#462b46', 67, 88, 17);
+          for (let x = 52; x <= 82; x += 3) box('#d27a30', x, 75, 1, 26);
+          box(ink, 91, 71, 41, 19);
+          box(gilt, 93, 73, 37, 15);
+          for (let x = 95; x < 131; x += 3) box('#9f4b34', x, 74, 1, 3);
+          box('#f4672a', 107, 73, 2, 15);
+          glow('#ffae31', 110, 80, 14);
+        }
+        for (const x of [102, 123]) {
+          oval(ink, x, 100, 7);
+          oval('#cd6434', x, 100, 5);
+          box(ivory, x, 95, 1, 3);
+        }
+      }
+      bush(8, 61, 16);
+      bush(27, 55, 10);
+      bush(177, 79, 20);
+      bush(192, 45, 13);
+    }
+    function express() {
+      for (let x = 0; x < 214; x += 44) {
+        box(ink, x, 94, 8, 44);
+        line(ink, x + 3, 96, x + 21, 115, 3);
+        line(ink, x + 22, 115, x + 46, 96, 3);
+      }
+      box(ink, 0, 92, 198, 6);
+      box('#c77240', 0, 93, 198);
+      for (let x = -37; x < 194; x += 66) {
+        box(ink, x, 64, 65, 28);
+        box('#ed4a3d', x + 2, 66, 61, 23);
+        box('#fff2bb', x + 2, 67, 61, 15);
+        box(ink, x + 1, 63, 61, 2);
+        box('#ab6992', x + 10, 60, 43, 3);
+        for (let i = 0; i < 6; i++) {
+          box(ink, x + 4 + 10 * i, 68, 8, 11);
+          box('#ffbe4a', x + 5 + 10 * i, 69, 6, 9);
+          if (rand(2)) box(rock, x + 6 + 10 * i, 74, 3, 4);
+        }
+        box(gilt, x + 31, 67, 2, 20);
+      }
+      for (let x = 7; x < 198; x += 91) {
+        box(ink, x, 38, 2, 58);
+        box(ink, x - 5, 42, 15, 2);
+        line(ink, x + 2, 42, x + 92, 51);
+      }
+    }
+    function smithy() {
+      ridge('#59263e', 64, 150, 22, 0);
+      ridge('#281b36', 89, 150, 20, 5);
+      for (const x of [13, 32, 129, 161, 188]) {
+        const h = 22 + rand(45);
+        box(ink, x, h, 13, 101 - h);
+        box('#8c3831', x, h, 4, 101 - h);
+        box('#e04e34', x - 1, h, 14, 3);
+        glow('#ff5c24', x + 4, h + 1, 16);
+      }
+      for (let i = 0; i < 130; i++)
+        box(pick([gilt, '#ff6736', '#ee4034']), rand(198), rand(126), 1, rand(3) + 1);
+      glow('#ffa539', 91, 77, 62);
+      shape(ink, [
+        [37, 75],
+        [137, 75],
+        [130, 87],
+        [107, 93],
+        [101, 109],
+        [122, 118],
+        [122, 127],
+        [52, 127],
+        [52, 119],
+        [69, 110],
+        [65, 92],
+        [45, 86],
+      ]);
+      box('#e68547', 38, 74, 99, 3);
+      for (let j = 0; j < 24; j++) {
+        const r = round(6 + sin((PI * j) / 24) * 12);
+        box(ink, 90 - r, 49 + j, r * 2 + 1);
+        box(j < 11 ? '#8ef2e2' : '#0d79a6', 91 - r, 49 + j, r * 2 - 2);
+        box('#f7ffbf', 92 - r, 49 + j, 2);
+      }
+      spark(ivory, 78, 55, 5);
+    }
+    function village() {
+      ridge('#652c50', 63, 100, 22, 1.8);
+      ridge('#492543', 74, 101, 12, 4);
+      for (let x = -8; x < 203; x += 15) cottage(x, 73 + rand(13), 12 + rand(7));
+      for (const x of [29, 112, 168]) {
+        box(ink, x - 7, 39, 15, 46);
+        box('#ff9157', x - 6, 39, 12, 42);
+        box('#ab4856', x + 1, 40, 5, 42);
+        shape(ink, [
+          [x - 11, 42],
+          [x, 21],
+          [x + 12, 42],
+        ]);
+        shape('#e64035', [
+          [x - 8, 40],
+          [x, 25],
+          [x + 3, 40],
+        ]);
+        oval(ink, x, 50, 5);
+        oval(gilt, x, 50, 4);
+        box('#87373c', x, 47, 1, 4);
+        box(ink, x, 50, 3);
+        box(gilt, x - 3, 61, 3, 7);
+      }
+      for (let x = -5; x < 209; x += 20) {
+        const w = 17 + rand(10);
+        cottage(x, 93 + rand(4), w);
+        for (let i = 0; i < 8; i++) box('#ffd36295', x + rand(w), 97 + rand(20), 3);
+      }
+      for (let i = 0; i < 198; i++) {
+        const y = 27 + 12 * sin(i / 32);
+        box(ink, i, y);
+        if (i % 13 === 0) {
+          box(ink, i, y, 1, 5);
+          oval(gilt, i, y + 5, 2, 3);
+          glow('#ff8845', i, y + 5, 6);
+        }
+      }
+      for (let i = 0; i < 23; i++) {
+        const x = rand(198),
+          y = 4 + rand(53);
+        box(ink, x, y, 5, 8);
+        box('#ff7825', x, y + 1, 5, 6);
+        box('#fffaa6', x + 1, y + 2, 3, 4);
+        glow('#ffbc52', x + 2, y + 4, 10);
+      }
+      sail(88, 118, 12);
+    }
+
+    heavens();
+    if (!['orbit', 'arcade', 'ascii', 'neon', 'forge', 'reef', 'summit', 'snow', 'grove'].includes(place))
+      ocean();
+    else if (place === 'orbit') {
+      wash([a, b, '#6d3896'], 0, 150);
+      for (let i = 0; i < 220; i++) box('#e5b5ff5d', i, 92 - i * 0.42 + rand(30) - rand(29));
+      stars(284);
+    }
+    if (place === 'grove') forest();
+    else if (place === 'summit' || place === 'snow') mountains();
+    else if (place === 'ruins') platform();
+    else if (place === 'beacon' || place === 'harbor' || place === 'diorama') {
+      headland(119, 86);
+      for (let x = 145; x <= 197; x += 9) pine(x, 84, 19 + rand(20));
+      cottage(132, 86, 22);
+      cottage(78, 99, 24);
+      tower(115, 86);
+      sail(47, 111, 9);
+      gulls(64, 33);
+    } else if (place === 'voyage' || place === 'islands') {
+      sail(27, 99, 7);
+      sail(152, 108, 9);
+      sail(87, 118, 32);
+      gulls(118, 34);
+    } else if (place === 'bay') village();
+    else if (place === 'sky' || place === 'cloud') {
+      balloon(100, 50, 23);
+      balloon(25, 28, 9);
+      gulls(143, 45);
+      for (let x = 0; x < 237; x += 30) cloud(x, 128 + rand(21), 34);
+      if (place === 'cloud') {
+        bush(164, 104, 23);
+        cottage(148, 91, 22);
+      }
+    } else if (place === 'stars' || place === 'orbit') nightSky();
+    else if (place === 'radio' || place === 'music' || place === 'room') {
+      sail(128, 96, 10);
+      gulls(96, 43);
+      station();
+    } else if (place === 'train') express();
+    else if (place === 'reef') deep();
+    else if (place === 'neon' || place === 'arcade') {
+      city();
+      if (place === 'arcade') terminal(93);
+      else if (v > 0) {
+        box(ink, 34, 45, 5, 68);
+        box(ink, 13, 33, 48, 48);
+        box('#fd53b3', 15, 35, 44, 44);
+        box('#321d4f', 17, 37, 40, 40);
+        g.drawImage(token(item, place), 19, 39, 36, 36);
+      }
+    } else if (place === 'forge') smithy();
+    else if (place === 'coast') {
+      sail(122, 103, 13);
+      gulls(54, 36);
+      if (v === 0) {
+        for (const x of [14, 94]) {
+          box(ink, x, 42, 5, 58);
+          box('#b53532', x, 42, 3, 58);
+          box(ink, x - 1, 42, 7, 3);
+        }
+        for (let u = 0; u < 120; u++) {
+          const y = u < 14 ? 64 - 1.5 * u : u > 94 ? 43 + (u - 94) * 1.35 : 72 - 29 * ((u - 54) / 40) ** 2;
+          box('#ad2d33', u, y, 1, 2);
+          if (u % 6 === 0) box('#c44735', u, y, 1, max(0, 78 - y));
+        }
+        box(ink, 0, 77, 124, 3);
+        box('#d34739', 0, 77, 123, 2);
+      }
+      oval('#ffefc9', 18, 147, 112, 38);
+      oval('#ffcb74', 21, 152, 107, 40);
+      box(ink, 67, 73, 3, 59);
+      for (let i = 0; i < 24; i++) {
+        const dx = round(sqrt(i / 24) * 36);
+        box(ink, 66 - dx, 63 + i, dx * 2 + 3);
+        box('#ed5a35', 67 - dx, 63 + i, dx * 2);
+        box('#ffeeb9', 67 - dx * 0.5, 63 + i, dx);
+      }
+      box(ink, 30, 87, 74, 2);
+    } else if (place === 'courier') {
+      headland(109, 87);
+      cottage(92, 96, 41);
+      gulls(77, 46);
+      box(ink, 48, 76, 9, 69);
+      box('#e34735', 50, 76, 5, 65);
+      box(ink, 33, 66, 41, 30);
+      box('#e34d31', 35, 68, 37, 26);
+      box('#ffe0a0', 36, 69, 35, 3);
+      box(ink, 40, 75, 27, 4);
+      box('#ffb248', 42, 84, 22, 6);
+      box(ink, 61, 56, 3, 18);
+      box('#fc4d39', 64, 56, 13, 8);
+    } else if (place === 'fish') {
+      gulls(115, 48);
+      sail(140, 99, 9);
+      for (let i = 0; i < 4; i++) {
+        const y = i * 8;
+        box(ink, 0, 108 + y, 85, 8);
+        box('#eea35d', 0, 109 + y, 84, 6);
+        box('#94483d', 0, 113 + y, 84, 2);
+      }
+      for (const x of [18, 70]) {
+        box(ink, x, 96, 7, 21);
+        box('#ab5a33', x + 1, 98, 4, 18);
+        box('#ffcd88', x, 97, 7);
+      }
+      line(ink, 43, 115, 108, 45, 3);
+      line('#d49346', 43, 114, 108, 44);
+      line(ivory, 108, 45, 116, 108);
+      oval(ink, 116, 111, 4);
+      oval('#f24d3d', 116, 111, 3);
+      box(ivory, 112, 110, 9, 2);
+    }
+    if (
+      [
+        'harbor',
+        'diorama',
+        'beacon',
+        'grove',
+        'coast',
+        'courier',
+        'ruins',
+        'train',
+        'voyage',
+        'islands',
+      ].includes(place)
+    ) {
+      for (const x of [0, 17, 39, 65, 137, 165, 195])
+        bush(x, 147 - max(0, 24 - min(x, 198 - x) * 0.48), rand(7) + 13, warm);
+      for (const x of [-6, 26, 131, 166]) flowers(x, 121 + min(x, 195 - x) * 0.23);
+    }
+    return canvas;
+  }
+
+  const variants = {
+    arcade: ['car', 'ball', 'snake', 'crate', 'note', 'rocket', 'disk'],
+    stars: ['globe', 'rock', 'planet'],
+    room: ['key', 'sun', 'cube'],
+    sky: ['sun', 'cloud', 'moon'],
+    coast: ['bell', 'moon', 'star'],
+    cloud: ['stamp', 'compass', 'mail'],
+    snow: ['pine', 'spring', 'aurora'],
+    neon: ['film', 'ticket', 'meal'],
+    ascii: ['salt', 'bell', 'whale'],
+    valley: ['constellation', 'crystal', 'rune', 'feather'],
+    eclipse: ['rune', 'eclipse', 'dawn'],
+    magic: ['wand', 'spellbook', 'sigil'],
+    orbit: ['lamp', 'pulse', 'chord'],
+    diorama: ['tower', 'moon', 'compass'],
+    harbor: ['boat', 'mail', 'compass', 'bell'],
+    bay: ['shell', 'lamp', 'flower', 'fish', 'gem', 'crate'],
+    voyage: ['star', 'boat', 'compass'],
+    fish: ['fish', 'shell', 'coral'],
+    radio: ['radio', 'disc', 'note'],
+    grove: ['bell', 'pine', 'leaf'],
+    ruins: ['lens', 'crate', 'gem'],
+    summit: ['feather', 'snow', 'flag'],
+    beacon: ['lamp', 'flame', 'tower'],
+    courier: ['mail', 'pouch', 'stamp'],
+    train: ['ticket', 'train', 'clock'],
+    reef: ['coral', 'fish', 'pearl'],
+    music: ['note', 'disc', 'chord'],
+    forge: ['gem', 'flame', 'hammer'],
+  };
+  const tokenCache = new Map();
+  // Existing catalogue entries can specify a motif without changing their
+  // storage keys. Keep the set bounded for repeated visits to the album.
+  const motifs = new Set([
+    ...Object.values(variants).flat(),
+    ...Object.values(profiles).map((p) => p[4]),
+    'apple',
+    'terminal',
+    'heart',
+    'book',
+    'tea',
+    'cat',
+    'fox',
+    'turtle',
+    'owl',
+    'boots',
+    'chick',
+    'crab',
+    'letter',
+    'tree',
+    'piano',
+    'bridge',
+    'windmill',
+    'fireworks',
+    'otter',
+    'gull',
+    'sailfin',
+    'puffer',
+    'ray',
+    'ribbon',
+    'angler',
+  ]);
+  const edition = (item) => max(0, (Number(String(item.id).match(/-(\d+)$/)?.[1]) || 1) - 1);
+  function token(item, place) {
+    const variant = edition(item);
+    const kind = motifs.has(item.motif) ? item.motif : variants[place]?.[variant] || profiles[place][4];
+    const key = place + ':' + kind + ':' + (variant % 32);
+    if (tokenCache.has(key)) return tokenCache.get(key);
+    const { canvas, g, box, line, oval, shape, spark } = grid(24, 24);
+    const red = '#f24e39',
+      fire = '#fa9b23',
+      mint = '#19d6aa',
+      sea = '#248ac4',
+      aqua = '#9ffff4',
+      brown = '#963728';
+    const theme = profiles[place][3];
+    const hue = [red, sea, mint, '#c874ff'][(variant + ['voyage', 'music', 'reef'].includes(place)) % 4];
+    switch (kind) {
+      case 'otter':
+        oval(brown, 6, 6, 3);
+        oval(brown, 17, 6, 3);
+        oval('#be7945', 12, 12, 9, 8);
+        oval('#fff3bd', 12, 15, 7, 4);
+        box(ink, 11, 13, 3, 2);
+        box(ink, 12, 14, 1, 3);
+        for (const x of [7, 15]) {
+          box(ink, x, 9, 2, 3);
+          box(ivory, x, 9);
+        }
+        break;
+      case 'gull':
+        oval('#9aabbf', 11, 15, 8, 5);
+        oval(paper, 14, 9, 5, 6);
+        oval(ivory, 10, 13, 6, 3);
+        box(ink, 15, 7, 2, 2);
+        box(fire, 17, 10, 5, 2);
+        box(red, 9, 12, 9, 2);
+        box('#617498', 4, 15, 6, 2);
+        break;
+      case 'sailfin':
+        shape(sea, [
+          [6, 12],
+          [15, 2],
+          [18, 11],
+        ]);
+        box(aqua, 12, 6, 1, 6);
+        shape('#4ca3cc', [
+          [2, 9],
+          [8, 14],
+          [2, 18],
+        ]);
+        oval(ivory, 13, 14, 7, 4);
+        box(sea, 9, 15, 9);
+        box(ink, 16, 12, 2, 2);
+        break;
+      case 'puffer':
+        oval(fire, 13, 12, 8);
+        shape(red, [
+          [2, 9],
+          [6, 12],
+          [2, 16],
+        ]);
+        oval(gilt, 13, 14, 7, 5);
+        oval(paper, 13, 16, 6, 3);
+        box(ink, 16, 9, 2, 3);
+        box(brown, 11, 7, 2, 2);
+        box(brown, 8, 12, 2, 2);
+        break;
+      case 'ray':
+        shape(mint, [
+          [2, 9],
+          [8, 9],
+          [12, 4],
+          [16, 8],
+          [22, 10],
+          [12, 17],
+        ]);
+        line('#0c8e91', 13, 15, 16, 21, 2);
+        line(aqua, 11, 10, 11, 15);
+        box(ink, 10, 8, 1, 2);
+        box(ink, 14, 8, 1, 2);
+        break;
+      case 'ribbon':
+        shape('#e6649f', [
+          [2, 5],
+          [9, 11],
+          [3, 18],
+          [5, 12],
+        ]);
+        oval('#f57574', 14, 12, 7, 5);
+        oval('#ffb69e', 13, 14, 5, 2);
+        box(ink, 17, 10, 2, 2);
+        line(gilt, 8, 10, 4, 7);
+        line(gilt, 11, 15, 6, 20);
+        break;
+      case 'angler':
+        oval('#5558c0', 11, 15, 8, 5);
+        shape('#7745af', [
+          [2, 10],
+          [6, 15],
+          [2, 19],
+        ]);
+        box(aqua, 15, 14, 2, 2);
+        line(mint, 9, 11, 12, 6);
+        line(mint, 12, 6, 17, 6);
+        spark(gilt, 18, 6, 3);
+        break;
+      case 'heart':
+        oval(red, 7, 9, 5);
+        oval(red, 16, 9, 5);
+        shape(red, [
+          [2, 10],
+          [21, 10],
+          [12, 21],
+        ]);
+        line('#b62839', 20, 11, 12, 19, 1);
+        box(paper, 5, 6, 3, 2);
+        box(paper, 4, 8, 2, 2);
+        break;
+      case 'book':
+      case 'spellbook':
+        box(brown, 4, 3, 16, 18);
+        box(paper, 5, 15, 14, 5);
+        box(kind === 'book' ? sea : '#7139ae', 4, 3, 16, 14);
+        box(gilt, 5, 3, 2, 14);
+        box(gilt, 8, 4, 10);
+        box(gilt, 8, 15, 10);
+        if (kind === 'spellbook') spark(gilt, 13, 9, 3);
+        else {
+          box(paper, 9, 7, 8, 5);
+          box(brown, 10, 8, 6);
+          box(brown, 10, 10, 4);
+        }
+        box(red, 14, 17, 3, 5);
+        break;
+      case 'tea':
+        oval(brown, 12, 19, 9, 2);
+        oval(gilt, 12, 18, 9, 2);
+        oval(ivory, 18, 12, 4);
+        oval(brown, 18, 12, 2);
+        box('#f39968', 4, 8, 13, 9);
+        box(paper, 5, 8, 10, 9);
+        oval(fire, 10, 8, 6, 2);
+        oval(brown, 10, 8, 5, 1);
+        box(ivory, 8, 12, 4, 2);
+        for (let y = 0; y < 5; y++) box(aqua, 11 + sin(y * 1.4), 2 + y, 2);
+        break;
+      case 'boots':
+        for (const [x, y] of [
+          [2, 3],
+          [11, 6],
+        ]) {
+          box(brown, x, y, 7, 13);
+          box(fire, x, y, 7, 3);
+          box(gilt, x + 1, y, 5);
+          box(brown, x + 4, y + 8, 5, 5);
+          box('#ac4e2f', x + 1, y + 4, 5, 8);
+          box(ink, x, y + 12, 9, 2);
+          box(gilt, x + 3, y + 6, 4, 2);
+          box(paper, x + 4, y + 6, 2);
+        }
+        break;
+      case 'cat':
+      case 'fox':
+      case 'owl':
+      case 'chick': {
+        const fur = { cat: '#e09764', fox: '#f2622f', owl: '#905645', chick: '#ffc531' }[kind];
+        if (kind === 'chick') box(fire, 10, 2, 4, 6);
+        else {
+          shape(fur, [
+            [4, 3],
+            [12, 11],
+            [4, 12],
+          ]);
+          shape(fur, [
+            [19, 3],
+            [12, 11],
+            [19, 12],
+          ]);
+        }
+        oval(fur, 12, 13, 9, 7);
+        if (kind === 'owl') {
+          for (const x of [8, 16]) {
+            oval(paper, x, 12, 4);
+            oval(ink, x, 12, 2);
+            box(ivory, x, 11);
+          }
+          box(fire, 11, 15, 3, 3);
+        } else {
+          oval(paper, 12, 16, 5, 3);
+          for (const x of [7, 15]) {
+            box(ink, x, 11, 2, 3);
+            box(ivory, x, 11);
+          }
+          box(kind === 'chick' ? fire : ink, 11, 15, 3, 2);
+          if (kind === 'cat') for (const x of [2, 17]) box(paper, x, 15, 5);
+          if (kind === 'fox') {
+            box(ivory, 4, 14, 4, 2);
+            box(ivory, 16, 14, 4, 2);
+          }
+        }
+        break;
+      }
+      case 'turtle':
+        for (const x of [5, 14]) for (const y of [5, 16]) oval(mint, x, y, 2);
+        oval('#196556', 10, 12, 8, 6);
+        oval(mint, 10, 12, 6, 5);
+        oval('#6ebc49', 10, 12, 4);
+        oval(mint, 19, 11, 3);
+        box(ink, 19, 10, 2, 2);
+        box('#d5ff92', 6, 9, 5);
+        break;
+      case 'crab':
+        for (const x of [4, 18]) {
+          box(red, x, 7, 2, 9);
+          oval(red, x, 7, 2);
+          box(ink, x, 5);
+        }
+        for (const x of [5, 9, 13, 17]) box(red, x, 15, 2, 4);
+        oval(red, 12, 13, 7, 4);
+        for (const x of [8, 14]) {
+          oval(paper, x, 10, 2);
+          box(ink, x, 10, 2, 2);
+        }
+        box(fire, 10, 14, 5, 2);
+        break;
+      case 'tree':
+        box(brown, 10, 12, 4, 9);
+        for (const [x, y] of [
+          [7, 11],
+          [15, 11],
+          [11, 7],
+        ]) {
+          oval('#16785a', x, y, 5);
+          oval(mint, x, y - 1, 4);
+        }
+        box('#c4fd61', 9, 4, 4);
+        box(red, 6, 11, 2, 2);
+        box(red, 14, 7, 2, 2);
+        break;
+      case 'piano':
+        box(ink, 2, 5, 20, 14);
+        box('#a64145', 3, 6, 18, 3);
+        box(gilt, 4, 7, 6);
+        for (let x = 3; x < 20; x += 3) box(ivory, x, 10, 2, 8);
+        for (const x of [5, 8, 14, 17]) box(ink, x, 10, 2, 4);
+        break;
+      case 'bridge':
+        box(brown, 2, 14, 20, 3);
+        box(gilt, 2, 14, 20);
+        for (const x of [5, 17]) {
+          box(red, x, 5, 2, 14);
+          box(gilt, x, 5);
+        }
+        line(red, 6, 6, 12, 12);
+        line(red, 12, 12, 18, 6);
+        box(aqua, 2, 20, 20);
+        break;
+      case 'windmill':
+        box(paper, 8, 10, 8, 11);
+        box(red, 7, 10, 10, 3);
+        box(brown, 11, 17, 3, 4);
+        for (const dx of [-1, 1])
+          for (const dy of [-1, 1]) line('#e69a52', 11, 10, 11 + dx * 7, 10 + dy * 7, 2);
+        oval(gilt, 12, 11, 2);
+        break;
+      case 'fireworks':
+        for (let i = 0; i < 10; i++) {
+          const a = (i * tau) / 10;
+          line(
+            [gilt, mint, red][i % 3],
+            11 + cos(a) * 3,
+            10 + sin(a) * 3,
+            11 + cos(a) * 8,
+            10 + sin(a) * 8,
+            2,
+          );
+        }
+        spark(paper, 12, 11);
+        break;
+      case 'constellation':
+        line(gilt, 5, 7, 10, 16);
+        line(gilt, 10, 16, 17, 5);
+        line(gilt, 5, 7, 17, 5);
+        for (const [x, y] of [
+          [5, 7],
+          [10, 16],
+          [17, 5],
+        ])
+          spark(aqua, x, y, 2);
+        break;
+      case 'crystal':
+        shape('#6534a8', [
+          [5, 10],
+          [11, 2],
+          [18, 9],
+          [13, 21],
+          [6, 18],
+        ]);
+        shape('#bb89fc', [
+          [6, 10],
+          [11, 2],
+          [14, 9],
+          [10, 18],
+        ]);
+        line(aqua, 11, 3, 8, 10, 2);
+        spark(ivory, 14, 10, 2);
+        break;
+      case 'rune':
+        box('#52638b', 4, 3, 16, 18);
+        box('#94c5d8', 4, 3, 15, 2);
+        box('#29264e', 6, 6, 12, 12);
+        for (const i of [-1, 1]) {
+          line(mint, 12, 6, 12 + i * 4, 11);
+          line(aqua, 12 + i * 4, 11, 12, 16);
+        }
+        box(ivory, 11, 10, 2, 3);
+        break;
+      case 'eclipse':
+        oval('#dd3b47', 11, 12, 9);
+        oval(fire, 11, 12, 8);
+        oval(ink, 11, 12, 6);
+        spark(ivory, 17, 5);
+        break;
+      case 'dawn':
+        oval(fire, 11, 11, 7);
+        oval(gilt, 11, 11, 5);
+        for (let i = 0; i < 4; i++) box([mint, sea, sea, aqua][i], 3 + i, 13 + i * 2, 18 - i * 2, 2);
+        box(ivory, 11, 13, 3, 3);
+        break;
+      case 'wand':
+        line(brown, 3, 19, 15, 7, 2);
+        line(gilt, 3, 18, 15, 6);
+        oval('#8e45df', 16, 7, 4);
+        spark(paper, 16, 7);
+        spark(aqua, 7, 6, 1);
+        break;
+      case 'sigil':
+        oval('#68399e', 12, 12, 9);
+        oval(ink, 12, 12, 7);
+        for (let i = 0; i < 5; i++)
+          line(
+            gilt,
+            12 + 7 * sin((i * tau) / 5),
+            12 - 7 * cos((i * tau) / 5),
+            12 + 7 * sin(((i + 2) * tau) / 5),
+            12 - 7 * cos(((i + 2) * tau) / 5),
+          );
+        spark(aqua, 12, 12);
+        break;
+      case 'letter':
+        box(gilt, 5, 4, 15, 17);
+        box(paper, 4, 3, 15, 17);
+        box('#ffc45e', 3, 3, 17, 2);
+        for (let j = 0; j < 3; j++) box(brown, 6, 7 + j * 3, 9 - j, 1);
+        oval(red, 16, 16, 3);
+        box(ivory, 15, 14, 2);
+        break;
+      case 'train':
+        box(brown, 4, 5, 16, 15);
+        box(red, 5, 5, 14, 14);
+        box('#cf8752', 5, 3, 14, 2);
+        box(ink, 6, 7, 12, 7);
+        box(aqua, 7, 8, 4, 5);
+        box(aqua, 13, 8, 4, 5);
+        box(gilt, 7, 16, 2, 2);
+        box(gilt, 15, 16, 2, 2);
+        box(ink, 6, 19, 3, 2);
+        box(ink, 15, 19, 3, 2);
+        break;
+      case 'flag':
+        box(brown, 5, 3, 2, 18);
+        box(gilt, 5, 3, 1, 17);
+        box(red, 7, 5, 7, 7);
+        box(red, 14, 7, 6, 7);
+        box(ivory, 9, 7, 2, 2);
+        box('#b5303f', 14, 11, 2, 3);
+        box(gilt, 4, 2, 4, 2);
+        break;
+      case 'clock':
+        oval(fire, 12, 12, 9);
+        oval(gilt, 12, 11, 8);
+        oval(paper, 12, 11, 7);
+        box(ink, 11, 5, 2, 7);
+        line(ink, 11, 11, 16, 13, 2);
+        oval(red, 12, 11, 1);
+        break;
+      case 'flame':
+        shape(red, [
+          [3, 16],
+          [4, 8],
+          [8, 12],
+          [12, 2],
+          [20, 13],
+          [19, 19],
+          [15, 21],
+          [7, 21],
+        ]);
+        shape(fire, [
+          [6, 18],
+          [10, 13],
+          [13, 7],
+          [16, 15],
+          [18, 18],
+          [16, 20],
+          [8, 21],
+        ]);
+        oval(gilt, 12, 17, 3, 4);
+        box(ivory, 11, 16, 2, 4);
+        break;
+      case 'leaf':
+        shape('#457849', [
+          [3, 9],
+          [10, 5],
+          [20, 3],
+          [19, 12],
+          [14, 18],
+          [7, 18],
+        ]);
+        shape(mint, [
+          [3, 9],
+          [10, 5],
+          [20, 3],
+          [6, 16],
+        ]);
+        line('#dbfd73', 4, 20, 16, 7);
+        line('#dbfd73', 8, 16, 7, 9);
+        line('#dbfd73', 10, 13, 16, 14);
+        break;
+      case 'pearl':
+        oval('#9266ae', 12, 12, 9);
+        oval('#e89dfd', 11, 11, 8);
+        oval('#bbf3ff', 10, 10, 7);
+        oval(ivory, 9, 8, 4);
+        spark(ivory, 16, 5);
+        break;
+      case 'tower':
+        box(paper, 8, 8, 8, 13);
+        box(red, 8, 10, 8, 3);
+        box(red, 8, 16, 8, 3);
+        box(ink, 6, 5, 12, 4);
+        box(gilt, 8, 5, 8, 3);
+        shape(red, [
+          [5, 5],
+          [12, 2],
+          [19, 5],
+        ]);
+        box(ink, 11, 19, 2, 2);
+        break;
+      case 'pouch':
+        oval(brown, 12, 9, 6);
+        oval(paper, 12, 9, 4);
+        box(brown, 3, 8, 18, 12);
+        box('#d0763e', 4, 9, 16, 10);
+        box('#ffb456', 4, 9, 16, 5);
+        box(brown, 10, 13, 4, 4);
+        box(gilt, 11, 14, 2, 2);
+        break;
+      case 'hammer':
+        line(brown, 4, 19, 15, 6, 3);
+        line('#ea954e', 4, 18, 15, 6);
+        shape(ink, [
+          [8, 6],
+          [13, 2],
+          [21, 9],
+          [17, 14],
+        ]);
+        shape('#678aa1', [
+          [9, 6],
+          [13, 3],
+          [20, 9],
+          [17, 12],
+        ]);
+        line(ivory, 10, 5, 16, 10);
+        break;
+      case 'boat':
+        box(ink, 11, 3, 2, 14);
+        shape(ivory, [
+          [10, 4],
+          [10, 16],
+          [2, 16],
+        ]);
+        shape(hue, [
+          [13, 6],
+          [21, 16],
+          [13, 16],
+        ]);
+        box('#b7d5de', 4, 15, 7);
+        box(red, 12, 3, 6, 2);
+        shape(brown, [
+          [2, 17],
+          [21, 17],
+          [18, 21],
+          [5, 21],
+        ]);
+        box(fire, 3, 17, 17);
+        break;
+      case 'ticket':
+        box('#ac5626', 2, 5, 20, 14);
+        box('#ffc750', 2, 5, 20, 12);
+        box(paper, 4, 8, 11, 7);
+        box('#d57c2c', 5, 9, 9, 2);
+        for (let y = 5; y < 18; y += 3) box(brown, 16, y, 1, 2);
+        box(ink, 18, 7, 2, 8);
+        box(sea, 5, 12, 6, 2);
+        break;
+      case 'stamp':
+        box(paper, 4, 3, 16, 18);
+        for (let i = 4; i < 20; i += 4) {
+          box(paper, 3, i, 18, 2);
+          box(paper, i, 2, 2, 20);
+        }
+        box(sea, 6, 5, 12, 14);
+        oval(gilt, 10, 9, 2);
+        shape(mint, [
+          [6, 18],
+          [11, 11],
+          [15, 16],
+          [17, 12],
+          [17, 18],
+        ]);
+        box(ivory, 7, 17, 9);
+        break;
+      case 'mail':
+        box('#d98641', 2, 5, 20, 14);
+        box(paper, 2, 5, 19, 12);
+        line(brown, 2, 6, 12, 13);
+        line(brown, 12, 13, 21, 6);
+        line('#e2ac75', 2, 17, 8, 12);
+        line('#e2ac75', 20, 17, 15, 12);
+        oval(red, 12, 13, 3);
+        box(ivory, 11, 11, 2);
+        break;
+      case 'bell':
+      case 'lamp':
+        oval(gilt, 11, 4, 2);
+        oval(brown, 11, 4, 1);
+        oval(fire, 11, 18, 3);
+        oval(gilt, 11, 12, 7, 7);
+        box(fire, 14, 8, 3, 9);
+        box(ivory, 7, 8, 2, 6);
+        box(brown, 3, 16, 17, 3);
+        box(gilt, 3, 16, 17);
+        if (kind === 'lamp') {
+          box(ink, 4, 9, 15, 6);
+          box(fire, 6, 9, 11, 5);
+          box(ivory, 9, 10, 5, 4);
+          box(red, 4, 7, 15, 2);
+        }
+        break;
+      case 'lens':
+      case 'key':
+        line(brown, 10, 10, 19, 19, 3);
+        line(gilt, 11, 10, 20, 19);
+        box(gilt, 15, 17, 3, 4);
+        oval('#c66424', 9, 9, 7);
+        oval(gilt, 9, 8, 6);
+        oval(ink, 9, 8, 5);
+        if (kind === 'lens') {
+          oval(sea, 9, 8, 4);
+          oval(aqua, 8, 7, 3);
+          line(ivory, 6, 7, 9, 4);
+        } else oval(paper, 9, 8, 3);
+        break;
+      case 'feather':
+        shape(mint, [
+          [4, 18],
+          [6, 10],
+          [13, 4],
+          [21, 2],
+          [19, 11],
+          [13, 16],
+        ]);
+        shape('#0b7e88', [
+          [5, 18],
+          [20, 3],
+          [17, 12],
+          [13, 16],
+        ]);
+        line(ivory, 5, 16, 11, 6);
+        line(gilt, 3, 21, 17, 7, 1);
+        break;
+      case 'disc':
+      case 'radio':
+        if (kind === 'disc') {
+          oval(ink, 12, 12, 9);
+          oval('#595377', 12, 12, 7);
+          oval(ink, 12, 12, 6);
+          oval(hue, 12, 12, 4);
+          oval(ivory, 12, 12, 1);
+          box(ivory, 7, 6, 3);
+        } else {
+          line(gilt, 7, 7, 17, 2);
+          box(brown, 2, 6, 20, 14);
+          box('#d36c2b', 3, 7, 18, 11);
+          box(gilt, 3, 7, 18);
+          oval(ink, 8, 13, 4);
+          oval('#875546', 8, 13, 3);
+          box(gilt, 14, 10, 6, 3);
+          box(ink, 15, 15, 2, 2);
+          box(ink, 18, 15, 2, 2);
+        }
+        break;
+      case 'note':
+        box(mint, 7, 5, 2, 13);
+        box(mint, 18, 3, 2, 13);
+        line(mint, 7, 5, 17, 3, 3);
+        line(aqua, 7, 5, 17, 3);
+        oval(mint, 5, 18, 3, 2);
+        oval(mint, 16, 16, 3, 2);
+        break;
+      case 'fish':
+        shape(hue, [
+          [8, 12],
+          [2, 7],
+          [2, 17],
+        ]);
+        oval(hue, 14, 12, 7, 6);
+        box(paper, 11, 7, 2, 11);
+        box(ink, 17, 10, 2, 2);
+        box(gilt, 14, 16, 4);
+        break;
+      case 'shell':
+      case 'coral':
+      case 'flower':
+      case 'apple':
+        if (kind === 'apple') {
+          oval(red, 9, 13, 6, 7);
+          oval(red, 15, 13, 6, 7);
+          line(brown, 11, 8, 13, 3, 2);
+          oval(mint, 16, 5, 3, 2);
+          box(ivory, 6, 10, 2, 3);
+        } else if (kind === 'flower') {
+          for (let i = 0; i < 8; i++) oval(ivory, 12 + 6 * cos((i * PI) / 4), 12 + 6 * sin((i * PI) / 4), 3);
+          oval(fire, 12, 12, 4);
+          oval(gilt, 11, 11, 3);
+        } else {
+          for (let i = -2; i <= 2; i++) {
+            line('#f66e73', 11, 18, 11 + i * 4, 6 + abs(i), 2);
+            oval('#ff9688', 11 + i * 4, 6 + abs(i), kind === 'shell' ? 3 : 1);
+            line(gilt, 12, 18, 12 + i * 4, 7 + abs(i));
+          }
+          box(red, 8, 18, 8, 2);
+        }
+        break;
+      case 'terminal':
+      case 'game':
+      case 'car':
+        box('#d88840', 3, 5, 18, 13);
+        box(paper, 3, 5, 17, 11);
+        box(ink, 5, 7, 13, 7);
+        if (kind === 'car') {
+          box(red, 2, 12, 20, 6);
+          box(ink, 4, 17, 4, 3);
+          box(ink, 16, 17, 4, 3);
+          box(gilt, 4, 13, 3, 2);
+          box(gilt, 17, 13, 3, 2);
+        } else {
+          line(mint, 7, 8, 9, 10);
+          line(mint, 9, 10, 7, 12);
+          box(mint, 11, 12, 4);
+          box('#d18432', 5, 18, 13, 2);
+        }
+        break;
+      case 'cloud':
+        oval('#8bd5fc', 12, 14, 9, 5);
+        oval(ivory, 12, 10, 5);
+        oval(ivory, 6, 13, 4);
+        oval(ivory, 18, 13, 3);
+        break;
+      case 'ball':
+        oval(sea, 12, 9, 7);
+        oval(aqua, 11, 8, 5);
+        oval(ivory, 10, 7, 2);
+        box(red, 4, 18, 16, 3);
+        box(gilt, 5, 18, 13);
+        break;
+      case 'snake':
+        box(mint, 4, 4, 8, 7);
+        box(mint, 8, 8, 4, 7);
+        box(mint, 4, 12, 8, 6);
+        box(mint, 4, 16, 15, 4);
+        box(mint, 16, 13, 4, 7);
+        box(ink, 5, 6, 2, 2);
+        box('#f4ff9c', 5, 4, 5);
+        box('#81fa99', 9, 12, 2, 2);
+        box('#81fa99', 6, 16, 2, 2);
+        oval(red, 17, 6, 3);
+        box(ivory, 16, 5);
+        break;
+      case 'rocket':
+        shape(red, [
+          [4, 20],
+          [6, 10],
+          [12, 16],
+        ]);
+        shape(red, [
+          [11, 17],
+          [18, 13],
+          [19, 20],
+        ]);
+        shape(ivory, [
+          [6, 14],
+          [9, 6],
+          [19, 3],
+          [18, 11],
+          [11, 17],
+        ]);
+        shape(red, [
+          [13, 5],
+          [19, 3],
+          [18, 10],
+        ]);
+        oval(ink, 12, 10, 3);
+        oval(aqua, 12, 10, 2);
+        line(fire, 4, 19, 7, 16, 2);
+        box(gilt, 5, 19, 2);
+        break;
+      case 'disk':
+        box('#534d95', 3, 3, 18, 18);
+        box(aqua, 7, 3, 10, 6);
+        box(ink, 12, 3, 3, 5);
+        box(paper, 6, 11, 12, 10);
+        box(red, 6, 11, 12, 2);
+        box('#a6877b', 8, 15, 7);
+        box('#a6877b', 8, 17, 6);
+        break;
+      case 'rock':
+        oval('#963733', 12, 12, 9);
+        oval('#d46537', 11, 11, 8);
+        oval('#ffac59', 10, 10, 6);
+        oval(brown, 8, 8, 2);
+        oval('#d46b41', 13, 13, 3);
+        oval('#a3311f', 16, 6, 1);
+        box('#8d5236', 7, 15, 3);
+        break;
+      case 'cube':
+        shape(mint, [
+          [4, 8],
+          [12, 3],
+          [20, 8],
+          [12, 13],
+        ]);
+        shape(sea, [
+          [4, 9],
+          [12, 13],
+          [12, 21],
+          [4, 17],
+        ]);
+        shape('#1d396e', [
+          [12, 13],
+          [20, 9],
+          [20, 17],
+          [12, 21],
+        ]);
+        line(ivory, 4, 8, 12, 12);
+        line(ivory, 12, 12, 20, 8);
+        box(aqua, 12, 12, 1, 9);
+        spark(ivory, 11, 8);
+        break;
+      case 'pine':
+        box(brown, 10, 15, 4, 6);
+        for (let i = 2; i >= 0; i--) {
+          const top = 2 + 4 * i,
+            r = 4 + i * 2;
+          shape('#16806c', [
+            [12, top],
+            [12 + r, top + 8],
+            [12 - r, top + 8],
+          ]);
+          shape(ivory, [
+            [12, top],
+            [12 + r - 1, top + 6],
+            [12, top + 4],
+            [12 - r + 1, top + 6],
+          ]);
+        }
+        break;
+      case 'spring':
+        oval('#613854', 12, 16, 10, 5);
+        oval(sea, 12, 14, 9, 4);
+        oval(aqua, 12, 13, 7, 2);
+        for (let x = 6; x <= 16; x += 5) for (let i = 0; i < 8; i++) box(ivory, x + sin(i * 0.8), 4 + i, 2);
+        break;
+      case 'aurora':
+        oval('#2e2d82', 12, 12, 9);
+        for (let j = 0; j < 14; j++) {
+          const v = 9 + round(3 * sin(j * 0.45));
+          box('#247db5', 5 + j, v - 2, 1, 8);
+          box(mint, 5 + j, v + 2, 1, 3);
+          box(aqua, 5 + j, v + 4);
+        }
+        spark(ivory, 9, 7);
+        break;
+      case 'film':
+        box('#383254', 2, 4, 20, 16);
+        for (let x = 3; x < 21; x += 4) {
+          box(paper, x, 5, 2, 2);
+          box(paper, x, 17, 2, 2);
+        }
+        box('#ffa66c', 4, 8, 16, 8);
+        oval(gilt, 12, 11, 3);
+        shape('#653774', [
+          [4, 15],
+          [9, 11],
+          [14, 14],
+          [16, 11],
+          [19, 15],
+        ]);
+        break;
+      case 'meal':
+        box(brown, 2, 5, 20, 15);
+        box(ink, 3, 6, 18, 12);
+        box(paper, 4, 7, 8, 10);
+        oval(red, 8, 12, 2);
+        box(mint, 13, 7, 6, 4);
+        box(gilt, 13, 12, 6, 2);
+        box('#ed7747', 13, 15, 6, 2);
+        break;
+      case 'salt':
+        box(brown, 9, 2, 6, 6);
+        box(gilt, 9, 2, 6, 2);
+        box(aqua, 8, 5, 8, 5);
+        oval(sea, 12, 14, 8, 7);
+        oval(aqua, 11, 13, 6);
+        shape(ivory, [
+          [6, 17],
+          [10, 12],
+          [12, 15],
+          [15, 11],
+          [18, 17],
+        ]);
+        box(ivory, 9, 8, 2, 3);
+        break;
+      case 'whale':
+        oval('#2073b9', 10, 14, 8, 6);
+        oval('#71b9e6', 9, 12, 6, 4);
+        oval(ivory, 9, 17, 5, 2);
+        box(ink, 6, 12, 2, 2);
+        shape(sea, [
+          [14, 14],
+          [18, 12],
+          [17, 8],
+          [20, 10],
+          [22, 7],
+          [21, 14],
+          [15, 17],
+        ]);
+        box(aqua, 10, 5, 2, 4);
+        box(aqua, 7, 4, 3, 2);
+        box(aqua, 12, 3, 3, 2);
+        break;
+      case 'pulse':
+        box(ink, 2, 5, 20, 14);
+        box('#14476c', 3, 6, 18, 12);
+        for (const [x, y, r, s] of [
+          [4, 12, 7, 12],
+          [7, 12, 9, 9],
+          [9, 9, 12, 16],
+          [12, 16, 15, 7],
+          [15, 7, 17, 12],
+          [17, 12, 20, 12],
+        ])
+          line(mint, x, y, r, s);
+        box(ivory, 15, 7, 1, 2);
+        break;
+      case 'chord':
+        for (let i = 0; i < 3; i++) {
+          const x = 4 + i * 6,
+            y = 18 - i * 3;
+          box(gilt, x + 1, y - 9, 2, 9);
+          oval([mint, gilt, red][i], x, y, 2, 2);
+          box(ivory, x - 1, y - 1);
+        }
+        line(gilt, 5, 9, 18, 3, 2);
+        break;
+      case 'crate':
+        box(brown, 4, 4, 16, 16);
+        box('#bf6529', 6, 6, 12, 12);
+        line(gilt, 4, 4, 18, 18, 2);
+        line(gilt, 4, 18, 18, 4, 2);
+        box(gilt, 4, 4, 15);
+        break;
+      case 'gem':
+        shape(mint, [
+          [2, 9],
+          [7, 4],
+          [17, 4],
+          [22, 9],
+          [12, 21],
+        ]);
+        shape(sea, [
+          [2, 9],
+          [22, 9],
+          [12, 21],
+        ]);
+        shape(aqua, [
+          [8, 9],
+          [12, 4],
+          [16, 9],
+          [12, 20],
+        ]);
+        box(ivory, 4, 8, 14);
+        break;
+      case 'star': {
+        const points = Array.from({ length: 10 }, (_, i) => [
+          12 + sin((i * PI) / 5) * (i % 2 ? 5 : 10),
+          12 - cos((i * PI) / 5) * (i % 2 ? 5 : 10),
+        ]);
+        shape(gilt, points);
+        shape(fire, [
+          [12, 13],
+          [18, 19],
+          [18, 12],
+          [21, 10],
+        ]);
+        spark(ivory, 9, 10);
+        break;
+      }
+      case 'sun':
+      case 'snow':
+        for (let i = 0; i < 8; i++)
+          line(
+            kind === 'sun' ? fire : aqua,
+            12,
+            12,
+            12 + 9 * cos((i * PI) / 4),
+            12 + 9 * sin((i * PI) / 4),
+            2,
+          );
+        oval(kind === 'sun' ? gilt : ivory, 12, 12, 6);
+        oval(ivory, 10, 10, 2);
+        break;
+      case 'globe':
+      case 'planet':
+      case 'moon':
+        oval(kind === 'globe' ? sea : '#935fd4', 12, 12, 8);
+        if (kind === 'globe') {
+          oval(mint, 8, 10, 3, 4);
+          oval(mint, 14, 14, 3, 2);
+          oval(mint, 15, 7, 3, 2);
+        } else if (kind === 'moon') {
+          oval(gilt, 11, 11, 8);
+          g.globalCompositeOperation = 'destination-out';
+          oval(ink, 15, 8, 7);
+          g.globalCompositeOperation = 'source-over';
+          spark(ivory, 17, 7, 2);
+        } else {
+          line(fire, 2, 16, 21, 7, 2);
+          line(gilt, 2, 16, 21, 7);
+        }
+        if (kind !== 'moon') box(ivory, 9, 5, 5);
+        break;
+      default:
+        oval(fire, 12, 12, 9);
+        oval(gilt, 12, 11, 8);
+        oval(ink, 12, 11, 6);
+        line(ivory, 8, 15, 15, 8, 2);
+        line(red, 12, 11, 15, 8, 2);
+    }
+    // Keep a single, crisp silhouette around even the thinnest details.
+    // Small enamel inlays distinguish related souvenirs from different ports.
+    if (kind === 'bell' || kind === 'lamp') box(theme, 5, 17, 14);
+    if (kind === 'compass') line(theme, 9, 11, 14, 6, 2);
+    if (kind === 'mail') oval(theme, 12, 13, 2);
+    if (kind === 'star' || kind === 'chord') box(theme, 11, 12, 3, 2);
+    if (kind === 'sun' || kind === 'moon') box(theme, 11, 15, 3);
+    if (kind === 'gem' || kind === 'snow') box(theme, 11, 10, 2, 3);
+    if (kind === 'shell' || kind === 'coral') box(theme, 8, 18, 8, 2);
+    if (kind === 'ticket') box(theme, 5, 12, 6, 2);
+    if (kind === 'stamp') box(theme, 7, 17, 9);
+    if (kind === 'note') box(theme, 3, 18, 4);
+    if (kind === 'disc') box(theme, 11, 10, 2);
+    if (kind === 'crate') box(theme, 11, 11, 2, 2);
+    if (kind === 'pine') box(theme, 10, 6, 3);
+    if (kind === 'flame') box(theme, 11, 16, 2);
+    // A shared object acquires the trim of its island or the task it
+    // commemorates. Use the catalogue motif, never the translated title.
+    if (kind === 'mail' && place === 'harbor' && variant > 2) {
+      box(ink, 2, 16, 20, 5);
+      box(sea, 3, 17, 18, 3);
+      box(ivory, 9, 17, 5);
+    }
+    if (kind === 'rune') {
+      if (place === 'beacon') spark(gilt, 12, 11, 2);
+      if (place === 'voyage') {
+        box(sea, 6, 11, 12, 4);
+        box(aqua, 8, 11, 5);
+      }
+    }
+    if (place === 'bay') {
+      if (kind === 'flower') {
+        oval('#f192ac', 12, 12, 6);
+        oval(gilt, 12, 12, 4);
+      }
+      if (kind === 'crystal') spark(gilt, 16, 6, 3);
+      if (kind === 'gem' && variant > 10) {
+        line(gilt, 4, 9, 12, 20);
+        line(gilt, 12, 20, 19, 9);
+        oval(gilt, 12, 10, 3);
+      }
+      if (kind === 'lamp' && variant > 10) {
+        box(red, 4, 7, 15, 9);
+        box(gilt, 7, 8, 9, 7);
+        box(ivory, 11, 8, 2, 7);
+      }
+      if (kind === 'crate' && variant > 15) {
+        box('#9f5033', 5, 5, 14, 13);
+        box(gilt, 4, 10, 16, 2);
+        box(ink, 10, 10, 4, 5);
+        box(gilt, 11, 11, 2, 2);
+      }
+      if (kind === 'lens') spark(ivory, 11, 9, 2);
+      if (kind === 'pouch' && variant > 20) {
+        box(red, 4, 11, 16, 3);
+        box(red, 11, 8, 3, 11);
+        oval(gilt, 12, 12, 3);
+      }
+      if (kind === 'key') oval(mint, 9, 8, 3);
+      if (kind === 'fireworks') spark(gilt, 18, 6, 2);
+    }
+    if (place === 'sky' && kind === 'leaf') {
+      g.globalCompositeOperation = 'source-atop';
+      box('#ffc427aa', 2, 2, 20, 20);
+      g.globalCompositeOperation = 'source-over';
+    }
+    if (place === 'fish' && kind === 'spellbook') {
+      box(sea, 7, 3, 13, 13);
+      oval(aqua, 14, 10, 3, 2);
+      box(aqua, 10, 9, 2, 3);
+    }
+    if (place === 'courier') {
+      if (kind === 'crystal') {
+        g.globalCompositeOperation = 'source-atop';
+        box('#25bfff9d', 2, 2, 20, 20);
+        g.globalCompositeOperation = 'source-over';
+      }
+      if (kind === 'shell' && variant > 5) oval(ivory, 12, 13, 3);
+      if (kind === 'pine' && variant > 4) {
+        box(brown, 8, 17, 8, 5);
+        box(fire, 7, 16, 10, 2);
+      }
+      if (kind === 'boat') {
+        box(gilt, 4, 17, 15, 2);
+        box(mint, 13, 4, 5, 2);
+      }
+    }
+    const mask = g.getImageData(0, 0, 24, 24).data;
+    g.globalCompositeOperation = 'destination-over';
+    for (let i = 0; i < 576; i++) if (mask[4 * i + 3]) box(ink, (i % 24) - 1, floor(i / 24) - 1, 3, 3);
+    tokenCache.set(key, canvas);
+    return canvas;
+  }
+
+  function icon(canvas, item) {
+    canvas.width = canvas.height = 96;
+    const g = canvas.getContext('2d');
+    g.imageSmoothingEnabled = false;
+    g.drawImage(token(item, locationFor(item)), 0, 0, 96, 96);
+  }
+
+  function landscape(canvas, group) {
+    const place = locationFor({ group });
+    const item = { id: place + '-1', group: place };
+    canvas.width = 198;
+    canvas.height = 150;
+    const g = canvas.getContext('2d');
+    g.imageSmoothingEnabled = false;
+    g.fillStyle = ink;
+    g.fillRect(0, 0, 198, 150);
+    const art = scene(place, hash(item.id), item);
+    g.imageSmoothingEnabled = art.width > 198;
+    g.drawImage(art, 0, 0, 198, 150);
+    return canvas;
+  }
+
+  function draw(canvas, item) {
+    const place = locationFor(item);
+    const en = item.lang === 'en',
+      [cn, name, , theme] = profiles[place];
+    const id = String(item.id || place),
+      seed = hash(id);
+    canvas.width = 900;
+    canvas.height = 1200;
+    const g = canvas.getContext('2d');
+    g.imageSmoothingEnabled = false;
+    const box = (c, x, y, w, h) => {
+      g.fillStyle = c;
+      g.fillRect(x, y, w, h);
+    };
+    const text = (s, x, y, c, size, width, align = 'center', family = 'Jersey, Fusion, monospace') => {
+      g.fillStyle = c;
+      g.font = size + 'px ' + family;
+      g.textAlign = align;
+      g.textBaseline = 'middle';
+      g.fillText(s, x, y, width);
+    };
+    const game = 'Fusion, FusionFull, "Microsoft YaHei", sans-serif';
+    const stamp = token(item, place);
+    box(ink, 0, 0, 900, 1200);
+    box(theme, 12, 12, 876, 1176);
+    box(paper, 20, 20, 860, 1160);
+    for (let i = 25; i <= 1175; i += 25) {
+      for (const [x, y] of [
+        [18, i],
+        [882, i],
+        [i, 18],
+        [i, 1182],
+      ]) {
+        g.fillStyle = ink;
+        g.beginPath();
+        g.arc(x, y, 7, 0, tau);
+        g.fill();
+      }
+    }
+    box(theme, 38, 37, 824, 1126);
+    box(paper, 42, 41, 816, 1118);
+    for (const x of [45, 843])
+      for (const y of [44, 1144]) {
+        box(theme, x, y, 12, 12);
+        box(gilt, x + 3, y + 3, 6, 6);
+      }
+    text('QUETZAL', 71, 89, ink, 62, 287, 'left');
+    box(theme, 279, 70, 4, 32);
+    text('ISLAND POST', 302, 87, theme, 39, 255, 'left');
+    for (let n = 0; n < 3; n++)
+      for (let x = 491; x < 622; x += 4) box('#bb8542', x, 72 + n * 11 + round(1.5 * sin(x / 14)) * 3, 4, 3);
+    box(theme, 646, 58, 188, 55);
+    text('NO. ' + String(max(1, Math.trunc(item.number) || 1)).padStart(3, '0'), 740, 88, paper, 50, 158);
+    box(ink, 51, 125, 798, 609);
+    g.drawImage(scene(place, seed, item), 54, 129, 792, 600);
+    box(ink, 54, 651, 792, 78);
+    box(gilt, 54, 651, 792, 4);
+    box(gilt, 85, 689, 33, 5);
+    box(gilt, 99, 675, 5, 33);
+    box(gilt, 94, 684, 15, 15);
+    box(ivory, 99, 689, 5, 5);
+    const region = item.region || (en ? name : cn);
+    const translation = item.regionEn || (!item.region || region === cn ? name : '');
+    const showTranslation = !en && translation && region.length <= 6;
+    text(
+      en ? region.toUpperCase() : region,
+      137,
+      695,
+      ivory,
+      en ? 48 : 42,
+      457,
+      'left',
+      en ? undefined : game,
+    );
+    if (showTranslation)
+      text(
+        translation.toUpperCase(),
+        158 + region.length * 42,
+        695,
+        gilt,
+        36,
+        436 - region.length * 42,
+        'left',
+      );
+    const seal = grid(52, 52);
+    for (let j = 0; j < 24; j++)
+      seal.oval(ink, 26 + cos((j * PI) / 12) * 21, 26 + sin((j * PI) / 12) * 21, 4);
+    seal.oval(ink, 26, 26, 24);
+    seal.oval(gilt, 26, 26, 23);
+    seal.oval('#bf8141', 26, 26, 22);
+    seal.oval(ink, 26, 26, 21);
+    seal.oval(paper, 26, 26, 20);
+    seal.oval('#ffde8e', 26, 26, 17);
+    seal.g.drawImage(stamp, 8, 8, 36, 36);
+    g.drawImage(seal.canvas, 611, 535, 208, 208);
+    const title = String(item.title || (en ? name : cn));
+    text(title, 450, 812, ink, en ? 79 : 65, 749, 'center', en ? undefined : game);
+    for (const x of [124, 478]) box('#bc8951', x, 871, 299, 3);
+    g.save();
+    g.translate(450, 872);
+    g.rotate(PI / 4);
+    box(theme, -10, -10, 20, 20);
+    box('#f4b843', -5, -5, 10, 10);
+    g.restore();
+    const body = String(item.desc || '')
+      .trim()
+      .replace(/\s+/g, ' ');
+    let lines = [],
+      size = 36;
+    const chunks = en ? body.split(' ') : Array.from(body);
+    function wrap(width) {
+      const rows = [];
+      let line = '';
+      for (const part of chunks) {
+        const add = line + (line && en ? ' ' : '') + part;
+        if (line && g.measureText(add).width > width && !/^[，。！？；：、）》」]/u.test(part)) {
+          rows.push(line);
+          line = part;
+        } else line = add;
+      }
+      if (line) rows.push(line);
+      return rows;
+    }
+    for (; size >= 22; size -= 2) {
+      g.font = size + 'px ' + game;
+      lines = wrap(713);
+      if (lines.length * size * 1.4 <= 162) break;
+    }
+    if (lines.length > 1) {
+      let lo = round(g.measureText(body).width / lines.length),
+        hi = 713;
+      while (hi - lo > 4) {
+        const mid = round((lo + hi) / 2),
+          next = wrap(mid);
+        if (next.length <= lines.length) {
+          lines = next;
+          hi = mid;
+        } else lo = mid;
+      }
+    }
+    lines
+      .slice(0, 5)
+      .forEach((s, i) =>
+        text(
+          i === 4 && lines.length > 5 ? s + '…' : s,
+          450,
+          970 + (i - (min(5, lines.length) - 1) / 2) * size * 1.4,
+          ink,
+          size,
+          746,
+          'center',
+          game,
+        ),
+      );
+    for (let x = 67; x < 825; x += 18) box(theme, x, 1069, 10, 3);
+    box(theme, 80, 1100, 35, 33);
+    for (let i = 0; i < 3; i++) box(paper, 86 + i * 4, 1115 + 4 * i, 6, 5);
+    for (let i = 0; i < 4; i++) box(paper, 95 + i * 4, 1122 - 4 * i, 5, 5);
+    text(en ? 'COLLECTED' : '已收藏', 134, 1119, theme, en ? 40 : 32, 185, 'left', en ? undefined : game);
+    text(domain.toUpperCase(), 817, 1120, ink, 43, 500, 'right');
+    return canvas;
+  }
+  window.IslandCardArt = { draw, icon, groupName, landscape };
+})();
+;
+/* game/relics.js */
+// An append-only catalogue. IDs are local to each island: append new rows to
+// the end of a group so older postcards keep their original identifiers.
+(() => {
+  'use strict';
+
+  const record = (value) => (value && typeof value === 'object' && !Array.isArray(value) ? value : {});
+  const count = (n) => (Number.isSafeInteger(n) && n > 0 ? n : 0);
+  const all = (object, ids) => ids.every((key) => object[key] === true);
+  const regions = ['harbor', 'grove', 'ruins', 'summit', 'beacon'];
+
+  function collect() {
+    const { t, read } = window.site;
+    const cards = [];
+    function group(place, rows) {
+      rows.forEach(([test, motif, zh, en, clue, hint], i) => {
+        cards.push({
+          id: place + '-' + (i + 1),
+          group: place,
+          title: t(zh, en),
+          desc: t(clue, hint),
+          unlocked: !!test,
+          motif,
+        });
+      });
+    }
+    // Read from the active profile only. Never migrate, initialise or write a slot.
+    let old = read('save1', {});
+    if (typeof old === 'string') {
+      try {
+        old = JSON.parse(old);
+      } catch {
+        old = {};
+      }
+    }
+    const game = record(old);
+    const bag = record(game.bag),
+      visited = record(game.visited),
+      done = record(game.done);
+    const greeted = record(game.greeted),
+      mail = record(game.letters),
+      trials = record(game.challenges);
+    const bay = record(game.bay),
+      gifts = record(bay.gifts);
+    const guild = record(game.courier),
+      delivered = record(guild.delivered),
+      found = record(guild.found);
+    const sent = regions.filter((key) => delivered[key] === true).length;
+    const picked = (id) => found[id] === true || delivered[id] === true;
+    const lit = done.beacon === true || gifts.lamp === true;
+    const bell = lit || done.grove === true || bag.bell === true;
+    const lens = lit || done.ruins === true || bag.lens === true;
+    const plume = lit || done.summit === true || bag.feather === true;
+    const goldenKey = bag.key === true || gifts.puzzle === true || all(trials, [...regions, 'voyage']);
+    const voyage = read('voyage.best.v1', 0);
+    const best = Number.isFinite(voyage) && voyage > 0 ? voyage : Infinity;
+    const stars = done.voyage === true || bag.star === true || best !== Infinity || gifts.voyage === true;
+    const pair = game.blocks;
+    const onPad =
+      Array.isArray(pair) &&
+      pair.some((p) => Array.isArray(p) && ((p[0] === 17 && p[1] === 5) || (p[0] === 21 && p[1] === 12)));
+    const seals = record(game.seq).beacon;
+
+    // Rows that start with false need an action that legacy saves never recorded.
+    // Inn, homecoming, festival and radio controllers supply those events through
+    // IslandTrips.award. The trip ledger merges them after collect() returns.
+    group('harbor', [
+      [
+        visited.harbor === true || game.started === true,
+        'boat',
+        '第一趟渡船',
+        'First Ferry',
+        '在风铃港踏上冒险的第一块石板。',
+        'Begin an adventure on the cobbles of Bellport.',
+      ],
+      [
+        greeted.otter === true,
+        'otter',
+        '空泊位',
+        'Empty Berths',
+        '到广场听水獭栗子数一数归船。',
+        'Meet Pip the otter in the square and count the boats.',
+      ],
+      [
+        mail.harbor === true,
+        'mail',
+        '没晾干的信',
+        'Still Wet',
+        '打开风铃港东南海滩的金边箱子。',
+        'Find the letter in the chest on Bellport’s southeast beach.',
+      ],
+      [
+        bag.boots === true,
+        'boots',
+        '一双快靴',
+        'Swift Boots',
+        '穿上港口宝箱里那双沾着海盐的靴子。',
+        'Find the salt-speckled boots in Bellport’s chest.',
+      ],
+      [
+        bag.flower === true,
+        'flower',
+        '雏菊书签',
+        'Daisy Bookmark',
+        '在港口西边的草地拾一朵雏菊。',
+        'Pick a daisy on the western side of the harbor.',
+      ],
+      [
+        count(game.rumor) > 0,
+        'meal',
+        '旅店的耳语',
+        'Inn Gossip',
+        '到听潮旅店，听掌柜讲一则传闻。',
+        'Hear a rumor at the Low Tide Inn.',
+      ],
+      [
+        count(game.rumor) >= 6,
+        'book',
+        '听潮夜话',
+        'Six Inn Tales',
+        '在听潮旅店听满六则传闻。',
+        'Stay at the inn for six different tales.',
+      ],
+      [
+        trials.harbor === true || goldenKey,
+        'mail',
+        '收信箱',
+        'The Inbox',
+        '完成风铃港挑战，把来信整理进手账。',
+        'Complete the Bellport inbox trial.',
+      ],
+      [
+        goldenKey,
+        'key',
+        '金钥匙',
+        'Golden Key',
+        '解开六座岛上的全部代码挑战。',
+        'Solve all six island code trials.',
+      ],
+      [
+        all(mail, regions),
+        'spellbook',
+        '五封旧信',
+        'Five Old Letters',
+        '在五只金边宝箱里收齐旧信。',
+        'Collect the letters from all five gold-trimmed chests.',
+      ],
+      [
+        false,
+        'tea',
+        '续一杯茶',
+        'One More Cup',
+        '在听潮旅店点一杯热茶。',
+        'Order a cup of tea at the Low Tide Inn.',
+      ],
+      [
+        false,
+        'cat',
+        '盐花的呼噜',
+        'Flake’s Purr',
+        '在听潮旅店摸摸打盹的店猫盐花。',
+        'Pet Flake, the sleepy cat at the inn.',
+      ],
+    ]);
+    group('grove', [
+      [
+        visited.grove === true || bell || mail.grove === true || picked('grove'),
+        'pine',
+        '林间木桥',
+        'Into the Grove',
+        '从风铃港前往回声林。',
+        'Make your way to Echo Grove.',
+      ],
+      [
+        greeted.owl === true,
+        'owl',
+        '墨点的曲谱',
+        'Inky’s Score',
+        '听猫头鹰墨点讲一讲昨夜的风声。',
+        'Ask Inky the owl about last night’s wind.',
+      ],
+      [
+        mail.grove === true,
+        'mail',
+        '乐谱里的信',
+        'Between the Staves',
+        '翻开回声林西北角宝箱里的乐谱。',
+        'Find the letter in the northwest chest in Echo Grove.',
+      ],
+      [
+        bell,
+        'bell',
+        '风铃',
+        'Wind Bell',
+        '让三座火盆依次应和，找回风铃。',
+        'Echo the braziers in order to reclaim the Wind Bell.',
+      ],
+      [
+        trials.grove === true || goldenKey,
+        'crystal',
+        '林中迷阵',
+        'Forest Maze',
+        '完成回声林的内存迷阵挑战。',
+        'Solve the memory maze in Echo Grove.',
+      ],
+    ]);
+    group('ruins', [
+      [
+        visited.ruins === true || lens || mail.ruins === true || picked('ruins'),
+        'shell',
+        '退潮时分',
+        'Low Tide',
+        '沿东码头前往潮汐遗迹。',
+        'Visit the Tidal Ruins east of Bellport.',
+      ],
+      [
+        greeted.tortoise === true,
+        'turtle',
+        '海底的往事',
+        'Below the Sea',
+        '和海龟石伯聊聊他小时候的海底。',
+        'Talk to Old Flint about the sea of his childhood.',
+      ],
+      [
+        mail.ruins === true,
+        'mail',
+        '月牙盐线',
+        'Salt Crescent',
+        '在遗迹东面找出那封带盐渍的信。',
+        'Open the eastern chest in the ruins for a salt-stained letter.',
+      ],
+      [
+        lens,
+        'lens',
+        '潮镜',
+        'Tide Lens',
+        '让两块石头各压住一枚菱纹，取回潮镜。',
+        'Rest one stone on each seal to raise the Tide Lens.',
+      ],
+      [
+        trials.ruins === true || goldenKey,
+        'crate',
+        '古老升降梯',
+        'Ancient Lift',
+        '解开潮汐遗迹的升降梯挑战。',
+        'Complete the lift trial in the Tidal Ruins.',
+      ],
+      [
+        lens || onPad,
+        'rune',
+        '第一枚菱纹',
+        'First Seal',
+        '把遗迹里的一块石头推上菱形地砖。',
+        'Push a stone onto a diamond tile in the ruins.',
+      ],
+    ]);
+    group('summit', [
+      [
+        visited.summit === true || plume || mail.summit === true || picked('summit'),
+        'snow',
+        '云层之上',
+        'Above the Clouds',
+        '登上风铃港北边的星落峰。',
+        'Climb Starfall Peak north of Bellport.',
+      ],
+      [
+        greeted.fox === true,
+        'fox',
+        '赤狐的尾巴',
+        'Fox Tail',
+        '在山道旁和赤狐柚枝打个招呼。',
+        'Say hello to Yuzu the fox on the mountain trail.',
+      ],
+      [
+        mail.summit === true,
+        'mail',
+        '松脂封缄',
+        'Pine Resin',
+        '在星落峰东边找到带松脂香的信。',
+        'Find the resin-scented letter east of the summit.',
+      ],
+      [
+        plume,
+        'feather',
+        '星羽',
+        'Star Plume',
+        '循着太阳的脚步点亮四座火盆。',
+        'Light four braziers by following the sun.',
+      ],
+      [
+        trials.summit === true || goldenKey,
+        'compass',
+        '峰顶观测簿',
+        'Wind Log',
+        '完成星落峰的观测簿挑战。',
+        'Complete the wind log trial on Starfall Peak.',
+      ],
+    ]);
+    group('beacon', [
+      [
+        visited.beacon === true || lit || mail.beacon === true || picked('beacon'),
+        'tower',
+        '推开塔门',
+        'Tower Door',
+        '带齐三件信物，走进灯塔之心。',
+        'Take all three relics into the Beacon Core.',
+      ],
+      [
+        greeted.gull === true,
+        'gull',
+        '守塔的芦白',
+        'The Keeper',
+        '在灯塔之心听芦白说起那场风暴。',
+        'Talk to Reed the keeper in the Beacon Core.',
+      ],
+      [
+        mail.beacon === true,
+        'letter',
+        '给信使的回信',
+        'For the Courier',
+        '打开灯塔东侧的宝箱，读芦白的回信。',
+        'Read Reed’s reply in the tower’s eastern chest.',
+      ],
+      [
+        trials.beacon === true || goldenKey,
+        'flame',
+        '灯芯的算式',
+        'Lantern Formula',
+        '完成灯塔之心的算式挑战。',
+        'Complete the lamp formula trial in the tower.',
+      ],
+      [
+        lit || (Array.isArray(seals) && seals[0] === 1 && seals[1] === 3 && seals[2] === 2),
+        'rune',
+        '三印归位',
+        'Three Seals',
+        '依次踩亮灯塔中的三块石板。',
+        'Light the three floor seals in the correct order.',
+      ],
+      [
+        lit,
+        'lamp',
+        '十三盏渔火',
+        'Thirteen Lanterns',
+        '点亮灯芯，让十三艘渔船找到回家的路。',
+        'Light the beacon to guide all thirteen boats home.',
+      ],
+      [
+        bell && lens && plume,
+        'compass',
+        '一条新航道',
+        'New Channel',
+        '收齐风铃、潮镜和星羽三件信物。',
+        'Gather the Wind Bell, Tide Lens and Star Plume.',
+      ],
+      [
+        false,
+        'fireworks',
+        '灯火之外',
+        'Sky Flowers',
+        '在渔船归港的尾声，亲手点亮一朵烟花。',
+        'Set off a firework during the homecoming scene.',
+      ],
+    ]);
+
+    const built = record(bay.built),
+      farm = record(bay.farm),
+      cave = record(bay.cave);
+    const fair = record(bay.festival),
+      market = record(bay.market),
+      home = record(bay.cottage);
+    const owned = record(home.owned),
+      depth = Math.max(count(cave.deepest), count(record(cave.run).level));
+    const order = (i) => count(market.delivered?.[i]);
+    const table = [0, 1, 2];
+    group('bay', [
+      [
+        gifts.welcome === true,
+        'shell',
+        '越过海峡',
+        'Across the Strait',
+        '来到月栖湾，收下第一袋贝币。',
+        'Visit Moonwake Bay and collect your welcome shells.',
+      ],
+      [
+        count(farm.day) > 0,
+        'leaf',
+        '田埂上的风',
+        'Sea Breeze',
+        '走进月栖湾的星灯田。',
+        'Visit Lamp Farm in Moonwake Bay.',
+      ],
+      [
+        count(farm.bouquets) > 0,
+        'flower',
+        '花开四角',
+        'Crossbloom',
+        '灯莓和海麻交错种成方阵，等四角同熟再采。',
+        'Harvest a ripe two-by-two checkerboard of berries and flax.',
+      ],
+      [
+        count(farm.day) >= 17,
+        'sun',
+        '又见春天',
+        'Spring Again',
+        '在星灯田度过四季，迎来第十七天。',
+        'See all four seasons and reach day 17 on the farm.',
+      ],
+      [
+        count(cave.runs) > 0,
+        'lamp',
+        '井口的光',
+        'Pit Lamp',
+        '带上矿灯，第一次走进月晶矿洞。',
+        'Take a lamp into the Moon Mine.',
+      ],
+      [
+        depth >= 2,
+        'rock',
+        '第二层的风',
+        'Deep Air',
+        '沿矿梯走下月晶矿洞第二层。',
+        'Take a ladder to the second mine level.',
+      ],
+      [
+        depth >= 3,
+        'gem',
+        '三层月色',
+        'Buried Moon',
+        '带着矿灯抵达矿洞第三层。',
+        'Follow the lamplight down to the third level.',
+      ],
+      [
+        count(cave.completed) > 0,
+        'crate',
+        '月心宝箱',
+        'Moonheart',
+        '把第三层的月心宝箱带回地面。',
+        'Bring the Moonheart chest back from level three.',
+      ],
+      [
+        count(market.sold) > 0,
+        'pouch',
+        '散货小摊',
+        'First Sale',
+        '在潮汐集市卖出第一份散货。',
+        'Sell loose goods at the Tide Market.',
+      ],
+      [
+        table.every((i) => count(market.talks?.[i]) > 0),
+        'note',
+        '赶集日',
+        'Market Voices',
+        '在集市和三位摊主都聊过天。',
+        'Chat with all three market vendors.',
+      ],
+      [
+        order(0) > 0,
+        'apple',
+        '果酱里的海盐',
+        'Salted Jam',
+        '替柚枝备好一单熬果酱的材料。',
+        'Fill a jam order for Yuzu.',
+      ],
+      [
+        order(1) > 0,
+        'boat',
+        '新帆',
+        'New Sail',
+        '给织帆匠潮生送去一单货物。',
+        'Deliver an order to Cove the sailmaker.',
+      ],
+      [
+        order(2) > 0,
+        'crystal',
+        '石头里的海',
+        'Sea in a Stone',
+        '为望舒完成一张琢石订单。',
+        'Fill an order for Luna the gem cutter.',
+      ],
+      [
+        count(market.swaps) > 0,
+        'gem',
+        '以物易物',
+        'Barter',
+        '在潮汐集市跟摊主换一枚月晶。',
+        'Barter with a vendor for a moonstone.',
+      ],
+      [
+        table.every((i) => order(i) >= 5),
+        'heart',
+        '老主顾',
+        'Old Friends',
+        '把三位摊主的情谊都升到五颗心。',
+        'Reach five hearts with every vendor.',
+      ],
+      [
+        built.mill === true,
+        'windmill',
+        '水爬上坡啦',
+        'Water Uphill',
+        '修好山坡风车，给坡顶的田地送水。',
+        'Repair the Hilltop Windmill to water the upper fields.',
+      ],
+      [
+        built.bridge === true,
+        'bridge',
+        '近路',
+        'Shortcut',
+        '在修造铺接好断开的临海栈桥。',
+        'Mend the Sea Trestle at the workshop.',
+      ],
+      [
+        built.arch === true,
+        'flag',
+        '又开市啦',
+        'Open Again',
+        '把潮汐集市的牌楼重新立起来。',
+        'Rebuild the arch at the market entrance.',
+      ],
+      [
+        built.lantern === true,
+        'lamp',
+        '隔海的请帖',
+        'An Invitation',
+        '修好团圆天灯，向对岸发出灯号。',
+        'Restore the Reunion Lantern to signal across the bay.',
+      ],
+      [
+        fair.won === true,
+        'star',
+        '万灯归海',
+        'Sea of Light',
+        '奏完星灯节的三段灯谱，坐下吃顿团圆饭。',
+        'Finish all three lantern verses and join the feast.',
+      ],
+      [
+        count(fair.highScore) === 120,
+        'chord',
+        '一拍不差',
+        'Perfect Rhythm',
+        '在星灯节一音不差地拿到一百二十分。',
+        'Play a perfect 120-point Lantern Fair performance.',
+      ],
+      ...[
+        [
+          'tree',
+          'tree',
+          '窗前的橘子',
+          'Tangerines',
+          '给海边小屋买一棵橘子树。',
+          'Buy a tangerine tree for the cottage.',
+        ],
+        [
+          'chest',
+          'crate',
+          '船长的行李',
+          'Sea Trunk',
+          '为小屋添置船长行李箱。',
+          'Buy the captain’s chest for the cottage.',
+        ],
+        [
+          'radio',
+          'disc',
+          '壳里的乐队',
+          'Shell Band',
+          '买下海边小屋的贝壳唱机。',
+          'Buy a shell gramophone for your cottage.',
+        ],
+        ['scope', 'lens', '远望', 'Stargazer', '为小屋添置一架观星镜。', 'Buy a telescope for the cottage.'],
+        [
+          'piano',
+          'piano',
+          '胡桃木琴声',
+          'Walnut Waltz',
+          '把胡桃木钢琴买回海边小屋。',
+          'Buy the walnut piano for your cottage.',
+        ],
+        [
+          'aquarium',
+          'coral',
+          '一窗珊瑚',
+          'Coral Window',
+          '为海边小屋买下珊瑚鱼缸。',
+          'Buy a reef tank for your cottage.',
+        ],
+      ].map(([key, ...entry]) => [owned[key] === true, ...entry]),
+      [
+        all(gifts, ['welcome', 'courier', 'voyage', 'fishing', 'lamp', 'puzzle', 'stamps']),
+        'pouch',
+        '七份心意',
+        'Seven Gifts',
+        '带着各处的好消息，在月栖湾收齐七份礼物。',
+        'Carry good news to Moonwake Bay and receive all seven gifts.',
+      ],
+      [
+        all(owned, ['tree', 'chest', 'radio', 'scope', 'piano', 'aquarium']),
+        'key',
+        '安家落户',
+        'Home at Last',
+        '在小屋里集齐六件用贝币买的家具。',
+        'Collect all six cottage furnishings sold for shells.',
+      ],
+      [
+        false,
+        'fireworks',
+        '长桌上的烟花',
+        'After Supper',
+        '奏完星灯谱，轻点夜空放一朵烟花。',
+        'Tap the sky after the last festival verse for a firework.',
+      ],
+    ]);
+    group('voyage', [
+      [
+        visited.voyage === true || stars,
+        'boat',
+        '白帆出港',
+        'White Sails',
+        '乘小船前往逐星海。',
+        'Set sail for the Starwake Sea.',
+      ],
+      [
+        stars,
+        'star',
+        '一袋星砂',
+        'Stardust',
+        '在一次航行里收齐落海的五颗星。',
+        'Gather all five stars in a single voyage.',
+      ],
+      [
+        best <= 30,
+        'clock',
+        '顺风',
+        'Fair Wind',
+        '三十秒内驾船捞齐五颗星。',
+        'Collect five stars in 30 seconds or less.',
+      ],
+      [
+        best <= 15,
+        'compass',
+        '追上海鸥',
+        'Race a Gull',
+        '十五秒内驾船捞齐五颗星。',
+        'Collect five stars in 15 seconds or less.',
+      ],
+      [
+        trials.voyage === true || goldenKey,
+        'rune',
+        '涨潮之前',
+        'Before High Tide',
+        '完成逐星海的潮位图挑战。',
+        'Complete the tide chart trial at sea.',
+      ],
+    ]);
+    const log = record(read('fish.v1', {}));
+    const species = [
+      [
+        'citrus',
+        15,
+        31,
+        'fish',
+        '橘灯鲷',
+        'Citrus Snapper',
+        '钓起一尾鳞片像橘灯的鲷鱼。',
+        'Catch a snapper with lantern-bright scales.',
+      ],
+      [
+        'sail',
+        22,
+        49,
+        'sailfin',
+        '纸帆鱼',
+        'Paper Sailfin',
+        '钓起一尾带着蓝帆的鱼。',
+        'Catch a fish with a little blue sail.',
+      ],
+      [
+        'chime',
+        7,
+        18,
+        'puffer',
+        '风铃鲀',
+        'Chime Puffer',
+        '把藏着钟声的风铃鲀钓上岸。',
+        'Land a puffer with a bell in its belly.',
+      ],
+      [
+        'mint',
+        34,
+        80,
+        'ray',
+        '薄荷鳐',
+        'Mint Ray',
+        '钓起一片薄荷色的浪花。',
+        'Catch the ray beneath the mint-green waves.',
+      ],
+      [
+        'ribbon',
+        13,
+        29,
+        'ribbon',
+        '晚霞绸',
+        'Sunset Ribbon',
+        '钓起一尾尾巴像晚霞的鱼。',
+        'Catch a fish wearing a ribbon of sunset.',
+      ],
+      [
+        'star',
+        12,
+        26,
+        'angler',
+        '星屑灯鱼',
+        'Starfall Angler',
+        '钓起头顶有一颗星的鱼。',
+        'Land an angler with a star on its head.',
+      ],
+    ];
+    let total = 0,
+      longest = 0,
+      kinds = 0;
+    const full = done.fish === true || gifts.fishing === true;
+    const catches = species.map(([key, min, max, ...entry]) => {
+      const { best, count: n } = record(log[key]);
+      const ok = count(n) > 0 && Number.isInteger(best) && min <= best && best <= max;
+      if (ok) {
+        total += n;
+        longest = Math.max(longest, best);
+        kinds++;
+      }
+      return [ok || full, ...entry];
+    });
+    group('fish', [
+      ...catches,
+      [
+        full || kinds === 6,
+        'spellbook',
+        '六页鱼谱',
+        'Field Guide',
+        '在南码头钓遍六种鱼。',
+        'Complete all six entries in the fishing guide.',
+      ],
+      [
+        total >= 10,
+        'shell',
+        '十次起竿',
+        'Ten Catches',
+        '在码头累计钓起十尾鱼。',
+        'Land ten fish at the pier.',
+      ],
+      [
+        longest >= 60,
+        'pearl',
+        '大浪花',
+        'Big Splash',
+        '钓起一尾至少六十厘米长的鱼。',
+        'Catch a fish at least 60 cm long.',
+      ],
+    ]);
+    const sky = record(read('sky1', {}));
+    const sealed = gifts.stamps === true;
+    group('sky', [
+      [
+        sky.day === true || sealed,
+        'sun',
+        '漂流瓶',
+        'Sea Glass',
+        '晴天，在首页的海边寻找漂流瓶。',
+        'Find the bottle on the sunny title screen.',
+      ],
+      [
+        sky.sunset === true || sealed,
+        'leaf',
+        '留夏叶',
+        'Summer’s Last Leaf',
+        '让首页的夕阳照出树梢上的金叶。',
+        'Find the golden leaf on the sunset title screen.',
+      ],
+      [
+        sky.night === true || sealed,
+        'constellation',
+        '小鱼座',
+        'The Little Fish',
+        '在首页的星夜里找到小鱼座。',
+        'Find the little fish in the night sky on the title screen.',
+      ],
+      [
+        all(sky, ['day', 'sunset', 'night']) || sealed,
+        'stamp',
+        '一日三景',
+        'Three Skies',
+        '集齐晴空、落日与星夜的三枚邮票。',
+        'Gather all three sky stamps on the title screen.',
+      ],
+    ]);
+    // Only a scene switch wrote an old radio preference. Even "studio" proves
+    // the listener previously switched back from the moonlit pier.
+    const switched = ['studio', 'ascii'].includes(read('radio.scene', ''));
+    group('radio', [
+      [
+        switched,
+        'radio',
+        '海风频段',
+        'Island Airwaves',
+        '从首页打开海岛电台。',
+        'Open the FM radio from the title screen.',
+      ],
+      [
+        switched,
+        'moon',
+        '月下码头',
+        'Moonlit Pier',
+        '把电台的画面切到 ASCII 夜景。',
+        'Switch the radio to the ASCII night scene.',
+      ],
+      [
+        false,
+        'whale',
+        '给鲸鱼的信号',
+        'Whale Song',
+        '点亮电台夜景的流星，等鲸鱼回应。',
+        'Call the whale with a shooting star on the FM night scene.',
+      ],
+      [
+        false,
+        'disc',
+        '耳边的浪',
+        'Sea on Air',
+        '在电台听一首海岛配乐或接通直播。',
+        'Listen to local music or the live stream on FM.',
+      ],
+    ]);
+    group('courier', [
+      [
+        picked('harbor'),
+        'note',
+        '船笛谱',
+        'Foghorn Score',
+        '在风铃港旅店西边拾起一页乐谱。',
+        'Pick up the score west of the Bellport inn.',
+      ],
+      [
+        picked('grove'),
+        'shell',
+        '刻纹贝',
+        'Carved Shell',
+        '在回声林西南的小沙滩找刻纹贝。',
+        'Find a carved shell on the southwest beach in Echo Grove.',
+      ],
+      [
+        picked('ruins'),
+        'salt',
+        '潮声瓶',
+        'Bottled Tide',
+        '在遗迹南墙外的沙滩捡起瓶子。',
+        'Retrieve the bottle south of the ruins.',
+      ],
+      [
+        picked('summit'),
+        'pine',
+        '小松苗',
+        'Pine Seedling',
+        '在星落峰西北角找到一株松苗。',
+        'Look for a seedling in the northwest of Starfall Peak.',
+      ],
+      [
+        picked('beacon'),
+        'crystal',
+        '蓝琉璃',
+        'Blue Glass',
+        '在灯塔西南的石柱旁找一片蓝琉璃。',
+        'Find the blue glass in the tower’s southwest corner.',
+      ],
+      [
+        delivered.harbor === true,
+        'chord',
+        '空下的两拍',
+        'Two Silent Beats',
+        '把船笛谱交给回声林的墨点。',
+        'Take the foghorn score to Inky in Echo Grove.',
+      ],
+      [
+        delivered.grove === true,
+        'shell',
+        '头一回过海',
+        'First Crossing',
+        '把刻纹贝带给潮汐遗迹的石伯。',
+        'Return the shell to Old Flint in the ruins.',
+      ],
+      [
+        delivered.ruins === true,
+        'snow',
+        '山巅听潮',
+        'High Tide',
+        '把潮声瓶送到星落峰的柚枝手里。',
+        'Take the bottled tide to Yuzu on the peak.',
+      ],
+      [
+        delivered.summit === true,
+        'pine',
+        '窗台上的森林',
+        'Window Forest',
+        '把小松苗交给灯塔里的芦白。',
+        'Deliver the seedling to Reed in the tower.',
+      ],
+      [
+        delivered.beacon === true,
+        'boat',
+        '第十四条船',
+        'Boat Fourteen',
+        '把蓝琉璃捎回港口，交给栗子。',
+        'Bring the blue glass back to Pip in Bellport.',
+      ],
+      [
+        sent >= 1 || gifts.courier === true,
+        'chick',
+        '跟脚的雏鸟',
+        'Little Chick',
+        '送达第一件包裹，结识雏鸟伙伴。',
+        'Deliver one parcel to befriend the chick.',
+      ],
+      [
+        sent >= 3,
+        'crab',
+        '寄居蟹的家',
+        'A Shell to Go',
+        '送达三件包裹，让寄居蟹加入旅途。',
+        'Deliver three parcels to meet the hermit crab.',
+      ],
+      [
+        sent === 5,
+        'lamp',
+        '灯灵引路',
+        'Guiding Wisp',
+        '送达五件包裹，解锁灯灵伙伴。',
+        'Deliver all five parcels to befriend the wisp.',
+      ],
+    ]);
+    return cards;
+  }
+  window.IslandRelics = { collect };
+})();
+;
+/* game/album.js */
+// Bellport keepsakes. The book is read-only. Only pixels on an earned card
+// can leave the browser, and only in response to a download or share gesture.
+(() => {
+  'use strict';
+
+  const get = (value) => (typeof value === 'string' ? value : '');
+  const serial = (n) => String(n).padStart(3, '0');
+  function element(tag, cls, ...parts) {
+    const node = document.createElement(tag);
+    node.className = cls;
+    for (const part of parts) if (part !== null) node.append(part);
+    return node;
+  }
+  function button(kind, label, callback) {
+    const b = element('button', kind, label);
+    b.type = 'button';
+    b.onclick = callback;
+    return b;
+  }
+  function symbol(name) {
+    const tile = element('span', 'ia-symbol');
+    tile.setAttribute('aria-hidden', 'true');
+    tile.innerHTML = window.icon(name);
+    return tile;
+  }
+
+  // Pass only the public catalogue fields to the illustration renderer.
+  function readBook() {
+    return window.IslandTrips.items().map(
+      ({ id, group, title, desc, number, lang, unlocked, category, region, regionEn, motif }) => ({
+        id,
+        group,
+        title: get(title),
+        desc: get(desc),
+        number,
+        lang,
+        unlocked: !!unlocked,
+        category: get(category),
+        region: get(region) || window.IslandCardArt.groupName?.(group, lang) || '',
+        regionEn: get(regionEn),
+        motif: get(motif),
+      }),
+    );
+  }
+  function shelf(item) {
+    return [...new Set([item.category, item.region].filter(Boolean))].join(' · ');
+  }
+  function image(item) {
+    const icon = element('canvas', 'ia-icon');
+    icon.setAttribute('aria-hidden', 'true');
+    window.IslandCardArt.icon(icon, item);
+    return icon;
+  }
+  function lock() {
+    const shape = element('span', 'ia-lock');
+    shape.setAttribute('aria-hidden', 'true');
+    return shape;
+  }
+
+  // Prepare once per open page. On phones the actual share() must run in the
+  // original click handler, before a promise can consume transient activation.
+  function preparePrint(canvas, item, actions, status) {
+    const { t } = window.site;
+    const fileName = 'islands-' + serial(item.number) + '.png';
+    let alive = true,
+      printFrame = 0,
+      png = null,
+      file = null;
+    const save = button('mini gold ia-download', t('保存 PNG', 'Save PNG'), () => {
+      if (!png || !alive) return;
+      const objectURL = URL.createObjectURL(png);
+      try {
+        const a = element('a', '');
+        a.href = objectURL;
+        a.download = fileName;
+        a.hidden = true;
+        actions.append(a);
+        a.click();
+        a.remove();
+      } finally {
+        // Give the navigation task a chance to take ownership before revoking.
+        setTimeout(() => URL.revokeObjectURL(objectURL), 1000);
+      }
+    });
+    const native = t('分享', 'Share');
+    const help = t('如何分享', 'How to share');
+    const manual = t(
+      '此浏览器无法直接分享图片。保存 PNG 后，就能把它发给朋友。',
+      'Direct sharing is unavailable. Save the PNG and send it from your files.',
+    );
+    const share = button('mini ia-share', native, async () => {
+      if (!alive || !png) return;
+      if (!file) {
+        status.textContent = manual;
+        save.focus({ preventScroll: true });
+        return;
+      }
+      share.disabled = true;
+      try {
+        await navigator.share({ files: [file] });
+        if (alive) status.textContent = t('纪念卡已交给分享面板。', 'Card sent to the share sheet.');
+      } catch (error) {
+        if (!alive) return;
+        if (error?.name === 'AbortError') {
+          status.textContent = t('已取消分享。', 'Sharing cancelled.');
+        } else {
+          status.textContent = manual;
+          file = null;
+          share.textContent = help;
+        }
+      } finally {
+        if (alive) share.disabled = false;
+      }
+    });
+    save.disabled = share.disabled = true;
+    actions.append(save, share);
+    status.textContent = t('正在冲印…', 'Preparing PNG…');
+    function finish(blob) {
+      cancelAnimationFrame(printFrame);
+      if (!alive) return;
+      if (!blob) {
+        actions.hidden = true;
+        status.textContent = t(
+          '冲印失败，关掉这张卡再试一次。',
+          'Could not prepare the image. Reopen this card to retry.',
+        );
+        return;
+      }
+      png = blob;
+      try {
+        if (typeof navigator.share === 'function' && typeof navigator.canShare === 'function') {
+          const art = new File([png], fileName, { type: 'image/png', lastModified: 0 });
+          if (navigator.canShare({ files: [art] })) file = art;
+        }
+      } catch {
+        /* Browser or document policy disabled file transfer. */
+      }
+      share.textContent = file ? native : help;
+      save.disabled = share.disabled = false;
+      status.textContent = t(
+        '图片仅含卡面，无昵称或存档。',
+        'Only the artwork is included. No player name or save data.',
+      );
+    }
+    const encode = () => {
+      if (!alive) return;
+      try {
+        window.IslandCardArt.draw(canvas, item);
+        // Chromium schedules PNG encoding between frames. A completely still
+        // page can otherwise wait for the idle-task timeout. No pixels move.
+        const until = performance.now() + 250;
+        const tick = (now) => {
+          if (alive && now < until) printFrame = requestAnimationFrame(tick);
+        };
+        printFrame = requestAnimationFrame(tick);
+        canvas.toBlob(finish, 'image/png');
+      } catch {
+        finish(null);
+      }
+    };
+    // Let the real heading and description request just the glyphs they use.
+    // Closing the view during font loading or encoding invalidates the task.
+    if (document.fonts) {
+      canvas.getBoundingClientRect();
+      document.fonts.ready.then(encode, encode);
+    } else encode();
+    return () => {
+      alive = false;
+      cancelAnimationFrame(printFrame);
+      file = null;
+      png = null;
+    };
+  }
+
+  function preview(items, initial, origin) {
+    const { t, open } = window.site;
+    const dialog = open(t('纪念卡', 'Keepsake'), 'spark', 'island-card-view');
+    const plate = element('div', 'ia-plate');
+    const text = element('div', 'ia-caption');
+    const prev = button('mini ia-prev', symbol('back'), () => turn(-1));
+    const next = button('mini ia-next', symbol('back'), () => turn(1));
+    prev.setAttribute('aria-label', t('上一张', 'Previous card'));
+    next.setAttribute('aria-label', t('下一张', 'Next card'));
+    const counter = element('span', 'ia-position');
+    const nav = element('div', 'ia-flip', prev, counter, next);
+    nav.hidden = items.length === 1;
+    const panel = element('div', 'ia-info', text, nav);
+    const frame = element('div', 'ia-page', plate, panel);
+    text.setAttribute('aria-live', 'polite');
+    text.setAttribute('aria-atomic', 'true');
+    dialog.body.append(frame);
+    let index = initial,
+      dispose;
+    function draw() {
+      dispose?.();
+      dispose = null;
+      const item = items[index];
+      const earned = item.unlocked;
+      counter.textContent = index + 1 + ' / ' + items.length;
+      frame.classList.toggle('ia-earned', earned);
+      const code = element('b', '', 'No. ' + serial(item.number));
+      const group = element('div', 'ia-heading', code, shelf(item));
+      const title = element('h3', 'ia-title', item.title);
+      const detail = element('p', 'ia-desc', item.desc);
+      text.replaceChildren(group, title, detail);
+      plate.replaceChildren();
+      plate.classList.toggle('ia-dark', !earned);
+      if (earned) {
+        const canvas = element('canvas', 'ia-art');
+        canvas.setAttribute('role', 'img');
+        canvas.setAttribute('aria-label', item.title);
+        plate.append(canvas);
+        const actions = element('div', 'ia-actions');
+        const status = element('p', 'ia-notice');
+        status.setAttribute('role', 'status');
+        text.append(actions, status);
+        dispose = preparePrint(canvas, item, actions, status);
+      } else {
+        const back = element('div', 'ia-back', image(item), lock());
+        const clue = element('div', 'ia-clue', lock(), t('收集线索', 'How to unlock'));
+        plate.append(back);
+        detail.before(clue);
+      }
+      dialog.body.scrollTop = 0;
+    }
+    function turn(by) {
+      index = (items.length + index + by) % items.length;
+      draw();
+    }
+    dialog.el.addEventListener('keydown', (event) => {
+      if (event.ctrlKey || event.altKey || event.metaKey || event.repeat || items.length < 2) return;
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+      event.preventDefault();
+      const left = event.key === 'ArrowLeft';
+      turn(left ? -1 : 1);
+      (left ? prev : next).focus({ preventScroll: true });
+    });
+    dialog.destroy = () => {
+      dispose?.();
+      origin(index);
+    };
+    draw();
+    return dialog;
+  }
+
+  function open(id) {
+    const { t } = window.site;
+    const items = readBook();
+    const all = items.length;
+    const found = items.reduce((sum, item) => sum + Number(item.unlocked), 0);
+    const groups = new Map(items.map((item) => [item.group, item.region || item.category]));
+    const categories = [...new Set(items.map((i) => i.category).filter(Boolean))];
+    const dialog = window.site.open(t('纪念卡册', 'Card album'), 'book', 'island-album');
+    const root = element('div', 'ia-book');
+    const label = t('已获得', 'Collected');
+    const count = element('strong', 'ia-count', found + ' / ' + all);
+    const progress = element('div', 'ia-progress');
+    progress.setAttribute('aria-hidden', 'true');
+    for (let i = 0; i < 12; i++)
+      progress.append(element('i', all && (i + 1) * all <= found * 12 ? 'ia-gold' : ''));
+    const badge = element('div', 'ia-badge', symbol('chest'), element('div', '', label, count, progress));
+    const chooser = element('select', 'ia-group');
+    chooser.setAttribute('aria-label', t('按分组浏览', 'Browse by group'));
+    chooser.add(new Option(t('全部分组', 'All groups'), ''));
+    if (categories.length > 1 && categories.length < groups.size) {
+      const chapters = element('optgroup', '');
+      chapters.label = t('类别', 'Collections');
+      categories.forEach((name, i) => chapters.append(new Option(name, 'category:' + i)));
+      chooser.append(chapters);
+    }
+    const places = element('optgroup', '');
+    places.label = t('地点', 'Places');
+    for (const [group, location] of groups) places.append(new Option(location, group));
+    chooser.append(places);
+    const choices = element('div', 'ia-filters');
+    choices.setAttribute('role', 'group');
+    choices.setAttribute('aria-label', t('收集状态', 'Collection status'));
+    const bar = element('div', 'ia-bar', badge, choices, element('div', 'ia-select', chooser));
+    const grid = element('div', 'ia-grid');
+    const results = element('div', 'ia-total');
+    results.setAttribute('role', 'status');
+    const region = element('div', 'ia-scroller', grid);
+    const note = element(
+      'div',
+      'ia-bottom',
+      results,
+      element('span', '', t('点选卡片查看详情', 'Select a card to inspect')),
+    );
+    root.append(bar, region, note);
+    dialog.body.append(root);
+    let filter = 'all',
+      filtered = [],
+      selected = 0,
+      returnIndex;
+    function focus(index) {
+      const choice = grid.children[index];
+      if (!choice) return;
+      if (grid.children[selected]) grid.children[selected].tabIndex = -1;
+      selected = index;
+      choice.tabIndex = 0;
+      choice.focus({ preventScroll: true });
+      choice.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+    function inspect(index) {
+      preview(filtered, index, (i) => {
+        returnIndex = i;
+      });
+    }
+    const observer =
+      'IntersectionObserver' in window
+        ? new IntersectionObserver(
+            (entries) => {
+              for (const entry of entries) {
+                const tile = entry.target;
+                if (!entry.isIntersecting || !grid.contains(tile)) continue;
+                const item = filtered[Number(tile.dataset.index)];
+                if (item && !tile.querySelector('canvas')) tile.prepend(image(item));
+                observer.unobserve(tile);
+              }
+            },
+            { root: region, rootMargin: '180px' },
+          )
+        : null;
+    function render() {
+      observer?.disconnect();
+      grid.replaceChildren();
+      selected = 0;
+      for (const option of choices.children)
+        option.setAttribute('aria-pressed', String(option.dataset.filter === filter));
+      const group = chooser.value;
+      const category = group.startsWith('category:') ? categories[Number(group.split(':')[1])] : null;
+      filtered = items.filter((item) => {
+        if (category ? item.category !== category : group && item.group !== group) return false;
+        return filter === 'all' || item.unlocked === (filter === 'found');
+      });
+      results.textContent = t(
+        '共 ' + filtered.length + ' 张',
+        filtered.length + (filtered.length === 1 ? ' card' : ' cards'),
+      );
+      region.scrollTop = 0;
+      if (!filtered.length) {
+        const empty = element(
+          'div',
+          'ia-empty',
+          symbol('book'),
+          element('p', '', t('这一页还没有纪念卡。', 'No cards in this selection.')),
+        );
+        if (all)
+          empty.append(
+            button('mini', t('查看全部', 'Show all'), () => {
+              chooser.value = '';
+              filter = 'all';
+              render();
+              choices.firstElementChild.focus({ preventScroll: true });
+            }),
+          );
+        grid.append(empty);
+        return;
+      }
+      const fragment = document.createDocumentFragment();
+      filtered.forEach((item, i) => {
+        const tile = element('span', 'ia-tile');
+        tile.dataset.index = String(i);
+        const cell = button('ia-item', tile, () => inspect(i));
+        cell.dataset.cardId = item.id;
+        cell.dataset.tone = String((item.number - 1) % 5);
+        cell.dataset.cursor = 'inspect';
+        cell.dataset.locked = String(!item.unlocked);
+        cell.tabIndex = i ? -1 : 0;
+        cell.setAttribute('aria-haspopup', 'dialog');
+        const state = item.unlocked ? label : t('未获得', 'Not collected');
+        cell.setAttribute('aria-label', [serial(item.number), item.title, shelf(item), state].join(' · '));
+        cell.title = cell.getAttribute('aria-label');
+        const num = element('span', 'ia-no', serial(item.number));
+        tile.append(num, item.unlocked ? symbol('spark') : lock());
+        if (observer) observer.observe(tile);
+        else tile.prepend(image(item));
+        cell.append(element('span', 'ia-name', item.title));
+        fragment.append(cell);
+      });
+      grid.append(fragment);
+    }
+
+    for (const [key, caption] of [
+      ['all', t('全部', 'All')],
+      ['found', label],
+      ['locked', t('未获得', 'Missing')],
+    ]) {
+      const option = button('ia-filter', caption, () => {
+        filter = key;
+        render();
+      });
+      option.dataset.filter = key;
+      choices.append(option);
+    }
+    chooser.onchange = render;
+    grid.addEventListener('keydown', (event) => {
+      const cell = event.target.closest('.ia-item');
+      if (!cell || event.ctrlKey || event.altKey || event.metaKey) return;
+      const index = Array.from(grid.children).indexOf(cell);
+      const cols = getComputedStyle(grid).gridTemplateColumns.split(' ').length;
+      const moves = {
+        Home: 0,
+        End: filtered.length - 1,
+        ArrowLeft: index - 1,
+        ArrowRight: index + 1,
+        ArrowUp: index - cols,
+        ArrowDown: index + cols,
+      };
+      if (Object.hasOwn(moves, event.key)) {
+        event.preventDefault();
+        focus(Math.max(0, Math.min(filtered.length - 1, moves[event.key])));
+      }
+    });
+    dialog.destroy = () => observer?.disconnect();
+    dialog.resume = () => {
+      if (returnIndex != null) {
+        focus(returnIndex);
+        returnIndex = null;
+      }
+    };
+    render();
+    const initial = id == null ? -1 : items.findIndex((item) => item.id === id);
+    if (initial >= 0) inspect(initial);
+    return dialog;
+  }
+  window.IslandAlbum = { open };
 })();
 ;
 /* game/sky.js */
@@ -13142,8 +19836,8 @@ window.CourierRoutes = [
         'At dusk, a breeze runs from the lighthouse out to sea. One leaf hovers above the treetops.',
       ],
       note: [
-        '阿翎把叶子举到眼前。阳光从叶脉间的五个小孔穿过，在他羽毛上画了一条鱼。',
-        'Quill holds the leaf to the sun. Light peeks through five tiny holes, drawing a fish on his feathers.',
+        '信使把叶子举到眼前。阳光从叶脉间的五个小孔穿过，在他羽毛上画了一条鱼。',
+        'Quetzal holds the leaf to the sun. Light peeks through five tiny holes, drawing a fish on his feathers.',
       ],
     },
     {
@@ -13551,7 +20245,7 @@ window.CourierRoutes = [
           if (document.querySelector('.postcard')) document.querySelector('.return-home')?.click();
           // A newer sky or user action takes priority while the requested scene loads.
           const anchor = document.activeElement;
-          const ready = await site.sky(p.sky);
+          const ready = await site.sky(p.sky, false);
           if (
             ready === false ||
             site.top() ||
@@ -14119,8 +20813,8 @@ window.CourierRoutes = [
 // Moonwake Bay. Each pair is [简体中文, English].
 window.BayStory = {
   intro: [
-    '冬日风暴那夜，风铃港的塔灯暗了，月栖湾的灯会也散了。阿翎，我们还欠对岸一桌团圆饭。',
-    'The tower went dark in the storm. Our lantern fair ended early. We still owe Bellport a feast, Quill.',
+    '冬日风暴那夜，风铃港的塔灯暗了，月栖湾的灯会也散了。信使，我们还欠对岸一桌团圆饭。',
+    'The tower went dark in the storm. Our lantern fair ended early. We still owe Bellport a feast, Quetzal.',
   ],
   plans: {
     mill: {
@@ -14130,8 +20824,8 @@ window.BayStory = {
         'Malt the field mouse holds up an empty pail. “The mill’s idle. Our hilltop berries are thirsty.”',
       ],
       after: [
-        '多谢阿翎！听，水爬上坡啦。今年的灯莓酱，每桌能多添一勺。',
-        'Thanks, Quill! Hear the water climbing the hill? An extra spoonful of jam for every table!',
+        '多谢信使！听，水爬上坡啦。今年的灯莓酱，每桌能多添一勺。',
+        'Thanks, Quetzal! Hear the water climbing the hill? An extra spoonful of jam for every table!',
       ],
     },
     bridge: {
@@ -14152,8 +20846,8 @@ window.BayStory = {
         'Pear hugs her sign. “Since the arch fell, my best customer’s walked right past my stall three times.”',
       ],
       after: [
-        '阿翎，听见没？刚过牌楼就有人喊「老样子」！多谢你把老主顾带回来。',
-        'Hear that, Quill? “The usual!” before he’s even through the arch. Thanks for bringing him back.',
+        '信使，听见没？刚过牌楼就有人喊「老样子」！多谢你把老主顾带回来。',
+        'Hear that, Quetzal? “The usual!” before he’s even through the arch. Thanks for bringing him back.',
       ],
     },
     lantern: {
@@ -14163,18 +20857,18 @@ window.BayStory = {
         'Reed sends word from Bellport. “Same as always. When the great lantern rises, thirteen boats set out.”',
       ],
       after: [
-        '谢谢你，阿翎。灯上那行「开饭啦」，我特意写得大了些，隔海也看得清。',
-        'Thank you, Quill. I painted “Supper’s ready!” big enough to read across the bay.',
+        '谢谢你，信使。灯上那行「开饭啦」，我特意写得大了些，隔海也看得清。',
+        'Thank you, Quetzal. I painted “Supper’s ready!” big enough to read across the bay.',
       ],
     },
   },
   festival: [
-    '长桌从集市一直摆到海堤。阿翎，放起天灯，请对岸入席吧。',
-    'One long table runs from the market to the seawall. Send up the lantern, Quill. Invite Bellport over.',
+    '长桌从集市一直摆到海堤。信使，放起天灯，请对岸入席吧。',
+    'One long table runs from the market to the seawall. Send up the lantern, Quetzal. Invite Bellport over.',
   ],
   ending: [
-    '海上应了十三声船笛。栗子往旁边挪了挪。「阿翎，谁教你送完请帖就走的？坐呀。」',
-    'Thirteen horns answer. Pip scoots over. “Quill, you brought the invitations. Stay for supper!”',
+    '海上应了十三声船笛。栗子往旁边挪了挪。「信使，谁教你送完请帖就走的？坐呀。」',
+    'Thirteen horns answer. Pip scoots over. “Quetzal, you brought the invitations. Stay for supper!”',
   ],
   visits: [
     [
@@ -14198,8 +20892,8 @@ window.BayStory = {
       'Reed folds his letters into boats. The children borrow a basin of water before opening them.',
     ],
     [
-      '阿翎的围巾飘进了染坊。隔天，湾里多了一种颜色，叫「送信红」。',
-      'Quill’s scarf blew into the dye shop. Next day the bay had a new color called Courier Red.',
+      '信使的围巾飘进了染坊。隔天，湾里多了一种颜色，叫「送信红」。',
+      'Quetzal’s scarf blew into the dye shop. Next day the bay had a new color called Courier Red.',
     ],
   ],
 };
@@ -16211,7 +22905,7 @@ window.BayStory = {
         ['mill', 231, 16, 40, 50, t('风车 · 打开修造铺', 'Windmill · Open workshop')],
         ['cottage', 73, 24, 46, 42, t('拜访海边小屋', 'Visit the cottage')],
         ['well', 265, 87, 27, 29, t('打水浇田', 'Water the beds')],
-        ['quill', 66, 84, 25, 29, t('请阿翎翻开农书', 'Read Quill’s field notes')],
+        ['quill', 66, 84, 25, 29, t('请信使翻开农书', 'Read Quetzal’s field notes')],
       ];
       for (const [id, x, y, w, h, label] of spots) {
         const marker = make('button', 'bf-marker');
@@ -16363,8 +23057,8 @@ window.BayStory = {
       }
       const text = [
         t(
-          '一、先点种子，再点空地。再点一次给苗浇水。一天四瓢，也可以按浇水让阿翎代劳。',
-          'Pick a seed, then an empty bed. Tap a sprout to water it. You get four pours a day. Water lets Quill choose.',
+          '一、先点种子，再点空地。再点一次给苗浇水。一天四瓢，也可以按浇水让信使代劳。',
+          'Pick a seed, then an empty bed. Tap a sprout to water it. You get four pours a day. Water lets Quetzal choose.',
         ),
         t(
           '二、点下一日，浇过水的苗长一格，三格成熟。晴天灯莓、风天海麻多长一格。雨天浇遍全田。',
@@ -16392,7 +23086,7 @@ window.BayStory = {
           '1 / 2 seeds · W water · D next day · R harvest · arrows move · Enter tend',
         ),
       ];
-      const head = make('h3', '', t('阿翎的农书', 'Quill’s field notes'));
+      const head = make('h3', '', t('信使的农书', 'Quetzal’s field notes'));
       if (this.f.bouquets)
         text.splice(
           -1,
@@ -17413,7 +24107,7 @@ window.BayStory = {
       orders: [{ berry: 2 }, { berry: 3 }, { berry: 2, flax: 1 }, { berry: 4 }, { berry: 1 }],
       barter: { berry: 4 },
       lines: [
-        ['灶火刚旺。阿翎，带灯莓来了吗？', 'The fire’s just right. Any lampberries today, Quill?'],
+        ['灶火刚旺。信使，带灯莓来了吗？', 'The fire’s just right. Any lampberries today, Quetzal?'],
         [
           '一把灯莓，半勺海盐。嘘，这是祖母的秘方。',
           'Berries, a pinch of sea salt… Shh, that’s Gran’s recipe.',
@@ -17440,7 +24134,7 @@ window.BayStory = {
         ],
         ['我把最甜的一罐写上了你的名字。', 'Your name’s on the sweetest jar.'],
         ['如今隔着半条街，我就能听出你的脚步。', 'I know your footsteps from halfway down the street.'],
-        ['阿翎，灶边那把小椅子，往后就归你啦。', 'The little chair by my stove is yours now, Quill.'],
+        ['信使，灶边那把小椅子，往后就归你啦。', 'The little chair by my stove is yours now, Quetzal.'],
       ],
     },
     {
@@ -17506,8 +24200,8 @@ window.BayStory = {
           'I feared the dark until I learned how to find the stars.',
         ],
         [
-          '阿翎，你那条红围巾，比码头的灯还好认。',
-          'Quill, I can spot your red scarf before I see the harbor lights.',
+          '信使，你那条红围巾，比码头的灯还好认。',
+          'Quetzal, I can spot your red scarf before I see the harbor lights.',
         ],
       ],
       thanks: [
@@ -18442,6 +25136,997 @@ xoooooooooooooooooooox.
         panel.append(row);
       }
       return panel;
+    }
+  };
+})();
+;
+/* game/bay/room.js */
+// A cutaway of the same 6 × 3 cottage. One unit is one tile on the editing board.
+// No imported models, image files or controls. Geometry and textures are local to the view.
+(() => {
+  'use strict';
+  const TAU = Math.PI * 2,
+    half = TAU / 4,
+    DEG = TAU / 360;
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(v, hi));
+  const pine = 0x995033,
+    bark = 0x673330,
+    brass = 0xf7b442,
+    cream = 0xffe8ab,
+    white = 0xfff9dc,
+    ink = 0x22223c,
+    cherry = 0xe7423c,
+    coral = 0xff8867,
+    leaf = 0x47a960,
+    mint = 0x8bedce,
+    blue = 0x327ca9;
+  const dyes = [
+    [0x117e81, 0x59d0ba, 0x14555e],
+    [0xc43f49, 0xffa279, 0x802731],
+    [0x6d55b2, 0xc994eb, 0x44357c],
+  ];
+
+  function rng() {
+    let state = 208;
+    return () => (state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 4294967296;
+  }
+  // A low-resolution painted horizon beyond the pier, visible through the physical cut-outs.
+  function coast(T, sky) {
+    const surface = document.createElement('canvas');
+    surface.width = 560;
+    surface.height = 320;
+    const g = surface.getContext('2d'),
+      r = rng(),
+      dark = sky === 'night',
+      late = sky === 'sunset';
+    const band = (y, h, colors) => {
+      const gradient = g.createLinearGradient(0, y, 0, y + h);
+      colors.forEach((c, i) => gradient.addColorStop(i / (colors.length - 1), c));
+      g.fillStyle = gradient;
+      g.fillRect(0, y, 560, h);
+    };
+    const disk = (x, y, size, c) => {
+      g.fillStyle = c;
+      for (let i = -size; i <= size; i++) {
+        const w = Math.round(Math.sqrt(size * size - i * i));
+        g.fillRect(x - w, y + i, 2 * w + 1, 1);
+      }
+    };
+    band(
+      0,
+      121,
+      dark
+        ? ['#101536', '#293f84', '#7088bd']
+        : late
+          ? ['#905480', '#ff937b', '#ffe6a2']
+          : ['#197fd3', '#65d7ff', '#fffee1'],
+    );
+    if (dark)
+      for (let i = 0; i < 120; i++) {
+        g.fillStyle = r() < 0.6 ? '#fff9e1' : '#8bc6ff';
+        g.fillRect(Math.floor(r() * 560), Math.floor(r() * 103), 1, 1);
+      }
+    for (let i = 0; i < 9; i++) {
+      const x = Math.floor(r() * 580),
+        y = Math.floor(38 + r() * 63);
+      for (let j = 0; j < 7; j++) {
+        const n = 4 + Math.floor(r() * 14);
+        disk(x + Math.floor(r() * 65) - 32, y - n, n, dark ? '#405891' : late ? '#ffc094' : '#cbf6ff');
+        disk(
+          x + Math.floor(r() * 58) - 29,
+          y - n - 3,
+          n - 2,
+          dark ? '#384e8b' : late ? '#ffe2ab' : '#f6ffff',
+        );
+      }
+    }
+    const sunX = 449,
+      sunY = late ? 88 : 48;
+    const bloom = g.createRadialGradient(sunX, sunY, 5, sunX, sunY, 60);
+    bloom.addColorStop(0, dark ? '#a8d9ffbb' : '#fff9cddd');
+    bloom.addColorStop(1, dark ? '#a8d9ff00' : '#fff9cd00');
+    g.fillStyle = bloom;
+    g.fillRect(375, 0, 149, 121);
+    disk(sunX, sunY, 16, dark ? '#f8edbf' : '#fffce2');
+    if (dark) disk(sunX - 6, sunY - 5, 14, '#2a427e');
+    for (let i = 0; i < 560; i++) {
+      const n = Math.round(8 + 7 * Math.sin(i / 20) + 4 * Math.sin(i / 9) + 2 * Math.cos(i / 3) + r() * 3);
+      g.fillStyle = dark ? '#213458' : late ? '#955774' : '#438faa';
+      g.fillRect(i, 121 - n, 1, n);
+    }
+    band(
+      121,
+      199,
+      dark
+        ? ['#5264a2', '#18285a', '#0d1636']
+        : late
+          ? ['#ffac86', '#b55c77', '#36486b']
+          : ['#279ddc', '#32bbc7', '#027c95'],
+    );
+    for (let i = 0; i < 1500; i++) {
+      const x = Math.floor(r() * 560),
+        y = Math.floor(122 + r() * 195);
+      const glint = Math.abs(x - sunX) < (y - 108) * 0.34 * r() + 8;
+      g.fillStyle = glint ? (dark ? '#75c7fb' : '#ffefa8') : i % 3 ? '#ffffff44' : '#11274a2a';
+      g.fillRect(x, y, Math.floor(1 + (y - 78) * r() * 0.07), 1);
+    }
+    const texture = new T.CanvasTexture(surface);
+    texture.colorSpace = T.SRGBColorSpace;
+    texture.magFilter = T.NearestFilter;
+    return texture;
+  }
+
+  // Geometry is batched by primitive so an entirely furnished room still needs few draw calls.
+  function build(T, data) {
+    const scene = new T.Scene(),
+      r = rng(),
+      dark = data.sky === 'night',
+      late = data.sky === 'sunset';
+    // Painted contact occlusion softens the hard shadow of the little wooden model.
+    const overlays = [];
+    function wash(w, d, y, paint) {
+      const map = document.createElement('canvas');
+      map.width = 640;
+      map.height = Math.round((640 * d) / w);
+      const g = map.getContext('2d');
+      g.translate(map.width / 2, map.height / 2);
+      g.scale(map.width / w, map.height / d);
+      paint(g);
+      const texture = new T.CanvasTexture(map);
+      texture.colorSpace = T.SRGBColorSpace;
+      const mesh = new T.Mesh(
+        new T.PlaneGeometry(w, d),
+        new T.MeshBasicMaterial({ map: texture, transparent: true, depthWrite: false }),
+      );
+      mesh.rotation.x = -half;
+      mesh.position.y = y;
+      scene.add(mesh);
+      overlays.push(mesh);
+    }
+    function pool(g, x, z, width, depth, color) {
+      g.save();
+      g.translate(x, z);
+      g.scale(width, depth);
+      const gradient = g.createRadialGradient(0, 0, 0.12, 0, 0, 1);
+      gradient.addColorStop(0, color);
+      gradient.addColorStop(1, color.slice(0, 7) + '00');
+      g.fillStyle = gradient;
+      g.fillRect(-1, -1, 2, 2);
+      g.restore();
+    }
+    wash(10.2, 7.4, -0.716, (g) => {
+      pool(g, 0, 0.0, 5.07, 3.64, '#14203deb');
+      for (let i = 0; i < 110; i++) {
+        const a = TAU * r(),
+          x = (3.67 + r() * 0.71) * Math.sin(a),
+          z = (2.2 + r() * 0.57) * Math.cos(a);
+        g.fillStyle = dark ? '#75deff60' : '#fffdccaa';
+        g.fillRect(x, z, 0.064 + r() * 0.32, 0.019 + r() * 0.015);
+      }
+    });
+    wash(6.51, 3.77, 0.076, (g) => {
+      g.save();
+      g.transform(1, 0, -0.42, 1, -0.59, -1.53);
+      const rays = g.createLinearGradient(0, 0, 0, 3.7);
+      rays.addColorStop(0, '#ffbe4900');
+      rays.addColorStop(0.34, dark ? '#84bbf125' : late ? '#ffab3f78' : '#ffffad65');
+      rays.addColorStop(1, '#ffac5300');
+      g.fillStyle = rays;
+      for (const x of [-0.998, -0.33, 0.367]) {
+        g.fillRect(x, 0.62, 0.56, 1.22);
+        g.fillRect(x, 1.96, 0.56, 1.52);
+      }
+      g.restore();
+      for (const side of [-1, 1]) pool(g, 3.25 * side, 0, 0.56, 3.68, '#33112d97');
+      pool(g, 0, -1.71, 5.45, 0.66, '#2c1730aa');
+      for (const i of Object.values(data.placed)) {
+        const x = (i % 6) - 2.5,
+          z = (Math.floor(i / 6) - 1) * 1.065;
+        pool(g, x, z, 0.68, 0.5, '#291832cd');
+      }
+    });
+    scene.background = coast(T, data.sky);
+    const [fabric, trim, deep] = dyes[data.dye];
+    const batches = new Map(),
+      transform = new T.Object3D();
+    let ox = 0,
+      oz = 0,
+      field = '';
+    function shape(kind, x, y, z, w, h, d, color, ax = 0, ay = 0, az = 0) {
+      if (!batches.has(kind)) batches.set(kind, []);
+      transform.position.set(ox + x, y, oz + z);
+      transform.scale.set(w, h, d);
+      transform.rotation.set(ax, ay, az);
+      transform.updateMatrix();
+      batches.get(kind).push([transform.matrix.clone(), color, field]);
+    }
+    const box = (...args) => shape('box', ...args);
+    const glow = (...args) => shape('glow', ...args);
+    const ball = (...args) => shape('ball', ...args);
+    const orb = (x, y, z, s, col) => ball(x, y, z, s, s, s, col);
+    const cyl = (x, y, z, size, h, color, ax = 0, az = 0) =>
+      shape('cyl', x, y, z, size, h, size, color, ax, 0, az);
+    const ring = (x, y, z, size, color, ax = 0) => shape('ring', x, y, z, size, size, size, color, ax);
+    const bar = (a, b, w, color) => {
+      const start = new T.Vector3(...a),
+        end = new T.Vector3(...b),
+        middle = start.clone().lerp(end, 0.5);
+      const q = new T.Quaternion().setFromUnitVectors(new T.Vector3(0, 1, 0), end.sub(start).normalize());
+      const rot = new T.Euler().setFromQuaternion(q);
+      box(middle.x, middle.y, middle.z, w, start.distanceTo(middle) * 2, w, color, rot.x, rot.y, rot.z);
+    };
+    const light = (x, y, z, value, distance, color = 0xffb15d) => {
+      const lamp = new T.PointLight(color, value, distance, 1.6);
+      lamp.position.set(x, y, z);
+      scene.add(lamp);
+    };
+    const bloom = (x, y, z, s = 1, color = coral) => {
+      for (let i = 0; i < 9; i++) {
+        const a = i * 2.4;
+        ball(
+          x + Math.sin(a) * 0.105 * s,
+          y + (i % 3) * 0.032 * s,
+          z + Math.cos(a) * 0.105 * s,
+          0.16 * s,
+          0.11 * s,
+          0.14 * s,
+          [leaf, 0x83c651, 0x1b7955][i % 3],
+        );
+      }
+      for (let i = 0; i < 5; i++)
+        orb(
+          x + Math.sin(i * 2.4) * 0.105 * s,
+          y + 0.135 * s,
+          z + Math.cos(i * 2.4) * 0.105 * s,
+          0.08 * s,
+          i % 2 ? cream : color,
+        );
+    };
+    const pot = (x, y, z, s = 1, color) => {
+      cyl(x, y + 0.095 * s, z, 0.26 * s, 0.19 * s, 0xc45c36);
+      cyl(x, y + 0.2 * s, z, 0.31 * s, 0.055 * s, 0xff9e55);
+      bloom(x, y + 0.28 * s, z, s, color);
+    };
+    const book = (x, y, z, w, h, d, c) => {
+      box(x, y, z, w, h, d, c);
+      box(x, y + h * 0.26, z + d / 2 + 0.003, w * 0.81, 0.016, 0.008, cream);
+    };
+    const books = (x, y, z, count) => {
+      for (let i = 0; i < count; i++) {
+        const h = 0.13 + 0.11 * r();
+        book(x + i * 0.068, y + h * 0.5, z, 0.063, h, 0.19, [cherry, blue, brass, leaf, cream, deep][i % 6]);
+      }
+    };
+    // The underside, copper corner caps and individual tongue-and-groove boards.
+    box(0, -0.29, 0, 6.73, 0.43, 3.95, 0x552d34);
+    box(0, -0.44, 0, 6.85, 0.075, 4.04, pine);
+    box(0, -0.19, 0, 6.87, 0.12, 4.02, 0xe39755);
+    for (let k = 0; k < 12; k++) {
+      const z = (k - 5.5) * 0.32;
+      let x = -3.33;
+      while (x < 3.329) {
+        const width = Math.min(3.33 - x, (x === -3.33 ? 0.44 : 1.25) + r() * 1.6);
+        box(
+          x + width / 2,
+          -0.055,
+          z,
+          width - 0.012,
+          0.11,
+          0.31,
+          [0xe1934b, 0xe8a15c, 0xeead68, 0xd6864c][Math.floor(r() * 4)],
+        );
+        if (width > 0.5) {
+          box(x + 0.22, 0.002, z - 0.036, 0.29, 0.005, 0.014, 0xc77943);
+          box(x + 0.33, 0.002, z + 0.09, 0.14, 0.005, 0.01, 0xffca83);
+        }
+        x += width;
+      }
+    }
+    for (const side of [-1, 1]) {
+      const x = side * 3.21;
+      for (const z of [-1.78, 1.78]) {
+        box(x, -0.26, z, 0.26, 0.9, 0.26, bark);
+        box(x, -0.18, z, 0.31, 0.09, 0.31, brass);
+      }
+      // Low side rails taper towards the open front of the dollhouse.
+      box(x, 0.11, 0, 0.18, 0.24, 3.82, deep);
+      box(x, 0.275, 0, 0.2, 0.09, 3.88, pine);
+      for (const z of [-1.71, -1.26, -0.8]) {
+        const h = (0.1 - z) * 1.32;
+        box(x, h / 2, z, 0.125, h, 0.435, 0xffd593);
+        box(x, h, z, 0.18, 0.09, 0.445, pine);
+      }
+      for (const z of [-1.45, 1.78]) {
+        box(x, 0.24, z, 0.21, 0.51, 0.21, pine);
+        box(x, 0.49, z, 0.24, 0.06, 0.24, brass);
+      }
+      // Flower baskets under the front eaves.
+      box(side * 2.84, -0.06, 2.04, 0.88, 0.25, 0.35, 0xb66639);
+      box(side * 2.84, 0.067, 2.04, 0.94, 0.07, 0.39, 0xffae5c);
+      for (let n = -1; n <= 1; n++) bloom(side * 2.84 + n * 0.29, 0.135, 2.04, 1.01, n ? cherry : brass);
+    }
+    // Tiny crests on the plinth.
+    for (let i = -4; i <= 4; i++) {
+      const x = i * 0.535;
+      box(x, -0.297, 1.991, 0.45, 0.26, 0.06, deep);
+      box(x, -0.297, 2.024, 0.085, 0.085, 0.012, brass, 0, 0, Math.PI / 4);
+    }
+    // A painted life ring, climbing ladder and taut dock line along the deck.
+    for (let i = 0; i < 24; i++) {
+      const a = (i * TAU) / 24;
+      box(
+        -1.94 + 0.283 * Math.sin(a),
+        -0.18 + 0.283 * Math.cos(a),
+        2.119,
+        0.093,
+        0.119,
+        0.084,
+        i % 6 < 3 ? white : cherry,
+        0,
+        0,
+        -a,
+      );
+    }
+    for (const x of [1.62, 2.01]) {
+      box(x, -0.313, 2.09, 0.057, 0.85, 0.066, brass);
+      box(x, 0.09, 2.024, 0.058, 0.062, 0.183, brass);
+    }
+    for (let i = 0; i < 3; i++) box(1.815, -0.139 - 0.224 * i, 2.113, 0.417, 0.05, 0.056, pine);
+    // Rear wall is open in the middle. The sea is visible through the sash.
+    for (let i = -15; i <= 15; i++) {
+      const top = Math.abs(i) > 5 ? 2.77 : 0.83;
+      box(i * 0.212, top / 2, -1.8, 0.207, top, 0.145, i % 2 ? 0xffd298 : 0xffd89e);
+      box(i * 0.212, 0.315, -1.71, 0.207, 0.63, 0.065, i % 2 ? deep : fabric);
+    }
+    for (const x of [-3.24, -1.232, 1.232, 3.24]) {
+      box(x, 1.39, -1.66, 0.17, 2.86, 0.29, pine);
+      box(x + 0.016, 1.39, -1.505, 0.04, 2.71, 0.025, 0xdc884c);
+      for (const y of [0.21, 2.58]) {
+        box(x, y, -1.66, 0.195, 0.085, 0.32, ink);
+        orb(x, y, -1.49, 0.052, brass);
+      }
+    }
+    box(0, 0.65, -1.58, 6.58, 0.084, 0.145, pine);
+    box(0, 0.095, -1.61, 6.58, 0.17, 0.17, pine);
+    box(0, 2.76, -1.69, 6.78, 0.21, 0.32, bark);
+    box(0, 2.83, -1.69, 6.85, 0.08, 0.39, 0xe69656);
+    box(0, 0.82, -1.62, 2.61, 0.12, 0.42, pine);
+    box(0, 0.897, -1.62, 2.66, 0.045, 0.44, 0xe5a25b);
+    field = 'light';
+    for (const x of [-0.4, 0.4]) box(x, 1.77, -1.72, 0.053, 1.8, 0.08, 0xedaf69);
+    box(0, 1.77, -1.72, 2.45, 0.055, 0.076, 0xe8a65c);
+    field = 'fabric';
+    for (const s of [-1, 1]) {
+      // Pleated drapes with brass ties.
+      for (let i = 0; i < 6; i++) {
+        const x = s * (1.17 - i * 0.064),
+          z = -1.525 + (i % 2) * 0.058;
+        const color = [deep, fabric, trim, fabric][i % 4];
+        bar([x, 2.64, z], [s * (1.075 - i * 0.036), 1.42, z], 0.08, color);
+        bar([s * (1.075 - i * 0.036), 1.42, z], [x, 0.92 + (i % 2) * 0.04, z], 0.08, color);
+      }
+      box(s * 1, 1.42, -1.46, 0.32, 0.073, 0.23, brass);
+      pot(s * 1.047, 0.918, -1.295, 0.71, cherry);
+      box(s * 2.22, 1.045, -1.5, 1.58, 0.105, 0.38, pine);
+      box(s * 2.22, 1.104, -1.5, 1.61, 0.04, 0.397, 0xffba69);
+      pot(s * 2.82, 1.13, -1.48, 0.86, brass);
+      books(s * 2.03 - 0.135, 1.13, -1.443, 5);
+      // Hanging lamps.
+      const lx = s * 1.32;
+      bar([lx, 2.48, -1.49], [lx, 2.48, -1.23], 0.033, ink);
+      cyl(lx, 2.33, -1.22, 0.03, 0.31, ink);
+      cyl(lx, 2.17, -1.22, 0.214, 0.075, brass);
+      glow(lx, 2.015, -1.22, 0.165, 0.258, 0.165, dark ? 0xffcd5c : 0xffed9d);
+      for (const a of [-1, 1])
+        for (const b of [-1, 1]) box(lx + 0.084 * a, 2.015, -1.22 + 0.084 * b, 0.019, 0.27, 0.019, bark);
+      cyl(lx, 1.866, -1.22, 0.217, 0.067, pine);
+      orb(lx, 1.798, -1.22, 0.061, brass);
+      light(lx, 2.01, -0.975, dark ? 2.9 : late ? 1.14 : 0.22, 2.75);
+    }
+    for (let i = -6; i <= 6; i++) {
+      const x = i * 0.175,
+        y = 2.54 + Math.pow(i / 6, 2) * 0.127;
+      box(x, y, -1.408, 0.18, 0.019, 0.021, pine);
+      shape(
+        'cone',
+        x,
+        y - 0.092,
+        -1.41,
+        0.164,
+        0.194,
+        0.026,
+        [cherry, cream, trim, brass][(i + 6) % 4],
+        Math.PI,
+        0,
+        0,
+      );
+    }
+    // Framed sailing print.
+    box(-2.245, 1.945, -1.637, 1.21, 0.87, 0.23, bark);
+    box(-2.245, 1.945, -1.515, 1.1, 0.76, 0.03, brass);
+    box(-2.245, 1.945, -1.49, 1.036, 0.705, 0.03, 0x378dbc);
+    box(-2.245, 1.711, -1.462, 1.036, 0.24, 0.021, 0x23b5be);
+    cyl(-2.49, 2.128, -1.462, 0.176, 0.034, cream, half);
+    box(-2.214, 1.973, -1.43, 0.033, 0.48, 0.02, cream);
+    shape('cone', -2.264, 1.985, -1.421, 0.321, 0.352, 0.026, white);
+    box(-2.222, 1.812, -1.406, 0.469, 0.078, 0.031, cherry);
+    field = 'light';
+    cyl(2.23, 1.95, -1.61, 0.92, 0.205, bark, half);
+    cyl(2.23, 1.95, -1.485, 0.808, 0.06, cream, half);
+    ring(2.23, 1.95, -1.445, 0.82, brass);
+    for (let i = 0; i < 12; i++)
+      box(
+        2.23 + 0.327 * Math.sin((TAU * i) / 12),
+        1.95 + 0.327 * Math.cos((TAU * i) / 12),
+        -1.439,
+        0.037,
+        0.037,
+        0.014,
+        bark,
+      );
+    bar([2.23, 1.95, -1.403], [2.23, 2.23, -1.403], 0.027, ink);
+    bar([2.23, 1.95, -1.392], [dark ? 2.05 : 2.41, late ? 1.848 : 2.034, -1.392], 0.031, ink);
+    orb(2.23, 1.95, -1.39, 0.08, cherry);
+    field = 'fabric';
+    for (const [y, w, d, col] of [
+      [0.014, 3.35, 1.964, deep],
+      [0.021, 3.28, 1.88, cream],
+      [0.028, 3.18, 1.81, fabric],
+      [0.036, 2.93, 1.628, deep],
+      [0.043, 2.87, 1.57, fabric],
+    ]) {
+      box(0, y, 0.573, w, 0.016, d, col);
+    }
+    for (let j = -15; j <= 15; j++)
+      for (const s of [-1, 1]) box(j * 0.105, 0.022, 0.573 + s * 1.008, 0.042, 0.023, 0.123, cream);
+    for (let j = 0; j < 4; j++)
+      box(0, 0.053 + j * 0.001, 0.573, 0.067, 0.008, j % 2 ? 0.62 : 0.912, trim, 0, (j * Math.PI) / 4);
+    for (const x of [-1.24, 0, 1.24]) box(x, 0.061, 0.573, 0.149, 0.01, 0.149, cream, 0, Math.PI / 4);
+
+    function legs(width, depth, h, c = pine) {
+      for (const a of [-1, 1]) for (const b of [-1, 1]) box(width * a, h / 2, depth * b, 0.067, h, 0.067, c);
+    }
+    function model(id) {
+      switch (id) {
+        case 'chair':
+          legs(0.31, 0.255, 0.21);
+          box(0, 0.225, 0, 0.813, 0.205, 0.683, deep);
+          box(0, 0.36, 0.052, 0.6, 0.12, 0.51, trim);
+          box(0, 0.557, -0.282, 0.81, 0.535, 0.148, fabric);
+          box(0, 0.585, -0.182, 0.61, 0.393, 0.067, trim);
+          for (const side of [-1, 1]) {
+            box(side * 0.368, 0.416, 0.016, 0.144, 0.288, 0.681, fabric);
+            box(side * 0.368, 0.57, 0.016, 0.153, 0.033, 0.682, trim);
+            orb(side * 0.141, 0.622, -0.137, 0.048, deep);
+          }
+          box(-0.115, 0.576, 0.014, 0.321, 0.292, 0.14, brass, -0.22, 0, 0.2);
+          box(-0.11, 0.593, 0.096, 0.126, 0.126, 0.019, white, -0.22, 0, Math.PI / 4);
+          break;
+        case 'bed':
+          legs(0.35, 0.41, 0.3);
+          box(0, 0.238, 0, 0.803, 0.15, 0.97, pine);
+          box(0, 0.51, -0.47, 0.844, 0.64, 0.076, bark);
+          box(0, 0.787, -0.47, 0.851, 0.079, 0.084, brass);
+          box(0, 0.378, 0, 0.771, 0.172, 0.956, cream);
+          for (const x of [-0.18, 0.18]) ball(x, 0.518, -0.294, 0.39, 0.176, 0.26, white);
+          for (let i = 0; i < 6; i++)
+            for (let j = 0; j < 4; j++)
+              box(
+                (i - 2.5) * 0.133,
+                0.506,
+                0.021 + j * 0.135,
+                0.1335,
+                0.153,
+                0.1355,
+                [white, coral, cherry][(i % 2) + (j % 2)],
+              );
+          box(0, 0.575, -0.107, 0.813, 0.076, 0.17, mint);
+          for (const x of [-0.387, 0.387]) {
+            box(x, 0.375, 0.451, 0.059, 0.516, 0.059, pine);
+            orb(x, 0.644, 0.452, 0.088, brass);
+          }
+          break;
+        case 'shelf':
+          box(0, 0.55, -0.235, 0.845, 1.065, 0.086, bark);
+          for (const x of [-0.403, 0.403]) box(x, 0.576, -0.056, 0.064, 1.115, 0.442, pine);
+          for (let i = 0; i < 4; i++) {
+            const y = 0.157 + i * 0.325;
+            box(0, y, -0.053, 0.845, 0.059, 0.424, pine);
+            if (i < 3) books(-0.305, y + 0.03, 0.046, [9, 7, 10][i]);
+          }
+          box(0, 1.167, -0.053, 0.912, 0.068, 0.457, 0xe6a95e);
+          pot(0.217, 1.203, -0.053, 0.77);
+          for (const x of [-0.241, -0.106]) cyl(x, 1.295, -0.05, 0.115, 0.178, x < -0.15 ? blue : brass);
+          break;
+        case 'table':
+          legs(0.272, 0.197, 0.39);
+          cyl(0, 0.4, 0, 0.901, 0.1, pine);
+          cyl(0, 0.455, 0, 0.904, 0.059, 0xf9bb75);
+          cyl(0, 0.487, 0, 0.759, 0.018, cream);
+          for (const x of [-0.205, 0.205]) {
+            cyl(x, 0.555, -0.056, 0.147, 0.14, white);
+            ring(x + 0.081, 0.559, -0.056, 0.094, white);
+            cyl(x, 0.628, -0.056, 0.121, 0.012, 0xbe6422);
+          }
+          cyl(0, 0.516, 0.163, 0.25, 0.04, blue);
+          for (const x of [-0.042, 0.036]) orb(x, 0.566, 0.166, 0.104, 0xffd31c);
+          break;
+        case 'cat':
+          ball(0, 0.115, 0, 0.876, 0.176, 0.67, 0xd9484d);
+          ring(0, 0.14, 0, 0.619, cream, half);
+          ball(-0.041, 0.255, 0, 0.576, 0.26, 0.34, 0xf8a04d);
+          ball(-0.085, 0.222, 0.143, 0.595, 0.145, 0.156, cream);
+          ball(-0.24, 0.222, 0.186, 0.24, 0.126, 0.108, 0xcc532d);
+          ball(0.184, 0.34, 0.035, 0.305, 0.274, 0.269, 0xf79742);
+          ball(0.183, 0.31, 0.109, 0.295, 0.19, 0.169, white);
+          for (const x of [0.08, 0.28]) {
+            shape('cone', x, 0.475, 0.024, 0.133, 0.18, 0.133, 0xf79742);
+            box(x, 0.369, 0.17, 0.069, 0.018, 0.018, ink);
+          }
+          orb(0.176, 0.329, 0.196, 0.044, cherry);
+          break;
+        case 'tree':
+          cyl(0, 0.184, 0, 0.443, 0.331, 0xd46748);
+          cyl(0, 0.327, 0, 0.504, 0.092, brass);
+          cyl(0, 0.612, 0, 0.112, 0.545, pine);
+          for (let j = 0; j < 10; j++) {
+            const a = j * 2.4,
+              rad = j < 7 ? 0.22 : 0.088,
+              y = 0.888 + 0.062 * (j % 3) + (j > 6 ? 0.203 : 0);
+            ball(
+              Math.sin(a) * rad,
+              y,
+              Math.cos(a) * rad,
+              0.443,
+              0.476,
+              0.448,
+              [0x267e57, 0x76b33d, leaf][j % 3],
+            );
+            orb(
+              Math.sin(a) * (rad + 0.202),
+              y - 0.016,
+              Math.cos(a) * (rad + 0.202),
+              0.137,
+              j % 2 ? 0xff7c18 : brass,
+            );
+          }
+          break;
+        case 'chest':
+          box(0, 0.237, 0, 0.832, 0.411, 0.61, pine);
+          box(0, 0.503, 0, 0.858, 0.167, 0.626, bark);
+          for (const s of [-1, 1]) {
+            box(s * 0.267, 0.315, 0, 0.071, 0.582, 0.657, brass);
+            box(0, 0.187, s * 0.31, 0.785, 0.052, 0.021, bark);
+          }
+          box(0, 0.457, 0.336, 0.178, 0.146, 0.033, brass);
+          box(0, 0.454, 0.357, 0.048, 0.069, 0.02, ink);
+          box(0, 0.635, 0, 0.379, 0.035, 0.205, white, 0, 0.24);
+          cyl(0.106, 0.657, -0.035, 0.081, 0.022, cherry);
+          break;
+        case 'radio':
+          box(0, 0.19, 0, 0.705, 0.301, 0.522, bark);
+          box(0, 0.332, 0, 0.767, 0.073, 0.569, brass);
+          cyl(0.065, 0.375, 0.04, 0.448, 0.047, ink);
+          cyl(0.065, 0.402, 0.04, 0.129, 0.014, cherry);
+          bar([-0.25, 0.355, -0.18], [-0.25, 0.715, -0.18], 0.061, brass);
+          shape('cone', -0.08, 0.744, -0.067, 0.508, 0.443, 0.508, brass, -half, -0.61);
+          ring(0.036, 0.786, 0.096, 0.447, cream, 0);
+          for (const x of [-0.153, 0.153]) cyl(x, 0.213, 0.273, 0.093, 0.03, brass, half);
+          break;
+        case 'scope':
+          for (let j = 0; j < 3; j++)
+            bar(
+              [0.364 * Math.sin((j * TAU) / 3), 0.024, 0.362 * Math.cos((j * TAU) / 3)],
+              [0, 0.701, 0],
+              0.055,
+              pine,
+            );
+          orb(0, 0.713, 0, 0.176, brass);
+          cyl(0, 0.807, 0, 0.168, 0.762, blue, 0, -1.105);
+          for (const s of [-1, 1]) cyl(s * 0.306, 0.807 + s * 0.155, 0, 0.219, 0.09, brass, 0, -1.105);
+          cyl(0.36, 0.989, 0, 0.156, 0.068, 0x283354, 0, -1.105);
+          break;
+        case 'piano':
+          legs(0.373, 0.255, 0.424, bark);
+          box(0, 0.634, -0.156, 0.861, 0.952, 0.318, bark);
+          box(0, 1.119, -0.153, 0.926, 0.06, 0.393, pine);
+          box(0, 0.506, 0.161, 0.885, 0.166, 0.323, 0x412735);
+          for (let i = 0; i < 16; i++) {
+            const x = (i - 7.5) * 0.05;
+            box(x, 0.605, 0.176, 0.047, 0.048, 0.252, white);
+            if (i % 7 !== 2 && i % 7 !== 6) box(x + 0.015, 0.641, 0.126, 0.023, 0.047, 0.123, ink);
+          }
+          box(0, 0.851, 0.017, 0.306, 0.26, 0.033, cream);
+          for (let i = 0; i < 4; i++) box(0, 0.797 + 0.037 * i, 0.039, 0.241, 0.01, 0.012, ink);
+          break;
+        case 'aquarium':
+          legs(0.337, 0.17, 0.238);
+          box(0, 0.246, 0, 0.883, 0.14, 0.498, bark);
+          box(0, 0.604, -0.155, 0.81, 0.64, 0.16, 0x1991aa);
+          for (const y of [0.345, 0.93]) box(0, y, 0, 0.904, 0.082, 0.535, 0x25435f);
+          for (const x of [-0.413, 0.413]) box(x, 0.64, 0.194, 0.037, 0.54, 0.074, 0x38c6c7);
+          for (let i = 0; i < 10; i++)
+            orb(i * 0.078 - 0.349, 0.413, 0.075, 0.108 + r() * 0.064, i % 3 ? leaf : coral);
+          ball(0.124, 0.634, 0.11, 0.327, 0.166, 0.114, 0xff7b28);
+          shape('cone', -0.055, 0.634, 0.114, 0.152, 0.15, 0.04, brass, 0, 0, -half);
+          orb(0.207, 0.653, 0.173, 0.038, ink);
+          break;
+        case 'mill':
+          box(0, 0.385, 0, 0.48, 0.732, 0.456, white);
+          shape('cone', 0, 0.846, 0, 0.85, 0.366, 0.811, cherry);
+          box(0, 0.197, 0.232, 0.138, 0.298, 0.035, bark);
+          for (let i = 0; i < 4; i++) {
+            const x = Math.sin(i * half + 0.69),
+              y = Math.cos(i * half + 0.69);
+            bar([0, 0.749, 0.276], [x * 0.486, 0.749 + y * 0.486, 0.276], 0.039, pine);
+            bar([x * 0.196, 0.749 + y * 0.196, 0.277], [x * 0.476, 0.749 + y * 0.476, 0.277], 0.101, brass);
+          }
+          orb(0, 0.749, 0.361, 0.122, cherry);
+          break;
+        case 'bridge':
+          cyl(0, 0.071, 0, 0.907, 0.13, leaf);
+          cyl(0, 0.148, 0, 0.749, 0.039, 0x3dbce1);
+          for (let k = -4; k <= 4; k++) {
+            const y = 0.328 - k * k * 0.008;
+            box(k * 0.101, y, -0.04, 0.095, 0.044, 0.315, pine);
+            for (const z of [-0.19, 0.11]) {
+              if (k % 2 === 0) box(k * 0.101, y + 0.07, z, 0.031, 0.145, 0.031, cherry);
+              box(k * 0.101, y + 0.14, z, 0.103, 0.031, 0.031, cherry);
+            }
+          }
+          for (const x of [-0.217, 0.23]) bloom(x, 0.17, 0.26, 0.68, cherry);
+          break;
+        case 'arch':
+          box(0, 0.324, 0, 0.798, 0.228, 0.483, pine);
+          for (const x of [-0.29, 0.29]) {
+            ring(x, 0.154, 0.207, 0.292, ink);
+            box(x, 0.653, 0, 0.038, 0.576, 0.044, pine);
+          }
+          for (let i = 0; i < 7; i++)
+            box((i - 3) * 0.123, 0.951, 0, 0.127, 0.087, 0.573, i % 2 ? cherry : white);
+          for (const x of [-0.25, 0, 0.25]) bloom(x, 0.515, 0.081, 0.92, x === 0 ? cherry : brass);
+          break;
+        case 'lantern':
+          cyl(0, 0.115, 0, 0.507, 0.189, pine);
+          ball(0, 0.62, 0, 0.548, 0.699, 0.545, 0xff8920);
+          for (const y of [0.278, 0.962]) cyl(0, y, 0, 0.393, 0.095, brass);
+          for (let i = 0; i < 10; i++)
+            glow(
+              0.258 * Math.sin((i * TAU) / 10),
+              0.62,
+              0.258 * Math.cos((i * TAU) / 10),
+              0.021,
+              0.411,
+              0.021,
+              0xffe589,
+            );
+          light(ox, 0.83, oz + 0.25, 0.991, 1.62);
+          break;
+        case 'festival':
+          cyl(0, 0.173, 0, 0.683, 0.28, bark);
+          cyl(0, 0.278, 0, 0.739, 0.126, brass);
+          orb(0, 0.669, 0, 0.756, 0x5964d1);
+          ring(0, 0.67, 0, 0.769, brass, 0.43);
+          for (let i = 0; i < 13; i++) {
+            const a = (TAU * i) / 13;
+            glow(
+              Math.sin(a) * 0.358,
+              0.67 + Math.sin(a * 2) * 0.11,
+              Math.cos(a) * 0.358,
+              0.047,
+              0.051,
+              0.047,
+              cream,
+            );
+          }
+          break;
+      }
+    }
+    for (const [id, index] of Object.entries(data.placed)) {
+      field = id;
+      ox = (index % 6) - 2.5;
+      oz = (Math.floor(index / 6) - 1) * 1.065;
+      model(id);
+    }
+    const geometries = {
+      box: () => new T.BoxGeometry(),
+      glow: () => new T.BoxGeometry(),
+      ball: () => new T.SphereGeometry(0.5, 10, 7),
+      cone: () => new T.ConeGeometry(0.5, 1, 10),
+      cyl: () => new T.CylinderGeometry(0.5, 0.5, 1, 18),
+      ring: () => new T.TorusGeometry(0.46, 0.047, 6, 20),
+    };
+    const lit = new T.MeshLambertMaterial({ flatShading: true });
+    const unlit = new T.MeshBasicMaterial();
+    const meshes = [];
+    for (const [kind, entries] of batches) {
+      const group = new T.InstancedMesh(geometries[kind](), kind === 'glow' ? unlit : lit, entries.length);
+      group.userData.targets = entries.map((a) => a[2]);
+      for (let i = 0; i < entries.length; i++) {
+        group.setMatrixAt(i, entries[i][0]);
+        group.setColorAt(i, new T.Color(entries[i][1]));
+      }
+      group.castShadow = kind !== 'glow';
+      group.receiveShadow = true;
+      group.computeBoundingSphere();
+      scene.add(group);
+      meshes.push(group);
+    }
+    scene.add(
+      new T.HemisphereLight(
+        dark ? 0xa3c0ff : late ? 0xffe3df : 0xfff9e8,
+        dark ? 0x6a5e8d : 0xffc3a3,
+        dark ? 1.1 : 1.81,
+      ),
+    );
+    const fill = new T.DirectionalLight(dark ? 0xb3c9ff : 0xfff6e4, dark ? 0.62 : 1.34);
+    fill.position.set(-3, 4, 4);
+    scene.add(fill);
+    const sun = new T.DirectionalLight(
+      dark ? 0x8ecfff : late ? 0xffad65 : 0xffedc2,
+      dark ? 1.5 : late ? 3.46 : 2.2,
+    );
+    sun.position.set(late ? 1.85 : 2.1, late ? 4.2 : 5.8, -5.5);
+    sun.castShadow = true;
+    Object.assign(sun.shadow.camera, {
+      left: -4.65,
+      right: 4.65,
+      top: 4.25,
+      bottom: -4.25,
+      near: 0.1,
+      far: 18,
+    });
+    sun.shadow.mapSize.set(1024, 1024);
+    sun.shadow.bias = -0.00045;
+    sun.shadow.normalBias = 0.007;
+    scene.add(sun);
+    return {
+      scene,
+      meshes,
+      dispose() {
+        for (const mesh of meshes) {
+          mesh.geometry.dispose();
+          mesh.dispose();
+        }
+        for (const mesh of overlays) {
+          mesh.geometry.dispose();
+          mesh.material.map.dispose();
+          mesh.material.dispose();
+        }
+        lit.dispose();
+        unlit.dispose();
+        sun.shadow.dispose();
+        scene.background.dispose();
+        scene.clear();
+      },
+    };
+  }
+
+  const initialAngle = 20 * DEG;
+  // An on-demand renderer, not a second game loop. A stationary camera uses no frames.
+  window.BayRoom = class BayRoom {
+    constructor(field, { data, source, action, award, lost }) {
+      this.canvas = field;
+      this.source = source;
+      this.action = action;
+      this.award = award;
+      this.events = new AbortController();
+      const listen = (type, fn) => field.addEventListener(type, fn, { signal: this.events.signal });
+      const T = window.THREE;
+      const weak = navigator.deviceMemory <= 1 || navigator.hardwareConcurrency <= 1;
+      const gl =
+        T &&
+        !weak &&
+        field.getContext('webgl2', { alpha: false, antialias: true, powerPreference: 'low-power' });
+      this.flat = !gl;
+      if (gl) {
+        listen('webglcontextlost', (e) => {
+          e.preventDefault();
+          lost();
+        });
+        try {
+          this.renderer = new T.WebGLRenderer({ canvas: field, context: gl, antialias: true });
+          this.renderer.outputColorSpace = T.SRGBColorSpace;
+          this.renderer.shadowMap.enabled = true;
+          this.renderer.shadowMap.type = T.PCFSoftShadowMap;
+          this.renderer.shadowMap.autoUpdate = false;
+          this.camera = new T.OrthographicCamera(-4, 4, 3, -3, 0.1, 60);
+          this.ray = new T.Raycaster();
+          this.model = build(T, data);
+          this.renderer.shadowMap.needsUpdate = true;
+        } catch (err) {
+          this.destroy();
+          throw err;
+        }
+      } else {
+        this.ink = field.getContext('2d');
+      }
+      this.reset();
+      this.resize = new ResizeObserver(() => this.schedule());
+      this.resize.observe(field);
+      listen('pointerdown', (e) => {
+        if (e.button !== 0 || !e.isPrimary) return;
+        field.focus({ preventScroll: true });
+        field.setPointerCapture(e.pointerId);
+        this.grab = {
+          id: e.pointerId,
+          x: e.clientX,
+          y: e.clientY,
+          yaw: this.yaw,
+          pitch: this.pitch,
+          moved: false,
+        };
+      });
+      listen('pointermove', (e) => {
+        const p = this.grab;
+        if (!p || p.id !== e.pointerId) return;
+        const dx = e.clientX - p.x,
+          dy = e.clientY - p.y;
+        if (!p.moved && Math.hypot(dx, dy) < 4) return;
+        p.moved = true;
+        this.turn(p.yaw - (dx * 3) / field.clientWidth, p.pitch + (dy * 1.7) / field.clientHeight);
+      });
+      listen('pointerup', (e) => {
+        if (this.grab?.id === e.pointerId && !this.grab.moved) this.inspect(e.clientX, e.clientY);
+        this.grab = null;
+      });
+      listen('lostpointercapture', () => {
+        this.grab = null;
+      });
+      listen('keydown', (e) => {
+        const change = {
+          ArrowLeft: [-0.14, 0],
+          ArrowRight: [0.14, 0],
+          ArrowUp: [0, 0.11],
+          ArrowDown: [0, -0.11],
+        }[e.key];
+        if (change) this.turn(this.yaw + change[0], this.pitch + change[1]);
+        else if (e.key === '+' || e.key === '=') this.zoomBy(0.15);
+        else if (e.key === '-') this.zoomBy(-0.15);
+        else if (e.key === '0' || e.key === 'Home') this.reset();
+        else return;
+        e.preventDefault();
+        e.stopPropagation();
+      });
+      this.render();
+    }
+    reset() {
+      this.zoom = this.flat ? 1.15 : 1;
+      this.yaw = initialAngle;
+      this.pitch = 26 * DEG;
+      this.schedule();
+    }
+    update(data) {
+      if (this.model) {
+        const next = build(window.THREE, data);
+        this.model.dispose();
+        this.model = next;
+        this.renderer.shadowMap.needsUpdate = true;
+      }
+      this.schedule();
+    }
+    turn(yaw, pitch) {
+      this.yaw = clamp(yaw, -63 * DEG, 63 * DEG);
+      this.pitch = clamp(pitch, 12 * DEG, 67 * DEG);
+      if (Math.abs(this.yaw - initialAngle) >= 25 * DEG) this.award('room-3');
+      this.schedule();
+    }
+    zoomBy(step) {
+      this.zoom = clamp(this.zoom + step, 1, 2.35);
+      this.schedule();
+    }
+    schedule() {
+      if (this.pending || this.paused || this.events.signal.aborted) return;
+      this.pending = requestAnimationFrame(() => {
+        this.pending = null;
+        this.render();
+      });
+    }
+    render() {
+      if (this.paused || this.events.signal.aborted) return;
+      const { canvas, model, camera, renderer, zoom, yaw, pitch } = this;
+      const res = Math.min(window.devicePixelRatio || 1, 1.8, 1380 / Math.max(1, canvas.clientWidth));
+      const w = Math.round(canvas.clientWidth * res),
+        h = Math.round(canvas.clientHeight * res);
+      if (!w || !h) return;
+      if (this.flat) {
+        canvas.width = w;
+        canvas.height = h;
+        this.ink.imageSmoothingEnabled = false;
+        const size = Math.max(w / this.source.width, h / this.source.height) * zoom;
+        const px = clamp(0.5 + (yaw - initialAngle) * 0.65, 0, 1),
+          py = clamp(0.5 + (pitch - 26 * DEG) * 0.87, 0, 1);
+        this.crop = [(w - this.source.width * size) * px, (h - this.source.height * size) * py, size];
+        this.ink.drawImage(
+          this.source,
+          this.crop[0],
+          this.crop[1],
+          this.source.width * size,
+          this.source.height * size,
+        );
+        return;
+      }
+      if (canvas.width !== w || canvas.height !== h) renderer.setSize(w, h, false);
+      const T = window.THREE;
+      const c = Math.cos(pitch),
+        s = Math.sin(pitch),
+        sy = Math.sin(yaw),
+        cy = Math.cos(yaw);
+      const cameraDirection = new T.Vector3(sy * c, s, cy * c);
+      const right = new T.Vector3(cy, 0, -sy),
+        up = new T.Vector3(-s * sy, c, -s * cy);
+      // Fit the open, stepped silhouette rather than an opaque bounding box.
+      const bounds = new T.Box2();
+      for (const side of [-1, 1])
+        for (const [z, y] of [
+          [-1.99, 2.93],
+          [-1.99, -0.53],
+          [2.26, 0.57],
+          [2.26, -0.52],
+          [-0.54, 1.33],
+        ]) {
+          const corner = new T.Vector3(side * 3.5, y, z);
+          bounds.expandByPoint(new T.Vector2(right.dot(corner), up.dot(corner)));
+        }
+      const focus = up.multiplyScalar((bounds.max.y + bounds.min.y) / 2);
+      camera.position.copy(cameraDirection).multiplyScalar(16).add(focus);
+      camera.lookAt(focus);
+      const halfHeight =
+        (0.538 * Math.max(bounds.max.y - bounds.min.y, ((bounds.max.x - bounds.min.x) * h) / w)) / zoom;
+      camera.top = halfHeight;
+      camera.bottom = -halfHeight;
+      camera.right = (halfHeight * w) / h;
+      camera.left = -camera.right;
+      camera.updateProjectionMatrix();
+      renderer.render(model.scene, camera);
+    }
+    inspect(x, y) {
+      const r = this.canvas.getBoundingClientRect();
+      const u = (x - r.left) / r.width,
+        v = (y - r.top) / r.height;
+      if (this.flat) {
+        const px = (u * this.canvas.width - this.crop[0]) / this.crop[2],
+          py = (v * this.canvas.height - this.crop[1]) / this.crop[2];
+        if (py < 80 && px < 90) {
+          this.award('room-3');
+          this.action('fabric');
+        } else if (py < 82) this.action('light');
+        return;
+      }
+      this.ray.setFromCamera({ x: u * 2 - 1, y: 1 - v * 2 }, this.camera);
+      const hit = this.ray.intersectObjects(this.model.meshes, false)[0];
+      if (hit) {
+        const id = hit.object.userData.targets[hit.instanceId];
+        if (id) this.action(id);
+      } else {
+        const point = new window.THREE.Vector3();
+        if (
+          this.ray.ray.intersectPlane(
+            new window.THREE.Plane(new window.THREE.Vector3(0, 0, 1), 1.7),
+            point,
+          ) &&
+          Math.abs(point.x) < 1.21 &&
+          point.y > 0.89 &&
+          point.y < 2.68
+        )
+          this.action('light');
+      }
+    }
+    pause(value) {
+      this.paused = value;
+      this.grab = null;
+      if (value) {
+        cancelAnimationFrame(this.pending);
+        this.pending = null;
+      } else this.schedule();
+    }
+    destroy() {
+      this.pause(true);
+      this.events.abort();
+      this.resize?.disconnect();
+      this.model?.dispose();
+      this.renderer?.dispose();
+      this.renderer?.forceContextLoss();
     }
   };
 })();
@@ -19399,6 +27084,10 @@ xoooooooooooooooooooox.
         ctx.save();
         painted = interior(data.sky, data.dye);
         refresh();
+        if (room) {
+          room.update(data);
+          if (data.sky === 'sunset') award('room-2');
+        }
       }
       undo.onclick = () => {
         if (!previous) return;
@@ -19506,6 +27195,106 @@ xoooooooooooooooooooox.
         );
         list.append(card);
       }
+      // Editing always stays on the pixel board. The cutaway only reads its live layout.
+      let room = null;
+      const view = document.createElement('div');
+      view.className = 'bc-observe';
+      view.hidden = true;
+      get('.bc-stage').prepend(view);
+      const toggle = document.createElement('button');
+      toggle.className = 'bc-view';
+      toggle.type = 'button';
+      get('.bc-tools').append(toggle);
+      const seen = new Set();
+      function award(key) {
+        if (seen.has(key)) return;
+        seen.add(key);
+        window.IslandTrips?.award(key);
+      }
+      function mode(enabled) {
+        el.classList.toggle('bc-looking', enabled);
+        view.hidden = !enabled;
+        toggle.textContent = enabled ? t('布置', 'Edit') : t('观景', 'View');
+        if (!enabled && window.THREE && window.WebGL2RenderingContext)
+          toggle.textContent = t('3D 小屋', '3D view');
+        toggle.setAttribute('aria-pressed', String(enabled));
+        toggle.title = enabled
+          ? t('返回像素布置', 'Back to pixel editor')
+          : t('立体观察小屋', 'Inspect cottage in 3D');
+      }
+      function leave() {
+        room?.destroy();
+        room = null;
+        view.replaceChildren();
+        mode(false);
+        refresh();
+        sync();
+        toggle.focus({ preventScroll: true });
+      }
+      function inspect() {
+        if (room) {
+          leave();
+          return;
+        }
+        selected = '';
+        hovering = null;
+        drag = null;
+        draw();
+        mode(true);
+        const surface = document.createElement('canvas');
+        surface.tabIndex = 0;
+        surface.dataset.cursor = 'push';
+        const tray = document.createElement('div');
+        tray.className = 'bc-lens';
+        const say = document.createElement('div');
+        say.className = 'bc-hint';
+        say.setAttribute('role', 'status');
+        view.append(surface, tray, say);
+        const lost = () => {
+          leave();
+          ctx.toast(t('已回到像素小屋。家具布置仍在。', 'Pixel view restored. Your layout is safe.'));
+        };
+        const hint = () =>
+          room.flat
+            ? t('原画观察 · 拖动看细节', 'Pixel view · Drag to pan')
+            : t('立体观察 · 拖动或用方向键', '3D view · Drag or use arrow keys');
+        const action = (key) => {
+          if (key === 'light') light.click();
+          else if (key === 'fabric') style.click();
+          say.textContent = records.get(key)?.name || hint();
+        };
+        try {
+          room = new window.BayRoom(surface, { source: field, data, award, action, lost });
+        } catch {
+          lost();
+          return;
+        }
+        say.textContent = hint();
+        surface.setAttribute(
+          'aria-label',
+          hint() + ' · ' + t('加减键缩放，0 复位', 'Plus or minus to zoom, 0 to center'),
+        );
+        for (const [caption, label, fn] of [
+          ['−', t('缩小', 'Zoom out'), () => room.zoomBy(-0.2)],
+          ['+', t('放大', 'Zoom in'), () => room.zoomBy(0.2)],
+          [t('复位', 'Reset'), t('复位', 'Reset'), () => room.reset()],
+        ]) {
+          const key = document.createElement('button');
+          key.type = 'button';
+          key.textContent = caption;
+          key.title = label;
+          key.setAttribute('aria-label', label);
+          key.onclick = fn;
+          tray.append(key);
+        }
+        sync();
+        surface.focus({ preventScroll: true });
+        award('room-1');
+        if (data.sky === 'sunset') award('room-2');
+      }
+      toggle.onclick = inspect;
+      this.disposeRoom = () => room?.destroy();
+      mode(false);
       refresh();
       const reduced = matchMedia('(prefers-reduced-motion: reduce)');
       const tick = () => {
@@ -19515,11 +27304,12 @@ xoooooooooooooooooooox.
       };
       const sync = () => {
         clearInterval(this.timer);
-        if (this.paused || document.hidden || !el.isConnected) return;
+        if (room || this.paused || document.hidden || !el.isConnected) return;
         if (ctx.motion() && !reduced.matches) this.timer = setInterval(tick, 160);
       };
       this.pause = (paused) => {
         this.paused = paused;
+        room?.pause(paused);
         if (paused) drag = hovering = null;
         else draw();
         sync();
@@ -19529,6 +27319,7 @@ xoooooooooooooooooooox.
       sync();
     }
     destroy() {
+      this.disposeRoom();
       this.events.abort();
       clearInterval(this.timer);
       this.root.remove();
@@ -20003,6 +27794,7 @@ xoooooooooooooooooooox.
       sky.append(this.scene);
       this.scene.onclick = (e) => {
         if (!this.won || !ctx.active()) return;
+        window.IslandTrips?.award?.('bay-30');
         const r = this.scene.getBoundingClientRect();
         const scale = Math.max(r.width / W, r.height / H);
         const x = e.detail ? W / 2 + (e.clientX - r.x - r.width / 2) / scale : 150 + Math.random() * 180;
@@ -21371,7 +29163,7 @@ xoooooooooooooooooooox.
     btn.onclick = click;
     return btn;
   };
-  function openBay(game, persist) {
+  function openBay(game, persist, start) {
     const { t, config, motion, toast, chime } = site;
     const state = setup(game);
     const item = (key) => t(...materials[key]);
@@ -21624,8 +29416,15381 @@ xoooooooooooooooooooox.
       persist();
     };
     go('home');
+    if (start === 'cottage') go('cottage');
   }
   window.Moonwake = { open: openBay, progress };
+})();
+;
+/* game/diorama.js */
+// Bellport in miniature. Map coordinates are retained as world x,z, with one unit per tile.
+(() => {
+  'use strict';
+  const PI = Math.PI,
+    TAU = PI * 2,
+    HALF = PI / 2;
+  const { abs, floor, round, min, max, sin, cos, hypot, sqrt } = Math;
+  const clamp = (x, a, b) => max(a, min(b, x));
+  const ink = 0x183552,
+    wood = 0x964e32,
+    honey = 0xe79950,
+    cream = 0xffdfac,
+    white = 0xfff8e1,
+    sky = 0x35c9e4,
+    orange = 0xf3752f,
+    red = 0xe54025,
+    blue = 0x2165a8,
+    yellow = 0xffcc39,
+    green = 0x5cba49,
+    pink = 0xff6c95;
+  const themes = ['day', 'sunset', 'night'];
+  const waterPalettes = [
+    ['#1376c1', '#2fbfdb', '#70ece0', '#c8fff5'],
+    ['#5c569e', '#b37fa3', '#f9aa86', '#ffe1a4'],
+    ['#091d49', '#103b66', '#176282', '#72e8ed'],
+  ];
+  function seed() {
+    let n = 8750;
+    return () => (n = (Math.imul(n, 1664525) + 1013904223) >>> 0) / 4294967296;
+  }
+  function landform() {
+    const area = window.Isles?.harbor;
+    const rand = seed();
+    const anchor = (id, x, z, dz = 0) => {
+      const o = area?.objects.find((item) => item.id === id);
+      return o ? [o.x, o.y + dz] : [x, z];
+    };
+    const points = {
+      play: anchor('otter', 15, 9),
+      atlas: anchor('lighthouse', 22, 4, -1),
+      inn: anchor('inn', 8, 5, -1),
+      forge: anchor('home', 22, 11, -1),
+      fish: anchor('harbor-ruins', 30, 9),
+      sail: anchor('boat', 10, 16),
+      bay: anchor('harbor-grove', 1, 9),
+    };
+    const tile = (x, z) => {
+      if (area) return area.rows[z]?.[x] || '~';
+      // The relief also works as a standalone stop in the travel guide.
+      if ((z === 9 && (x < 4 || x > 27)) || (z >= 14 && z <= 16 && x === 10)) return '=';
+      const d = hypot((x - 15) / 14, (z - 8) / 8);
+      if (d > 1) return '~';
+      if (z === 9 || x === 14) return ':';
+      if (d > 0.84) return ',';
+      if (z < 4 || x === 6) return 'T';
+      return '.';
+    };
+    const value = (x, z) => {
+      const a = tile(x, z);
+      return '~-='.includes(a) ? -0.77 : a === ',' ? 0.27 : 0.97;
+    };
+    function height(x, z) {
+      const i = floor(x),
+        j = floor(z),
+        dx = x - i,
+        dz = z - j;
+      const land =
+        ((1 - dx) * value(i, j) + dx * value(i + 1, j)) * (1 - dz) +
+        ((1 - dx) * value(i, j + 1) + dx * value(i + 1, j + 1)) * dz;
+      const rise =
+        1.93 * Math.exp(-(((x - 22) ** 2 + (z - 3.65) ** 2) / 15)) +
+        0.854 * Math.exp(-(((x - 12) ** 2 + (z - 2) ** 2) / 23));
+      return (
+        0.08 + 0.69 * land + clamp(land * 1.35, 0, 1) * rise + 0.055 * sin(x * 3.15 + z * 0.65) * cos(z * 2.1)
+      );
+    }
+    const facets = [],
+      props = [];
+    const fill = (x, z, h) => {
+      const k = tile(round(x), round(z));
+      if (h < 0.35 || k === ',') return [0xffdb94, 0xffe09b, 0xffe6a8][floor(rand() * 3)];
+      if (k === '+') return [0xe4b880, 0xeebe86, 0xf1c991][floor(rand() * 3)];
+      if (k === ':') return [0xffcc79, 0xffd68b, 0xffcd82][floor(rand() * 3)];
+      return [0x92c94a, 0x94d34e, 0x9cda57, 0x9dd354][floor(rand() * 4)];
+    };
+    const step = 1 / 3;
+    function vertex(i, j) {
+      const x = i * step - 0.5 + (rand() - 0.5) * 0.2,
+        z = j * step - 0.5 + (rand() - 0.5) * 0.2;
+      return [x, height(x, z) + 0.032 * (rand() - 0.5), z];
+    }
+    function face(a, b, c) {
+      if (max(a[1], b[1], c[1]) < -0.1) return;
+      const h = (a[1] + b[1] + c[1]) / 3,
+        x = (a[0] + b[0] + c[0]) / 3,
+        z = (a[2] + b[2] + c[2]) / 3;
+      facets.push([a, b, c, fill(x, z, h)]);
+    }
+    let prev;
+    for (let j = -2; j <= 56; j++) {
+      const row = [];
+      for (let i = -2; i <= 98; i++) {
+        const p = (row[i + 2] = vertex(i, j));
+        if (!prev || i === -2) continue;
+        const a = prev[i + 1],
+          b = prev[i + 2],
+          c = row[i + 1];
+        face(a, c, p);
+        face(a, p, b);
+      }
+      prev = row;
+    }
+    // Shared solid primitives also drive the lightweight drawing backend.
+    let region = '',
+      ox = 0,
+      oy = 0,
+      oz = 0;
+    function shift(key, x = 0, z = 0, y = 0) {
+      region = key;
+      ox = x;
+      oy = y;
+      oz = z;
+    }
+    function object(kind, x, y, z, w, h, d, c, rx = 0, ry = 0, rz = 0, lit = false) {
+      props.push({ kind, x: ox + x, y: oy + y, z: oz + z, w, h, d, c, rx, ry, rz, lit, region });
+    }
+    const box = (...a) => object('box', ...a);
+    const orb = (x, y, z, w, h, d, c) => object('rock', x, y, z, w, h, d, c);
+    const tube = (x, y, z, w, h, c, rx = 0, rz = 0) => object('tube', x, y, z, w, h, w, c, rx, 0, rz);
+    const lamp = (x, y, z, w, h, d) => object('glow', x, y, z, w, h, d, 0xffca53, 0, 0, 0, true);
+    const top = (x, y, z, w, h, c) => object('cone', x, y, z, w, h, w, c);
+    function cluster(x, y, z, s, fresh = green) {
+      for (let n = 0; n < 5; n++) {
+        const a = (TAU * n) / 5;
+        orb(
+          x + cos(a) * s * 0.312,
+          y + rand() * 0.2 * s,
+          z + sin(a) * s * 0.32,
+          0.673 * s,
+          0.68 * s,
+          0.647 * s,
+          n % 2 ? fresh : 0x3c9c57,
+        );
+      }
+      orb(x, y + 0.33 * s, z, 0.86 * s, 0.76 * s, 0.8 * s, 0x81ca43);
+    }
+    function flowers(x, y, z, s, c) {
+      for (let i = 0; i < 6; i++) {
+        const a = (i * TAU) / 6;
+        orb(
+          x + cos(a) * s * 0.41,
+          y + rand() * 0.09,
+          z + sin(a) * s * 0.32,
+          s * 0.193,
+          s * 0.227,
+          s * 0.187,
+          i % 3 ? c : white,
+        );
+      }
+    }
+    function tree(x, z, s, pine = false) {
+      const y = height(x, z);
+      tube(x, y + 0.56 * s, z, 0.23 * s, 1.24 * s, wood);
+      if (pine) {
+        for (let i = 0; i < 3; i++)
+          top(
+            x,
+            y + (1.11 + i * 0.462) * s,
+            z,
+            (1.38 - i * 0.263) * s,
+            1.46 * s,
+            [0x0e7053, 0x128254, 0x38a860][i],
+          );
+      } else {
+        cluster(x, y + 1.245 * s, z, s * 1.34, rand() < 0.5 ? 0x2cab64 : 0x03896a);
+        if (rand() < 0.5) flowers(x, y + 1.56 * s, z, s * 1.81, 0xff9e1a);
+      }
+    }
+    for (let z = 0; z < 18; z++)
+      for (let x = 0; x < 32; x++) {
+        const k = tile(x, z),
+          y = height(x, z);
+        if (k === 'P' || k === 'T') tree(x, z, 0.84 + rand() * 0.61, k === 'P');
+        if (k === '*' || k === '%') {
+          cluster(x, y + 0.11, z, 0.65);
+          flowers(x, y + 0.344, z, 0.87, rand() > 0.5 ? pink : yellow);
+        }
+        if (k === '.' && rand() < 0.45) {
+          for (let m = 0; m < 3; m++) {
+            const tx = x + rand() - 0.5,
+              tz = z + rand() - 0.5;
+            top(tx, height(tx, tz) + 0.054, tz, 0.097, 0.209, m === 0 ? cream : 0x6ebb33);
+          }
+        }
+        if (k === ':') box(x, y + 0.027, z, 0.42, 0.047, 0.247, cream, 0, rand() * 0.66);
+        if (k === '+') box(x, y + 0.024, z, 0.78, 0.064, 0.703, 0xe8c99a, 0, rand() * 0.125);
+        if (k === '-' || k === '~') {
+          if (
+            height(x - 0.77, z) > 0.55 ||
+            height(x + 0.77, z) > 0.55 ||
+            height(x, z + 0.77) > 0.55 ||
+            height(x, z - 0.77) > 0.55
+          ) {
+            for (let m = 0; m < 3; m++)
+              orb(
+                x + rand() - 0.5,
+                0.04,
+                z + rand() - 0.5,
+                0.64 + rand() * 0.62,
+                0.65 + rand() * 0.86,
+                0.8 + rand() * 0.7,
+                [0xc2987f, 0x967168, 0xd2ac8d][m],
+              );
+          }
+        }
+      }
+    function rail(x, z, rows, side = false) {
+      for (let i = 0; i < rows; i++) {
+        const a = x + (side ? 0 : i * 0.84),
+          b = z + (side ? i * 0.84 : 0),
+          y = height(a, b);
+        box(a, y + 0.371, b, 0.124, 0.79, 0.128, 0xd38a4d);
+        box(a, y + 0.764, b, 0.161, 0.093, 0.169, cream);
+        if (i < rows - 1) {
+          for (const h of [0.31, 0.605])
+            box(
+              a + (side ? 0 : 0.42),
+              y + h,
+              b + (side ? 0.42 : 0),
+              side ? 0.085 : 0.84,
+              0.086,
+              side ? 0.84 : 0.085,
+              honey,
+            );
+        }
+      }
+    }
+    rail(5.6, 7.45, 3);
+    rail(9.22, 7.45, 3);
+    rail(18.26, 13.3, 4);
+    rail(23.52, 13.17, 3);
+    rail(17.67, 4.2, 3, true);
+    function cottage(key, angle, awning) {
+      const [x, z] = points[key];
+      const y = height(x, z) + 0.05;
+      shift(key, x, z, y);
+      // Ochre stone footing, lime plaster, blue shutters and a striped awning.
+      box(0, -0.19, 0, 3.61, 0.71, 2.76, 0xb17b52);
+      box(0, 1.048, 0, 3.443, 2.054, 2.655, white);
+      box(0, 0.265, 0, 3.5, 0.245, 2.706, 0xe9b46b);
+      for (const a of [-1, 1]) {
+        for (const side of [-1, 1]) {
+          box(a * 1.672, 1.064, side * 1.28, 0.161, 2.045, 0.153, cream);
+          box(a * 1.06, 1.057, side * 1.351, 0.747, 0.879, 0.064, blue);
+          lamp(a * 1.06, 1.057, side * 1.391, 0.513, 0.618, 0.048);
+          box(a * 1.062, 1.057, side * 1.42, 0.06, 0.697, 0.031, cream);
+          box(a * 1.062, 1.057, side * 1.42, 0.583, 0.058, 0.036, cream);
+          box(a * 1.056, 0.583, side * 1.44, 0.862, 0.152, 0.265, wood);
+          flowers(a * 1.06, 0.723, side * 1.48, 0.83, red);
+        }
+        for (const side of [-1, 1]) {
+          box(a * 1.742, 1.135, side * 0.56, 0.069, 0.843, 0.643, blue);
+          lamp(a * 1.783, 1.135, side * 0.56, 0.038, 0.663, 0.44);
+          box(a * 1.802, 1.135, side * 0.56, 0.035, 0.666, 0.047, cream);
+        }
+        for (let i = 0; i < 10; i++)
+          box(a * 1.692, 2.097 + i * 0.086, 0, 0.091, 0.105, 2.56 - i * 0.24, white);
+        box(a * 1.752, 2.37, 0, 0.081, 0.4, 0.37, blue);
+        box(0, 2.462, 0.774 * a, 3.968, 0.183, 1.926, 0xbe3b20, angle * a);
+        for (let i = 0; i < 24; i++) {
+          const px = (i - 11.5) * 0.166;
+          tube(
+            px,
+            2.541,
+            0.781 * a,
+            0.173,
+            1.889,
+            [0xf75321, 0xe24621, 0xe65223, 0xff762f][(i + 2) % 4],
+            HALF + angle * a,
+          );
+        }
+      }
+      object('tube', 0, 3.044, 0, 0.259, 4.047, 0.261, orange, 0, 0, HALF);
+      box(-1.074, 2.914, -0.442, 0.449, 1.233, 0.412, cream);
+      box(-1.074, 3.516, -0.442, 0.59, 0.174, 0.574, wood);
+      box(0, 0.814, 1.36, 0.841, 1.538, 0.133, blue);
+      box(0, 0.778, 1.437, 0.613, 1.212, 0.059, 0x144467);
+      orb(0.224, 0.732, 1.529, 0.112, 0.114, 0.12, yellow);
+      box(0, 0.157, 1.561, 1.12, 0.257, 0.512, cream);
+      for (let i = 0; i < 7; i++) {
+        const col = i % 2 ? white : awning;
+        box((i - 3) * 0.427, 1.798, 1.725, 0.428, 0.086, 0.874, col, 0.227);
+        box((i - 3) * 0.427, 1.621, 2.123, 0.426, 0.213, 0.091, col);
+      }
+      for (let i = 0; i < 3; i++) {
+        const bx = 1.99 + i * 0.43,
+          bz = 0.81 - i * 0.288;
+        tube(bx, 0.23, bz, 0.51, 0.61, wood);
+        for (const dy of [0.111, 0.413]) tube(bx, dy, bz, 0.534, 0.066, ink);
+      }
+    }
+    cottage('inn', 0.51, red);
+    cottage('forge', 0.51, blue);
+    // Broad masonry steps lead up to the striped light.
+    const [lx, lz] = points.atlas;
+    shift('atlas', lx, lz, height(lx, lz) + 0.03);
+    for (let i = 0; i < 15; i++) {
+      const a = (i * TAU) / 15;
+      orb(cos(a) * 1.376, -0.534, sin(a) * 1.34, 0.94, 1.34, 0.88, [0xc98f64, 0xe2b884, 0xb77d5f][i % 3]);
+    }
+    tube(0, -0.104, 0, 3.01, 0.396, cream);
+    tube(0, 0.25, 0, 2.28, 0.43, 0x84675b);
+    for (let i = 0; i < 7; i++) {
+      object(
+        'taper',
+        0,
+        0.804 + i * 0.749,
+        0,
+        1.987 - 0.127 * i,
+        0.761,
+        1.987 - 0.127 * i,
+        i === 2 || i === 5 ? red : white,
+      );
+      if (i === 1 || i === 4)
+        for (let j = 0; j < 4; j++) {
+          const a = j * HALF,
+            dx = sin(a),
+            dz = cos(a),
+            r = (1.98 - 0.127 * i) / 2;
+          box(dx * r, 0.778 + i * 0.749, dz * r, 0.339, 0.555, 0.098, ink, 0, a);
+          lamp(dx * (r + 0.046), 0.778 + i * 0.749, dz * (r + 0.046), 0.194, 0.41, 0.11);
+        }
+    }
+    box(0, 0.871, 1.028, 0.578, 1.324, 0.167, blue);
+    tube(0, 5.723, 0, 2.066, 0.231, ink);
+    for (let i = 0; i < 16; i++) {
+      const a = (i * TAU) / 16;
+      tube(0.93 * sin(a), 6.04, 0.93 * cos(a), 0.045, 0.533, ink);
+      box(0.926 * sin(a), 6.282, 0.926 * cos(a), 0.381, 0.061, 0.061, ink, 0, a);
+      if (i % 2 === 0) tube(0.622 * cos(a), 6.548, 0.622 * sin(a), 0.08, 1.491, ink);
+    }
+    object('tube', 0, 6.586, 0, 1.228, 1.453, 1.228, 0xffdc69, 0, 0, 0, true);
+    tube(0, 7.275, 0, 1.796, 0.117, ink);
+    top(0, 7.817, 0, 2.025, 1.05, red);
+    tube(0, 8.435, 0, 0.055, 0.435, ink);
+    orb(0, 8.665, 0, 0.172, 0.171, 0.17, yellow);
+    for (let k = 0; k < 7; k++) {
+      const z = 1.44 + 0.353 * k;
+      box(0, height(lx, lz + z) - oy + 0.048, z, 1.12, 0.215, 0.382, cream);
+    }
+    shift('');
+    for (let i = 0; i < 6; i++)
+      tree(19.63 + rand() * 1.26, 3.05 + rand() * 2.31, 0.57 + rand() * 0.329, true);
+    function pier(id, x, z, vertical, len) {
+      shift(id, x, z);
+      for (let i = 0; i < len; i++) {
+        const n = i * 0.288,
+          xx = vertical ? 0 : n,
+          zz = vertical ? n : 0;
+        box(xx, 0.362, zz, vertical ? 1.64 : 0.273, 0.157, vertical ? 0.273 : 1.64, i % 2 ? honey : 0xc67a3f);
+        if (i % 4 === 0)
+          for (const s of [-1, 1]) {
+            const a = xx + (vertical ? s * 0.76 : 0),
+              b = zz + (vertical ? 0 : s * 0.76);
+            tube(a, 0.169, b, 0.174, 1.194, wood);
+            tube(a, 0.647, b, 0.195, 0.077, cream);
+            if (i + 4 < len)
+              box(
+                a + (vertical ? 0 : 0.576),
+                0.604,
+                b + (vertical ? 0.576 : 0),
+                vertical ? 0.043 : 1.154,
+                0.048,
+                vertical ? 1.154 : 0.043,
+                cream,
+              );
+          }
+      }
+      box(vertical ? 0 : 0.231, 0.855, vertical ? len * 0.216 : 0, 0.59, 0.86, 0.54, wood);
+      box(vertical ? 0 : 0.231, 1.263, vertical ? len * 0.216 : 0, 0.625, 0.092, 0.588, cream);
+    }
+    pier('bay', 0.72, 9, false, 15);
+    pier('fish', 26.72, 9, false, 14);
+    pier('sail', 10, 13.57, true, 10);
+    // A pair of hand-sewn triangular sails, with contrasting cloth panels and gunwales.
+    function boat(id, x, z, s, c) {
+      shift(id, x, z);
+      orb(0, 0.24, 0, 2.65 * s, 0.86 * s, 1.094 * s, c);
+      orb(0, 0.423 * s, 0, 2.591 * s, 0.558 * s, 1.021 * s, white);
+      orb(0, 0.619 * s, 0, 2.149 * s, 0.241 * s, 0.846 * s, honey);
+      tube(0.064 * s, 2.076 * s, 0, 0.064 * s, 3.17 * s, wood);
+      for (let i = 0; i < 13; i++) {
+        const w = (13 - i) * 0.088 * s;
+        box(-w / 2, 0.985 * s + i * 0.188 * s, 0.035, 0.001 + w, 0.204 * s, 0.065 * s, white);
+        if (i < 9)
+          box(
+            w * 0.366 + 0.174 * s,
+            1.04 * s + i * 0.188 * s,
+            0.06,
+            w * 0.643,
+            0.196 * s,
+            0.083 * s,
+            i === 2 ? c : cream,
+          );
+      }
+      box(0.381 * s, 3.487 * s, 0, 0.662 * s, 0.241 * s, 0.067, red);
+      for (const i of [-1, 0, 1]) orb(0.62 * i * s, 0.45 * s, 0.492 * s, 0.127, 0.133, 0.122, ink);
+    }
+    boat('sail', 11.939, 16.293, 0.99, red);
+    boat('bay', 1.241, 10.741, 0.721, 0x19739a);
+    // A tiny resident and the courier share the cobblestone square.
+    for (let i = 0; i < 2; i++) {
+      const col = i ? 0xd88936 : 0x0b936a;
+      shift('play', 14 + i * 1.045, 9, 0.838);
+      if (i) for (const a of [-1, 1]) orb(a * 0.271, 1.245, 0, 0.257, 0.26, 0.27, wood);
+      else {
+        top(-0.106, 1.414, 0, 0.304, 0.396, green);
+        box(-0.372, 0.716, 0.127, 0.634, 0.155, 0.165, red, 0, 0.37, 0.238);
+      }
+      orb(0, 0.414, 0, 0.64, 0.824, 0.623, col);
+      orb(0, 0.374, 0.234, 0.434, 0.55, 0.26, white);
+      tube(0, 0.737, 0, 0.675, 0.149, i ? blue : red);
+      orb(0, 1.042, 0, 0.879, 0.806, 0.831, col);
+      orb(0, 0.911, 0.278, 0.722, 0.405, 0.274, cream);
+      for (const a of [-1, 1]) {
+        orb(a * 0.18, 1.081, 0.379, 0.109, 0.13, 0.061, ink);
+        orb(a * 0.196, 0.083, 0.056, 0.215, 0.162, 0.317, i ? wood : orange);
+      }
+      orb(0, 0.934, 0.446, 0.159, 0.102, 0.137, i ? ink : orange);
+    }
+    shift('forge', 28, 14, 0.436);
+    box(0, 0.275, 0, 0.967, 0.631, 0.655, wood);
+    box(0, 0.543, 0, 0.981, 0.118, 0.694, yellow);
+    for (const s of [-1, 1]) box(s * 0.304, 0.317, 0, 0.121, 0.738, 0.687, yellow);
+    shift('');
+    // Street lights are deliberately separate from the houses, so restored light wraps the paths.
+    const posts = [];
+    for (const [x, z] of [
+      [4, 8],
+      [9, 13],
+      [13, 8],
+      [16, 10],
+      [22.5, 7.7],
+      [26, 9.8],
+      [19, 11.6],
+      [6, 6],
+    ]) {
+      const h = height(x, z);
+      tube(x, h + 0.63, z, 0.084, 1.377, ink);
+      top(x, h + 1.628, z, 0.47, 0.288, ink);
+      lamp(x, h + 1.392, z, 0.242, 0.365, 0.248);
+      posts.push([x, h + 1.39, z]);
+    }
+    const heights = {
+      atlas: height(lx, lz) + 5.811,
+      inn: 3.598,
+      forge: 3.618,
+      fish: 1.124,
+      sail: 3.057,
+      play: 2.376,
+      bay: 2.19,
+    };
+    points.sail = [11.939, 16.293];
+    points.bay = [1.241, 10.741];
+    return { props, facets, points, heights, posts, height };
+  }
+
+  // Orbit around either the whole island or an individual point of interest.
+  function cameraFor(layout, view, w, h) {
+    const { yaw, pitch, zoom, key } = view;
+    const c = cos(pitch),
+      s = sin(pitch),
+      a = cos(yaw),
+      b = sin(yaw);
+    const [x, z] = key ? layout.points[key] : [15.5, 8.15],
+      y = key ? layout.heights[key] * 0.691 : 2.75;
+    const width = key ? 11.6 : Math.max(21, 31 * abs(a) + 7 * abs(b));
+    const depth = key ? 10 : Math.max(18, 30 * abs(b) + 9 * abs(a));
+    const scale = min(w / (1.055 * width), h / (depth * s + 6.61 * c + 1.09)) * zoom * (key ? 1 : 0.911);
+    const project = (xx, yy, zz) => [
+      w * 0.5 + scale * ((xx - x) * a - (zz - z) * b),
+      h * 0.5 + scale * (s * ((xx - x) * b + (zz - z) * a) - (yy - y) * c),
+    ];
+    return { x, y, z, c, s, a, b, scale, project };
+  }
+  function three(surface, layout) {
+    const T = window.THREE;
+    if (!T || navigator.deviceMemory <= 1 || navigator.hardwareConcurrency <= 1) return null;
+    const gl = surface.getContext('webgl2', { antialias: true, powerPreference: 'low-power' });
+    if (!gl) return null;
+    const renderer = new T.WebGLRenderer({ canvas: surface, context: gl, antialias: true });
+    renderer.outputColorSpace = T.SRGBColorSpace;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = T.PCFSoftShadowMap;
+    renderer.shadowMap.autoUpdate = false;
+    renderer.shadowMap.needsUpdate = true;
+    const scene = new T.Scene(),
+      camera = new T.OrthographicCamera(-17, 17, 10, -10, 0.1, 180);
+    const ray = new T.Raycaster();
+    const forms = {
+      box: new T.BoxGeometry(),
+      glow: new T.BoxGeometry(),
+      rock: new T.DodecahedronGeometry(0.5),
+      tube: new T.CylinderGeometry(0.5, 0.5, 1, 16),
+      taper: new T.CylinderGeometry(0.47, 0.507, 1, 20),
+      cone: new T.ConeGeometry(0.5, 1, 9),
+    };
+    const material = new T.MeshLambertMaterial({ flatShading: true }),
+      on = new T.MeshBasicMaterial();
+    const obstacle = [],
+      tmp = new T.Object3D();
+    function batch(group, parts) {
+      const buckets = new Map();
+      for (const p of parts) {
+        const k = p.kind + (p.lit ? 'light' : '');
+        if (!buckets.has(k)) buckets.set(k, []);
+        buckets.get(k).push(p);
+      }
+      for (const entries of buckets.values()) {
+        const { kind, lit } = entries[0];
+        const m = new T.InstancedMesh(forms[kind], lit ? on : material, entries.length);
+        const tags = [];
+        entries.forEach(({ x, y, z, w, h, d, c, rx, ry, rz, region }, i) => {
+          tmp.position.set(x, y, z);
+          tmp.scale.set(w, h, d);
+          tmp.rotation.set(rx, ry, rz);
+          tmp.updateMatrix();
+          m.setMatrixAt(i, tmp.matrix);
+          m.setColorAt(i, new T.Color(c));
+          tags.push(region);
+        });
+        m.userData.tags = tags;
+        m.castShadow = !lit && group === scene;
+        m.receiveShadow = !lit;
+        m.computeBoundingSphere();
+        group.add(m);
+        obstacle.push(m);
+      }
+    }
+    const sail = new T.Group(),
+      shuttle = new T.Group();
+    scene.add(sail, shuttle);
+    const vessel = (p) => (p.region === 'bay' && p.z > 9.88) || (p.region === 'sail' && p.x > 10.91);
+    batch(
+      scene,
+      layout.props.filter((p) => !vessel(p)),
+    );
+    batch(
+      sail,
+      layout.props.filter((p) => vessel(p) && p.region === 'sail'),
+    );
+    batch(
+      shuttle,
+      layout.props.filter((p) => vessel(p) && p.region === 'bay'),
+    );
+    const xyz = [],
+      colors = [];
+    for (const [a, b, c, tint] of layout.facets) {
+      const rgb = new T.Color(tint);
+      xyz.push(...a, ...b, ...c);
+      for (let i = 0; i < 3; i++) colors.push(rgb.r, rgb.g, rgb.b);
+    }
+    const soil = new T.BufferGeometry();
+    soil.setAttribute('position', new T.Float32BufferAttribute(xyz, 3));
+    soil.setAttribute('color', new T.Float32BufferAttribute(colors, 3));
+    soil.computeVertexNormals();
+    const ground = new T.Mesh(soil, new T.MeshLambertMaterial({ vertexColors: true, flatShading: true }));
+    ground.receiveShadow = true;
+    ground.castShadow = true;
+    scene.add(ground);
+    // Real coast depth field sampled in the ocean shader for shallows and bands of foam.
+    const samples = new Uint8Array(384 * 256);
+    for (let j = 0; j < 256; j++)
+      for (let i = 0; i < 384; i++) {
+        const x = (i / 384) * 38 - 3,
+          z = (j / 256) * 24 - 3;
+        samples[j * 384 + i] = clamp(round((layout.height(x, z) + 0.55) * 215), 0, 255);
+      }
+    const bathy = new T.DataTexture(samples, 384, 256, T.RedFormat);
+    bathy.magFilter = bathy.minFilter = T.LinearFilter;
+    bathy.needsUpdate = true;
+    const uniforms = {
+      field: { value: bathy },
+      clock: { value: 0 },
+      shade: { value: waterPalettes[0].map((c) => new T.Color(c)) },
+    };
+    const oceanMat = new T.ShaderMaterial({
+      uniforms,
+      vertexShader: `varying vec2 world;
+      void main(){ vec4 p=modelMatrix*vec4(position,1.0); world=p.xz; gl_Position=projectionMatrix*viewMatrix*p; }`,
+      fragmentShader: `varying vec2 world;
+      uniform sampler2D field;
+      uniform vec3 shade[4];
+      uniform float clock;
+      void main(){
+        vec2 q=world-vec2(15.0,8.0);
+        float edge=length(q*vec2(.072,.122));
+        float h=texture2D(field,(world+vec2(3.0))/vec2(38.0,24.0)).r;
+        float w=.5+.5*sin(q.x*.68+sin(q.y*1.21)+clock*.23);
+        float reach=1.0-smoothstep(.81,1.41,edge+.039*w);
+        float a=sin(q.y*5.72+clock*1.31+sin(q.x*.87+clock*.4));
+        float b=sin(q.x*1.94-q.y*3.51+clock*.48);
+        vec3 col=mix(shade[0],shade[1],.21*w+reach*.62+.035*a);
+        float shore=smoothstep(.014,.418,h+.045*a);
+        col=mix(col,shade[2],min(1.0,.82*shore+.39*reach));
+        if(h>.36+.035*sin(q.x*2.1+clock*2.7)+.02*b)col=mix(col,shade[3],.88);
+        else if(a>.945&&b>.796)col=mix(col,shade[3],.65);
+        else if(a>.893&&b<-.5)col=mix(col,shade[2],.35);
+        if(fract(q.y*2.932)>.84&&sin(q.x*2.42+q.y*16.0+clock*.7)>.85)col=mix(col,shade[3],.36);
+        gl_FragColor=vec4(max(col,vec3(.001)),1.);
+        #include <colorspace_fragment>
+      }`,
+    });
+    const water = new T.Mesh(new T.PlaneGeometry(240, 240), oceanMat);
+    water.rotation.x = -HALF;
+    water.position.set(15, 0, 8);
+    scene.add(water);
+    const sun = new T.DirectionalLight(0xffe4bd, 2.43);
+    sun.target.position.set(15, 0, 8);
+    scene.add(sun, sun.target);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(1536, 1536);
+    sun.shadow.normalBias = 0.024;
+    sun.shadow.bias = -0.00056;
+    Object.assign(sun.shadow.camera, { left: -21, right: 21, bottom: -18, top: 18, near: 1, far: 84 });
+    const ambient = new T.HemisphereLight(0xfffbee, 0xffcdc6, 2.1);
+    const fill = new T.DirectionalLight(0x96dfff, 0.59);
+    fill.position.set(8, 10, 5);
+    scene.add(ambient, fill);
+    // Lantern pools and halo sprites are local canvas textures, not imported images.
+    const sheet = document.createElement('canvas');
+    sheet.width = sheet.height = 64;
+    const g = sheet.getContext('2d'),
+      fade = g.createRadialGradient(32, 32, 1, 32, 32, 32);
+    fade.addColorStop(0, '#fff');
+    fade.addColorStop(0.26, '#fff7');
+    fade.addColorStop(0.58, '#fff2');
+    fade.addColorStop(1, '#fff0');
+    g.fillStyle = fade;
+    g.fillRect(0, 0, 64, 64);
+    const glow = new T.CanvasTexture(sheet);
+    const lampMat = new T.SpriteMaterial({
+      map: glow,
+      transparent: true,
+      blending: T.AdditiveBlending,
+      color: 0xffad33,
+      depthWrite: false,
+    });
+    const poolMat = new T.MeshBasicMaterial({
+      map: glow,
+      transparent: true,
+      blending: T.AdditiveBlending,
+      color: 0xff902d,
+      depthWrite: false,
+    });
+    const patch = new T.PlaneGeometry(1, 1);
+    const beamHeight = layout.heights.atlas + 0.775;
+    for (const [x, y, z, size] of [
+      ...layout.posts,
+      [22, beamHeight, 4, 4.32],
+      [8, 1.914, 6.5, 1.692],
+      [22, 1.84, 12.5, 1.81],
+    ]) {
+      const halo = new T.Sprite(lampMat);
+      halo.position.set(x, y, z);
+      halo.scale.setScalar(size || 1.89);
+      scene.add(halo);
+      if (!size) {
+        const circle = new T.Mesh(patch, poolMat);
+        circle.rotation.x = -HALF;
+        circle.position.set(x, y - 1.281, z);
+        circle.scale.setScalar(2.81);
+        scene.add(circle);
+      }
+    }
+    const beam = new T.Group();
+    beam.position.set(22, beamHeight, 4);
+    const cast = new T.Mesh(
+      new T.ConeGeometry(1.664, 14, 16, 1, true),
+      new T.MeshBasicMaterial({
+        color: 0xffdc72,
+        transparent: true,
+        depthWrite: false,
+        blending: T.AdditiveBlending,
+      }),
+    );
+    cast.position.set(6.65, -1.325, 0);
+    cast.rotation.z = 1.375;
+    beam.add(cast);
+    scene.add(beam);
+    const birds = [],
+      whitewash = new T.MeshBasicMaterial({ color: 0xffffff });
+    for (let i = 0; i < 6; i++) {
+      const pair = new T.Group();
+      for (const side of [-1, 1]) {
+        const wing = new T.Mesh(forms.rock, whitewash);
+        wing.scale.set(0.56, 0.072, 0.168);
+        wing.position.x = side * 0.233;
+        pair.add(wing);
+      }
+      birds.push(pair);
+      scene.add(pair);
+    }
+    const cloudLayer = new T.Group(),
+      cloudInk = new T.MeshLambertMaterial({ color: 0xd7ebf8, flatShading: true });
+    const rand = seed(),
+      clouds = new T.InstancedMesh(forms.rock, cloudInk, 56);
+    for (let i = 0; i < 56; i++) {
+      const [x, y, z] = [
+        [-3, 3, 1],
+        [3, 3, -4],
+        [25, 3, -5],
+        [34, 2, 4],
+        [29, 3, 21],
+        [2, 3, 21],
+        [16, 3, -9],
+      ][floor(i / 8)];
+      const s = rand() * 0.9 + 0.69;
+      tmp.position.set(x + (rand() - 0.5) * 4.86, y + rand() * 0.76, z + (rand() - 0.5) * 1.85);
+      tmp.rotation.set(0, rand(), 0);
+      tmp.scale.set(2.55 * s, 1.056 * s, 1.82 * s);
+      tmp.updateMatrix();
+      clouds.setMatrixAt(i, tmp.matrix);
+    }
+    cloudLayer.add(clouds);
+    scene.add(cloudLayer);
+    let theme = '';
+    function colorSky(key) {
+      theme = key;
+      const stage = themes.indexOf(key),
+        night = stage === 2,
+        late = stage === 1;
+      sun.position.set(
+        ...[
+          [1, 28, 25],
+          [-14, 14, 17],
+          [1, 26, 2],
+        ][stage],
+      );
+      sun.intensity = [2.41, 2.293, 1.038][stage];
+      sun.color.set([0xffe3b7, 0xff8f47, 0x85afff][stage]);
+      ambient.intensity = [2.11, 1.875, 1.162][stage];
+      ambient.color.set([0xfffaff, 0xfdb394, 0x849dff][stage]);
+      ambient.groundColor.set([0xf9d9c2, 0xe7887f, 0x735dcb][stage]);
+      fill.intensity = night ? 0.39 : 0.52;
+      lampMat.opacity = night ? 0.983 : late ? 0.62 : 0.15;
+      poolMat.opacity = night ? 0.778 : late ? 0.31 : 0.035;
+      cast.material.opacity = night ? 0.177 : late ? 0.071 : 0.016;
+      uniforms.shade.value.forEach((c, i) => c.set(waterPalettes[stage][i]));
+      renderer.shadowMap.needsUpdate = true;
+    }
+    return {
+      render(view, w, h, time) {
+        if (w !== surface.width || h !== surface.height) renderer.setSize(w, h, false);
+        if (view.theme !== theme) colorSky(view.theme);
+        const { x, y, z, c, s, a, b, scale } = cameraFor(layout, view, w, h);
+        const y0 = y;
+        camera.position.set(x + b * c * 66, y0 + s * 66, z + a * c * 66);
+        camera.lookAt(x, y0, z);
+        camera.right = w / scale / 2;
+        camera.left = -camera.right;
+        camera.top = h / scale / 2;
+        camera.bottom = -camera.top;
+        camera.updateProjectionMatrix();
+        uniforms.clock.value = time;
+        sail.position.y = 0.043 * sin(time * 2.13);
+        shuttle.position.y = 0.056 * cos(time * 1.92);
+        beam.rotation.y = time * 0.41 - 2.54;
+        cloudLayer.position.x = sin(time * 0.08) * 2.56;
+        birds.forEach((bird, i) => {
+          const f = i < 3 ? 0 : 1,
+            t = time * 0.19 + f * 2.7 + i * 0.18;
+          bird.position.set(
+            14 + 11.5 * sin(t),
+            5.3 + f + i * 0.139 + 0.26 * sin(t * 2.26),
+            7.82 + 8.17 * cos(t),
+          );
+          bird.rotation.y = t + HALF;
+          bird.children[0].rotation.z = -sin(4 * time + i) * 0.41;
+          bird.children[1].rotation.z = sin(4 * time + i) * 0.41;
+        });
+        renderer.render(scene, camera);
+      },
+      pick(u, v) {
+        ray.setFromCamera({ x: u * 2 - 1, y: 1 - v * 2 }, camera);
+        const hit = ray.intersectObjects(obstacle, false)[0];
+        return hit?.object.userData.tags[hit.instanceId];
+      },
+      dispose() {
+        for (const m of obstacle) m.dispose();
+        for (const m of Object.values(forms)) m.dispose();
+        for (const m of [
+          material,
+          on,
+          soil,
+          ground.material,
+          bathy,
+          oceanMat,
+          water.geometry,
+          sun.shadow,
+          glow,
+          lampMat,
+          poolMat,
+          patch,
+          cast.geometry,
+          cast.material,
+          whitewash,
+          clouds,
+          cloudInk,
+        ])
+          m.dispose();
+        scene.clear();
+        renderer.dispose();
+        renderer.forceContextLoss();
+      },
+    };
+  }
+
+  function flat(surface, layout) {
+    // Project the same low-poly scene without WebGL. Only redraw this path on input.
+    const g = surface.getContext('2d'),
+      colorCache = new Map();
+    const tint = (n, f) => {
+      const key = n + ':' + f;
+      if (!colorCache.has(key)) {
+        const col =
+          '#' +
+          [n >> 16, (n >> 8) & 255, n & 255]
+            .map((c) =>
+              clamp(round(c * f), 0, 255)
+                .toString(16)
+                .padStart(2, '0'),
+            )
+            .join('');
+        colorCache.set(key, col);
+      }
+      return colorCache.get(key);
+    };
+    function poly(points, color, fillGap = false) {
+      g.beginPath();
+      for (const xy of points) g.lineTo(...xy);
+      g.closePath();
+      g.fillStyle = color;
+      g.fill();
+      if (fillGap) {
+        g.lineWidth = 0.89;
+        g.strokeStyle = color;
+        g.stroke();
+      }
+    }
+    const parts = layout.props.map((p) => {
+      if (p.kind !== 'box' && p.kind !== 'glow') return p;
+      const corners = [];
+      for (const j of [-1, 1])
+        for (const [x, z] of [
+          [-1, -1],
+          [-1, 1],
+          [1, 1],
+          [1, -1],
+        ]) {
+          const a = (x * p.w) / 2,
+            b = (j * p.h) / 2,
+            c = (z * p.d) / 2;
+          const m = a * cos(p.rz) - b * sin(p.rz),
+            n = a * sin(p.rz) + b * cos(p.rz);
+          const l = m * cos(p.ry) + c * sin(p.ry),
+            k = c * cos(p.ry) - m * sin(p.ry);
+          corners.push([p.x + l, p.y + n * cos(p.rx) - k * sin(p.rx), p.z + n * sin(p.rx) + k * cos(p.rx)]);
+        }
+      return { ...p, corners };
+    });
+    return {
+      render(view, w, h) {
+        if (surface.width !== w || surface.height !== h) {
+          surface.width = w;
+          surface.height = h;
+        }
+        const { a, b, project, scale, s, c } = cameraFor(layout, view, w, h);
+        const day = view.theme === 'day',
+          night = view.theme === 'night',
+          ambient = night ? 0.563 : day ? 1 : 0.96;
+        const palette = waterPalettes[themes.indexOf(view.theme)];
+        const spec = g.createLinearGradient(0, 0, 0, h);
+        palette.slice(0, 3).forEach((color, n) => spec.addColorStop(n / 2, color));
+        g.fillStyle = spec;
+        g.fillRect(0, 0, w, h);
+        const r = seed();
+        for (let i = 0; i < 450; i++) {
+          g.fillStyle = i % 2 ? '#fff9dd66' : '#fff9dd8a';
+          g.fillRect(r() * w, r() * h, r() * scale * 0.86 + 2, 1.45);
+        }
+        for (const [u, v, k, col] of layout.facets) {
+          const high = max(u[1], v[1], k[1]),
+            low = min(u[1], v[1], k[1]);
+          poly(
+            [project(...u), project(...v), project(...k)],
+            low < 0 ? palette[3] : tint(col, ambient),
+            true,
+          );
+        }
+        for (const p of parts) p.depth = p.x * b * c + p.z * a * c + p.y * s;
+        parts.sort((p, q) => p.depth - q.depth);
+        for (const p of parts) {
+          const [x, y] = project(p.x, p.y, p.z),
+            r = (scale * p.w) / 2;
+          const f = p.lit ? 1 : ambient;
+          if (x < -200 || x > w + 200 || y < -200 || y > h + 200) continue;
+          if (p.corners) {
+            const q = p.corners.map((v) => project(...v));
+            for (const [order, weight] of [
+              [[0, 3, 2, 1], 0.55],
+              [[0, 1, 5, 4], 0.83],
+              [[1, 2, 6, 5], 0.96],
+              [[2, 3, 7, 6], 0.69],
+              [[3, 0, 4, 7], 0.77],
+              [[4, 5, 6, 7], 1],
+            ]) {
+              const [u, v, k, m] = order.map((i) => q[i]);
+              if ((v[0] - u[0]) * (k[1] - v[1]) - (v[1] - u[1]) * (k[0] - v[0]) < 0)
+                poly([u, v, k, m], tint(p.c, f * weight));
+            }
+          } else if (p.kind === 'rock') {
+            g.beginPath();
+            g.ellipse(x, y, r, p.h * scale * 0.51, 0, 0, TAU);
+            g.fillStyle = tint(p.c, 0.79 * f);
+            g.fill();
+            g.beginPath();
+            g.ellipse(x - r * 0.12, y - r * 0.19, r * 0.83, p.h * scale * 0.404, 0, 0, TAU);
+            g.fillStyle = tint(p.c, f);
+            g.fill();
+          } else if (p.rx || p.rz) {
+            const u = (sin(p.rz) * p.h) / 2,
+              z = (sin(p.rx) * p.h) / 2,
+              dy = (cos(p.rx) * cos(p.rz) * p.h) / 2;
+            g.beginPath();
+            g.moveTo(...project(p.x + u, p.y - dy, p.z - z));
+            g.lineTo(...project(p.x - u, p.y + dy, p.z + z));
+            g.lineWidth = 2 * r;
+            g.strokeStyle = tint(p.c, f);
+            g.stroke();
+          } else {
+            const height = p.h * scale * c,
+              cone = p.kind === 'cone';
+            g.fillStyle = tint(p.c, 0.89 * f);
+            g.beginPath();
+            g.ellipse(x, y + height / 2, r, r * s, 0, 0, TAU);
+            g.fill();
+            if (cone)
+              poly(
+                [
+                  [x - r, y + height / 2],
+                  [x, y - height / 2],
+                  [x + r, y + height / 2],
+                ],
+                tint(p.c, f),
+              );
+            else {
+              g.fillRect(x - r, y - height / 2, 2 * r, height);
+              g.beginPath();
+              g.ellipse(x, y - height / 2, r, r * s, 0, 0, TAU);
+              g.fillStyle = tint(p.c, f);
+              g.fill();
+            }
+          }
+        }
+        if (!day) {
+          g.fillStyle = night ? '#0623432e' : '#ff5c231c';
+          g.fillRect(0, 0, w, h);
+          for (const [x, y, z] of [...layout.posts, [22, layout.heights.atlas + 0.8, 4]]) {
+            const [u, v] = project(x, y, z),
+              n = scale * 1.14;
+            const fill = g.createRadialGradient(u, v, 0, u, v, n);
+            fill.addColorStop(0, '#ffed88e0');
+            fill.addColorStop(1, '#ffac2500');
+            g.fillStyle = fill;
+            g.fillRect(u - n, v - n, 2 * n, 2 * n);
+          }
+        }
+      },
+      pick() {
+        return '';
+      },
+      dispose() {},
+    };
+  }
+  function node(tag, cls, str) {
+    const el = document.createElement(tag);
+    el.className = cls;
+    if (str) el.textContent = str;
+    return el;
+  }
+  window.IslandTrips.register('diorama', ({ d, t, motion, award, has, read, write, go }) => {
+    const layout = landform();
+    const sites = [
+      [
+        'play',
+        t('广场', 'Square'),
+        t('信使和水獭栗子正在广场上等你。', 'Quetzal and Pip are waiting on the cobblestones.'),
+      ],
+      ['atlas', t('灯塔', 'Beacon'), t('登上塔顶，铺开群岛海图。', 'Climb up and unfold the island chart.')],
+      [
+        'inn',
+        t('旅店', 'Inn'),
+        t('顺着苹果派的香味，去找掌柜杏仁。', 'Follow the scent of apple pie to Almond’s inn.'),
+      ],
+      [
+        'forge',
+        t('工坊', 'Workshop'),
+        t('蓝白遮阳棚下藏着一台微缩潮汐钟。', 'A tiny mechanical tide clock sits under the striped awning.'),
+      ],
+      [
+        'sail',
+        t('南码头', 'South'),
+        t('南风已起，白帆船要去逐星海了。', 'A southerly breeze is filling the sails for Starwake Sea.'),
+      ],
+      [
+        'bay',
+        t('西码头', 'West'),
+        t('青色小船运来满筐灯莓。搭它去月栖湾吧。', 'Sail to Moonwake Bay on the little blue ferry.'),
+      ],
+      [
+        'fish',
+        t('东码头', 'East'),
+        t('这里的鱼偏爱安静。拿起鱼竿，等一阵浪。', 'Cast a line off the quiet eastern pier.'),
+      ],
+    ];
+    const keys = sites.map(([key]) => key);
+    const saved = read({}) || {};
+    const visited = new Set(
+      Array.isArray(saved.visited) ? saved.visited.filter((id) => keys.includes(id)) : [],
+    );
+    const currentSky = document.documentElement.dataset.sky;
+    const view = {
+      yaw: 0.263,
+      pitch: 0.644,
+      zoom: 1,
+      key: '',
+      theme: themes.includes(saved.theme) ? saved.theme : themes.includes(currentSky) ? currentSky : 'day',
+    };
+    const store = () => write({ theme: view.theme, visited: [...visited] });
+    const root = node('section', 'bp-scape');
+    root.lang = t('zh-CN', 'en');
+    const stage = node('div', 'bp-stage'),
+      timeBar = node('div', 'bp-skies'),
+      tools = node('div', 'bp-zoom');
+    const menu = node('div', 'bp-towns'),
+      foot = node('div', 'bp-foot'),
+      detail = node('p', 'bp-note');
+    const help = node('div', 'bp-help'),
+      status = node('span', 'bp-status');
+    const event = new AbortController(),
+      on = (el, kind, fn, opts = {}) => el.addEventListener(kind, fn, { ...opts, signal: event.signal });
+    const reduced = matchMedia('(prefers-reduced-motion:reduce)');
+    const animate = () => !reduced.matches && motion();
+    let canvas,
+      backend,
+      paused = false,
+      dead = false,
+      frame = 0,
+      time = 0,
+      last = 0,
+      grab = null,
+      lightweight = false;
+    const active = () => !paused && !dead && !document.hidden;
+    function button(id, text, fn, title = text) {
+      const b = node('button', '', text);
+      b.type = 'button';
+      b.dataset.diorama = id;
+      b.title = title;
+      b.setAttribute('aria-label', title);
+      b.onclick = fn;
+      return b;
+    }
+    const visit = button('visit', t('前往', 'Visit'), () => go(view.key || 'play'));
+    visit.classList.add('bp-visit');
+    visit.dataset.cursor = 'travel';
+    detail.setAttribute('aria-live', 'polite');
+    stage.append(timeBar, tools, help);
+    foot.append(status, detail, visit);
+    root.append(stage, menu, foot);
+    d.body.replaceChildren(root);
+    const tabs = sites.map(([id, title]) => {
+      const b = button(id, title, () => focus(id));
+      b.dataset.landmark = id;
+      menu.append(b);
+      return b;
+    });
+    const skies = themes.map((id, i) => {
+      const b = button(id, [t('晴空', 'Day'), t('落日', 'Dusk'), t('星夜', 'Night')][i], () => {
+        view.theme = id;
+        store();
+        update();
+        if (i === 2 && !has('diorama-2')) award('diorama-2');
+      });
+      timeBar.append(b);
+      return b;
+    });
+    function update() {
+      const item = sites.find((s) => s[0] === view.key);
+      tabs.forEach((b, i) => {
+        b.setAttribute('aria-pressed', String(view.key === keys[i]));
+        b.classList.toggle('bp-seen', visited.has(keys[i]));
+      });
+      skies.forEach((b, i) => b.setAttribute('aria-pressed', String(themes[i] === view.theme)));
+      detail.textContent = item
+        ? item[2]
+        : t(
+            '点选地标近看，或拖动港口寻找你熟悉的地方。',
+            'Select a landmark to take a closer look, or drag to orbit the port.',
+          );
+      status.textContent = t('探访 ', 'Tour ') + visited.size + ' / ' + keys.length;
+      help.textContent = item ? item[1] : t('风铃港 · 全景', 'Bellport · Panorama');
+      visit.textContent = view.key ? t('前往 →', 'Visit →') : t('进港 →', 'Play →');
+      request();
+    }
+    function focus(key) {
+      view.key = key;
+      view.zoom = 1;
+      view.yaw = 0.263;
+      view.pitch = key === '' ? 0.644 : key === 'atlas' ? 0.431 : 0.493;
+      if (key) {
+        visited.add(key);
+        store();
+        if (visited.size >= 3 && !has('diorama-3')) award('diorama-3');
+      }
+      update();
+    }
+    function zoom(value) {
+      view.zoom = clamp(view.zoom * value, 0.74, 2.8);
+      request();
+    }
+    function turn(x, y) {
+      view.yaw += x;
+      view.pitch = clamp(view.pitch + y, 0.264, 1.414);
+      request();
+    }
+    tools.append(
+      button('minus', '−', () => zoom(0.84), t('缩小', 'Zoom out')),
+      button('plus', '+', () => zoom(1.19), t('放大', 'Zoom in')),
+      button('reset', t('全景', 'Reset'), () => focus(''), t('恢复港口全景', 'Reset panorama')),
+    );
+    function hit(e) {
+      const rect = canvas.getBoundingClientRect(),
+        u = (e.clientX - rect.left) / rect.width,
+        v = (e.clientY - rect.top) / rect.height;
+      let id = backend.pick(u, v);
+      if (!id) {
+        const { project, scale } = cameraFor(layout, view, rect.width, rect.height);
+        let best = Infinity;
+        for (const key of keys) {
+          const [x, z] = layout.points[key],
+            y = layout.heights[key];
+          const dist = min(
+            ...[0.3, 0.66, 1].map((f) => {
+              const [px, py] = project(x, y * f, z);
+              return hypot(px - u * rect.width, py - v * rect.height);
+            }),
+          );
+          if (dist < max(21, scale * 1.71) && dist < best) {
+            best = dist;
+            id = key;
+          }
+        }
+      }
+      if (id) focus(view.key === id ? '' : id);
+    }
+    function start(force = false) {
+      canvas = node('canvas', 'bp-model');
+      canvas.tabIndex = 0;
+      canvas.dataset.cursor = 'push';
+      canvas.setAttribute(
+        'aria-label',
+        t(
+          '风铃港。拖动或用方向键旋转，数字键 1 到 7 探访地标。',
+          'Bellport. Drag or use arrows to orbit, and keys 1 to 7 to tour the landmarks.',
+        ),
+      );
+      stage.prepend(canvas);
+      if (!force) {
+        try {
+          backend = three(canvas, layout);
+        } catch {
+          canvas.remove();
+          start(true);
+          return;
+        }
+      }
+      if (!backend) {
+        lightweight = true;
+        backend = flat(canvas, layout);
+      }
+      on(canvas, 'webglcontextlost', (e) => {
+        e.preventDefault();
+        if (dead) return;
+        backend.dispose();
+        backend = null;
+        canvas.remove();
+        start(true);
+        request();
+      });
+      on(canvas, 'pointerdown', (e) => {
+        if (e.button || !e.isPrimary) return;
+        canvas.setPointerCapture(e.pointerId);
+        canvas.focus({ preventScroll: true });
+        grab = {
+          id: e.pointerId,
+          x: e.clientX,
+          y: e.clientY,
+          yaw: view.yaw,
+          pitch: view.pitch,
+          moved: false,
+        };
+      });
+      on(canvas, 'pointermove', (e) => {
+        if (grab?.id !== e.pointerId) return;
+        const x = e.clientX - grab.x,
+          y = e.clientY - grab.y;
+        grab.moved ||= hypot(x, y) > 4;
+        if (!grab.moved) return;
+        view.yaw = grab.yaw;
+        view.pitch = grab.pitch;
+        turn((-x * 4) / canvas.clientWidth, (y * 1.63) / canvas.clientHeight);
+      });
+      on(canvas, 'pointerup', (e) => {
+        if (grab?.id === e.pointerId && !grab.moved) hit(e);
+        grab = null;
+      });
+      on(canvas, 'lostpointercapture', () => {
+        grab = null;
+      });
+      on(
+        canvas,
+        'wheel',
+        (e) => {
+          if (!e.ctrlKey && document.activeElement === canvas) {
+            e.preventDefault();
+            zoom(e.deltaY < 0 ? 1.105 : 0.905);
+          }
+        },
+        { passive: false },
+      );
+      on(canvas, 'keydown', (e) => {
+        if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+        const k = Number(e.key) - 1;
+        const change = {
+          ArrowLeft: [-0.13, 0],
+          ArrowRight: [0.13, 0],
+          ArrowUp: [0, 0.097],
+          ArrowDown: [0, -0.097],
+        }[e.key];
+        if (change) turn(...change);
+        else if (e.key === '=' || e.key === '+') zoom(1.12);
+        else if (e.key === '-') zoom(0.895);
+        else if (e.key === 'Home' || e.key === '0') focus('');
+        else if (e.key === 'Enter') visit.click();
+        else if (k >= 0 && k < keys.length && !e.repeat) focus(keys[k]);
+        else return;
+        e.preventDefault();
+        e.stopPropagation();
+      });
+    }
+    function render(now) {
+      frame = 0;
+      if (!active()) return;
+      const live = !lightweight && animate();
+      if (!last || grab || !live || now - last >= 48) {
+        if (last && live) time += min(0.1, (now - last) / 1000);
+        last = now;
+        const ratio = min(devicePixelRatio || 1, 1.55, 1430 / max(1, stage.clientWidth));
+        const w = round(canvas.clientWidth * ratio),
+          h = round(canvas.clientHeight * ratio);
+        if (w && h) backend.render(view, w, h, time);
+      }
+      if (live) request();
+    }
+    function request() {
+      if (!frame && active()) frame = requestAnimationFrame(render);
+    }
+    start();
+    const size = new ResizeObserver(request);
+    size.observe(stage);
+    on(reduced, 'change', request);
+    on(document, 'visibilitychange', () => {
+      last = 0;
+      request();
+    });
+    d.pause = (value) => {
+      paused = value;
+      last = 0;
+      grab = null;
+      cancelAnimationFrame(frame);
+      frame = 0;
+      if (!paused) request();
+    };
+    d.resume = () => d.pause(false);
+    d.destroy = () => {
+      dead = true;
+      event.abort();
+      size.disconnect();
+      cancelAnimationFrame(frame);
+      backend.dispose();
+    };
+    update();
+    if (!has('diorama-1')) award('diorama-1');
+  });
+})();
+;
+/* game/spells.js */
+// Star Magic. All art is drawn with a small atlas of hand-lettered ASCII glyphs.
+(() => {
+  'use strict';
+
+  const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
+  const { sin, cos, abs, hypot, round, floor, sqrt, PI } = Math;
+  const tau = PI * 2;
+  const letters = {
+    '.': [0, 0, 0, 0, 0, 4, 0],
+    ',': [0, 0, 0, 0, 0, 4, 8],
+    ':': [0, 4, 0, 0, 0, 4, 0],
+    '-': [0, 0, 0, 14, 0, 0, 0],
+    _: [0, 0, 0, 0, 0, 0, 31],
+    '~': [0, 0, 0, 9, 22, 0, 0],
+    '=': [0, 0, 31, 0, 31, 0, 0],
+    '+': [0, 0, 4, 14, 4, 0, 0],
+    '*': [0, 21, 14, 31, 14, 21, 0],
+    '>': [0, 16, 8, 4, 8, 16, 0],
+    '<': [0, 1, 2, 4, 2, 1, 0],
+    "'": [4, 4, 8, 0, 0, 0, 0],
+    '|': [4, 4, 4, 4, 4, 4, 4],
+    '/': [1, 1, 2, 4, 8, 16, 16],
+    '\\': [16, 16, 8, 4, 2, 1, 1],
+    '#': [10, 31, 10, 10, 31, 10, 0],
+    '%': [17, 2, 2, 4, 8, 8, 17],
+    '^': [0, 0, 4, 10, 17, 0, 0],
+    '@': [14, 17, 23, 21, 23, 16, 15],
+    o: [0, 0, 14, 17, 17, 17, 14],
+    O: [14, 17, 17, 17, 17, 17, 14],
+    v: [0, 0, 17, 17, 10, 4, 4],
+    i: [4, 0, 12, 4, 4, 4, 14],
+    '!': [4, 4, 4, 4, 4, 0, 4],
+    x: [0, 0, 17, 10, 4, 10, 17],
+    '[': [14, 8, 8, 8, 8, 8, 14],
+    ']': [14, 2, 2, 2, 2, 2, 14],
+    X: [17, 17, 10, 4, 10, 17, 17],
+    M: [17, 27, 21, 21, 17, 17, 17],
+    W: [17, 17, 17, 21, 21, 27, 17],
+    V: [17, 17, 17, 17, 17, 10, 4],
+    A: [14, 17, 17, 31, 17, 17, 17],
+    8: [14, 17, 17, 14, 17, 17, 14],
+    '{': [6, 4, 4, 8, 4, 4, 6],
+    '}': [12, 4, 4, 2, 4, 4, 12],
+    S: [15, 16, 16, 14, 1, 1, 30],
+    '(': [2, 4, 8, 8, 8, 4, 2],
+    ')': [8, 4, 2, 2, 2, 4, 8],
+    $: [4, 15, 20, 14, 5, 30, 4],
+  };
+  const flavors = {
+    undertow: ['#0d2240', '#164369', '#166f8c', '#21aab1', '#46eccc', '#bcfff1'],
+    bell: ['#18193c', '#303371', '#6451b0', '#a56ede', '#e99aff', '#ffe9ff'],
+    demon: ['#2a102d', '#661b38', '#b42641', '#ed4d3a', '#ff9247', '#ffe798'],
+    oracle: ['#191638', '#343571', '#674ca5', '#9863e5', '#d596ff', '#eae1ff'],
+    eclipse: ['#171642', '#342672', '#6734af', '#924cca', '#f67ebd', '#ffe3b1'],
+  };
+  const light = ['#ff6559', '#71ebff', '#ffe168', '#5be1c6', '#b6ff88', '#ffaceb'];
+  const CW = 126,
+    CH = 32,
+    mid = CW / 2;
+  const hash = (x, y) =>
+    (((Math.imul(x + 320, 1597334677) ^ Math.imul(y + 10, 3812015801)) >>> 0) % 149) / 149;
+
+  function theater(canvas, id, seal = null) {
+    const g = canvas.getContext('2d', { alpha: false });
+    canvas.width = CW * 6;
+    canvas.height = CH * 9;
+    const chars = Object.keys(letters),
+      codes = Object.fromEntries(chars.map((c, i) => [c, i + 1]));
+    const colors = [
+      '#040817',
+      ...flavors[id],
+      '#ff547a',
+      '#ffc754',
+      '#fff4bf',
+      '#fafbff',
+      '#77eeff',
+      '#adffd2',
+      '#f878bc',
+      '#4966af',
+      ...light,
+    ];
+    // Glyphs are cached once and blitted in one pass after all foreground occlusion.
+    const atlas = document.createElement('canvas');
+    atlas.width = 6 * (chars.length + 1);
+    atlas.height = 9 * colors.length;
+    const a = atlas.getContext('2d');
+    colors.forEach((color, p) => {
+      a.fillStyle = color;
+      chars.forEach((char, i) =>
+        letters[char].forEach((bits, y) => {
+          for (let x = 0; x < 5; x++) if (bits & (16 >> x)) a.fillRect((i + 1) * 6 + x, p * 9 + y, 1, 1);
+        }),
+      );
+    });
+    const field = new Uint16Array(CW * CH);
+    // Diffuse a hint of each glyph's light under it. This keeps the silhouettes
+    // readable even when a phone scales the 5×7 lettering down to a few pixels.
+    const haze = document.createElement('canvas');
+    haze.width = CW;
+    haze.height = CH;
+    const mist = haze.getContext('2d'),
+      image = mist.createImageData(CW, CH);
+    const rgba = new Uint32Array(image.data.buffer);
+    const palette = colors.map((hex) => {
+      const pixels = new Uint8Array([
+        ...hex
+          .slice(1)
+          .match(/../g)
+          .map((c) => parseInt(c, 16)),
+        255,
+      ]);
+      return new Uint32Array(pixels.buffer)[0];
+    });
+    function put(x, y, c, p) {
+      x = round(x + mid);
+      y = round(y);
+      if (x >= 0 && x < CW && y >= 0 && y < CH) field[y * CW + x] = c ? (p << 8) | codes[c] : 0;
+    }
+    function span(x, y, text, p) {
+      for (let i = 0; i < text.length; i++) put(x + i, y, text[i], p);
+    }
+    function line(x, y, u, v, c, p) {
+      const steps = Math.max(1, Math.ceil(Math.max(abs(x - u), abs(y - v))));
+      for (let j = 0; j <= steps; j++) put(x + ((u - x) * j) / steps, y + ((v - y) * j) / steps, c, p);
+    }
+    function disk(x, y, rx, ry, fn) {
+      for (let j = -floor(ry); j <= floor(ry); j++) {
+        const ext = floor(rx * sqrt(1 - (j / ry) ** 2));
+        for (let i = -ext; i <= ext; i++) {
+          const [c, p] = fn(i, j, ext);
+          put(x + i, y + j, c, p);
+        }
+      }
+    }
+    function eye(x, y, r, p, t, slit = false) {
+      const open = clamp((1 - cos(t * 1.9)) * 18, 0, 1);
+      const h = Math.max(0.4, r * (slit ? 0.29 : 0.4) * open);
+      disk(x, y, r, h + 0.8, (i, j, b) => {
+        if (abs(i) === b || abs(j) > h - 0.1) return [j < 0 ? '^' : 'v', p];
+        return ['', 0];
+      });
+      if (open < 0.2) {
+        line(x - r, y, x + r, y, '=', p);
+        return;
+      }
+      const drift = round(sin(t) * r * 0.16);
+      disk(x, y, r * 0.79, h, (i, j) => {
+        const dist = hypot((i - drift) * (slit ? 1.1 : 0.63), j);
+        if (dist < h * 0.58) return [i === drift && j === -1 ? '*' : '', 10];
+        if (dist < h * 0.9) return ['@', p];
+        return [j < 0 ? '%' : '#', p === 7 ? 8 : 6];
+      });
+      if (r < 5) put(x, y, '@', 9);
+    }
+
+    function ring(x, y, r, t, p, count = 20) {
+      for (let i = 0; i < 144; i++) {
+        const angle = (i / 144) * tau;
+        put(x + r * cos(angle), y + r * 0.58 * sin(angle), i % 4 ? '.' : '+', p);
+      }
+      for (let i = 0; i < count; i++) {
+        const angle = (i / count) * tau + t;
+        put(x + r * cos(angle), y + r * 0.58 * sin(angle), '^+xo*~AS'[i % 8], i % 3 ? p + 1 : 8);
+      }
+    }
+
+    function tendril(x, y, length, dx, dy, phase, t, glint) {
+      let oldX = x,
+        oldY = y;
+      for (let i = 1; i <= length; i++) {
+        const u = i / length,
+          arc = phase + u * 4 + 0.38 * sin(0.9 * t + phase + u * 2);
+        const a = x + dx * u + sin(arc) * u * 9,
+          b = y + dy * u + cos(arc) * u * 4.6;
+        const h = (1 - u) * 2.7;
+        for (let j = -floor(h); j <= floor(h); j++)
+          line(oldX, oldY + j, a, b + j, j < 0 ? '%' : j > 0 ? '@' : '#', j < 0 ? 5 : j > 0 ? 2 : 4);
+        if (i % 5 === 0 && u < 0.8) put(a, b - floor(h), 'o', glint);
+        oldX = a;
+        oldY = b;
+      }
+      put(oldX, oldY, '*', glint);
+    }
+
+    function kraken(t, phase) {
+      const y = 12 + round(0.7 * sin(t));
+      for (const sign of [-1, 1])
+        for (let k = 0; k < 4; k++) {
+          tendril(
+            sign * 4,
+            y + 6,
+            38,
+            sign * (39 - k * 7),
+            -11 + k * 7,
+            sign + k * 0.65,
+            t,
+            phase > 1 ? 7 : 11,
+          );
+        }
+      disk(0, y, 16, 11, (i, j, b) => {
+        const q = abs(i),
+          v = hash(i, j);
+        if (q === b) return [i < 0 ? '/' : '\\', 6];
+        if (q === b - 1 || j < -8) return ['#', 5];
+        return [
+          v > 0.8 ? '@' : v > 0.45 ? '%' : 'x',
+          clamp(4 - floor((j + 8) / 7) + (v > 0.77 ? 1 : 0), 2, 5),
+        ];
+      });
+      for (const s of [-1, 1]) {
+        eye(7 * s, y + 1, 6, phase > 1 ? 7 : 8, t + 0.9, true);
+        line(s * 13, y - 4, s * 2, y - 1, '#', 2);
+        line(s * 13, y - 5, s * 2, y - 2, 'x', 5);
+        line(s * 4, y + 4, s * 7, y + 7, 'M', 6);
+        tendril(s * 4, y + 7, 25, 19 * s, 7, s + 3, t, 11);
+        tendril(s * 2, y + 7, 23, 6 * s, 10, 6 + s, t, 8);
+      }
+      span(-3, y + 5, '<VVVVV>', 9);
+      span(-2, y + 6, '\\###/', 1);
+      span(-1, y + 7, '\\v/', 6);
+      if (phase > 1) eye(0, y - 5, 4, 7, t + 1);
+    }
+    function bell(t, phase) {
+      const h = round(2 * sin(t * 0.94));
+      for (const s of [-1, 1]) {
+        for (let i = 0; i < 13; i++) put(s * (17 + i * 1.8), 15 - i + h, 'o', i % 3 ? 4 : 8);
+        for (let j = 0; j < 4; j++)
+          tendril(s * (3 + j * 4), 19 + h, 19, s * (j * 6 - 3), 10 + j * 0.7, j * 2 + t * 0.2, t, 11);
+      }
+      ring(0, 9 + h, 14, t / 3, 3, 13);
+      for (let y = 3; y <= 20; y++) {
+        const b = floor(6 + 10 * sqrt(1 - ((y - 15) / 12) ** 2) + Math.max(0, y - 15) ** 1.44);
+        for (let x = -b; x <= b; x++) {
+          const u = abs(x) / b,
+            f = hash(x, y);
+          let c = f > 0.62 ? '%' : '=',
+            p = 2;
+          if (u > 0.84 || y < 6) {
+            c = '#';
+            p = 4;
+          }
+          if (y === 7 || y === 17) {
+            c = '=';
+            p = 6;
+          }
+          if (abs(x) === b || y > 18) {
+            c = '@';
+            p = y % 2 ? 8 : 5;
+          }
+          if (abs(u - 0.65) < 0.08 && y < 17) {
+            c = '|';
+            p = 5;
+          }
+          put(x, y + h, c, p);
+        }
+      }
+      eye(0, 12 + h, 10, phase > 1 ? 7 : 11, t + 1);
+      const clapper = round(5 * sin(t * 2));
+      line(0, 21 + h, clapper, 25 + h, '|', 6);
+      disk(clapper, 26 + h, 3, 2, (x, y, b) => [abs(x) === b ? 'O' : '@', abs(x) === b ? 8 : 9]);
+      for (const s of [-1, 1]) {
+        const cx = 35 * s,
+          cy = 12 + round(1.3 * sin(t + s));
+        line(cx, 0, cx, cy - 4, '|', 4);
+        for (let i = 0; i <= 5; i++)
+          span(cx - 2 - i, cy - 3 + i, '/' + '~'.repeat(3 + 2 * i) + '\\', i === 4 ? 9 : 5);
+        span(cx - 8, cy + 3, '(===============)', 8);
+        put(cx, cy + 4, '@', 9);
+        if (phase > 1) eye(cx, cy, 4, 7, t);
+      }
+    }
+    function demon(t, phase) {
+      const beat = sin(t * 2),
+        heat = phase > 1 ? 8 : 7;
+      for (const s of [-1, 1]) {
+        for (let i = 0; i < 35; i++) {
+          const y = round(6 + 0.24 * abs(i - 21) + 0.14 * i + beat * i * 0.09);
+          const x = (10 + i) * s;
+          const upper = y - 4 - floor(5 * sin(i * 0.13));
+          const lower = round(y + 11 + sin(i * 0.65) * 3 - i * 0.075);
+          for (let j = upper; j <= lower; j++) {
+            const c =
+              j === upper ? 'M' : j < upper + 3 ? '#' : i % 9 === 0 ? '|' : '.:x%#'[floor(hash(i, j) * 5)];
+            put(
+              x,
+              j,
+              c,
+              j === upper
+                ? heat
+                : j < upper + 2 || i % 9 === 0
+                  ? 4
+                  : j === lower
+                    ? 5
+                    : 1 + floor(hash(i, j) * 3),
+            );
+          }
+        }
+        for (let i = 0; i < 13; i++) {
+          const x = round(7 + 10 * sin(i * 0.18));
+          for (let j = 0; j <= floor((13 - i) * 0.6); j++)
+            put((x + j - 2) * s, 12 - i, j ? '#' : '%', j === 0 ? 8 : i % 3 ? 5 : 4);
+        }
+      }
+      for (let j = 0; j <= 24; j++) {
+        const y = j + 5,
+          w = round(j < 12 ? 6 + 8 * sin(j * 0.18) : 16 - j * 0.53);
+        for (let x = -w; x <= w; x++) {
+          const edge = abs(x) === w,
+            v = hash(abs(x), j);
+          put(x, y, edge ? 'M' : v < 0.4 ? '@' : '%', edge ? 5 : v > 0.4 ? 3 : 2);
+        }
+      }
+      for (const s of [-1, 1]) {
+        for (let j = 0; j < 10; j++) {
+          const x = (3 + j) * s,
+            y = 15 - round(j * 0.31);
+          put(x, y - 1, '_', 1);
+          put(x, y, '#', 9);
+          put(x, y + 1, '@', heat);
+          put(x, y + 2, '~', 7);
+        }
+        for (let i = 0; i < 5; i++) {
+          const x = s * (1 + 2 * i),
+            y = 21 - floor(i * 0.8);
+          put(x, y, 'V', 9);
+          put(x, y + 1, 'v', 8);
+        }
+        line(s * 11, 20, 0, 26, '=', 7);
+        for (let i = 0; i < 7; i++) line(s * (13 + i * 2), 22, s * (24 + i * 2), 31, '#', i % 2 ? 4 : 2);
+      }
+      if (phase > 1) eye(0, 9, 6, 8, t + 1.6);
+      else span(-2, 9, '<*X*>', 8);
+    }
+    function oracle(t, phase) {
+      const cy = 15 + round(sin(t * 0.8));
+      for (const s of [-1, 1])
+        for (let i = 0; i < 6; i++) {
+          const a = -1.22 + i * 0.49;
+          tendril(13 * s * cos(a), cy + 7 * sin(a), 42, s * 31 * cos(a), 15 * sin(a), i * 0.65 + s, t, 13);
+        }
+      ring(0, cy, 25, t * 0.21, 3);
+      disk(0, cy, 20, 12, (i, j, b) => [
+        abs(i) === b ? 'O' : '%#@8'[floor(hash(i, j) * 4)],
+        abs(i) === b ? 6 : abs(i) > b - 4 ? 4 : 2,
+      ]);
+      eye(0, cy, 18, phase > 1 ? 7 : 11, t + 0.7);
+      for (let i = 0; i < 8; i++) {
+        const a = (i * tau) / 8 + t * 0.19;
+        const x = 41 * cos(a),
+          y = cy + 13 * sin(a);
+        eye(x, y, 5, i % 2 ? 13 : 8, t + i);
+      }
+      if (phase > 1) for (const s of [-1, 1]) eye(s * 8, cy + 8, 4, 8, t + 1);
+    }
+    function eclipse(t, phase) {
+      const cy = 17 + sin(t) * 1.2;
+      ring(5, 13, 21, t * 0.18, 4);
+      disk(5, 13, 18, 12, (x, y, b) => [abs(x) > b - 2 ? '@' : '.', abs(x) > b - 2 ? 8 : 1]);
+      for (let i = 0; i < 7; i++) {
+        const y = 7 + 4 * i;
+        for (let j = -46; j < 40; j++) {
+          const offset = sin(j * 0.2 + t + i) * 1.8;
+          if (hash(i, j) > 0.4) put(j, y + offset, '~', 2 + (i % 3));
+        }
+      }
+      // A vast whale with a luminous rib cage, long flukes and an eclipsed sun.
+      const tailY = cy - 8 + sin(t * 1.6) * 3;
+      for (const s of [-1, 1])
+        for (let i = 0; i < 17; i++) {
+          const x = 35 + i * 0.37 + s * i * 0.63,
+            y = tailY - i * 0.38;
+          for (let j = 0; j < 6 * sin(i * 0.185); j++) put(x, y + j, '#', j < 1 ? 6 : 4);
+        }
+      for (let i = 0; i < 13; i++)
+        line(21, cy + i * 0.31, 36 + i * 0.15, tailY + i * 0.35, '%', i % 4 ? 3 : 5);
+      disk(-7, cy, 33, 10, (x, y, b) => {
+        const v = hash(x, y);
+        if (abs(x) === b) return [y < 0 ? '~' : '=', 6];
+        if (y > 3 && x < 12) return [(x + y) % 4 ? '#' : '|', x % 4 === 0 ? 3 : 5];
+        return [v > 0.8 ? '#' : v > 0.6 ? 'x' : '%', v > 0.71 ? 4 : 2];
+      });
+      for (let i = 0; i < 30; i++) put(-39 + i, cy + 2 + Math.floor(i * 0.05), '=', 8);
+      for (let i = 0; i < 17; i++) line(-6 + i, cy + 2, 9 + i, cy + 11 - i * 0.25, '%', i % 3 ? 4 : 6);
+      eye(-21, cy - 1, 5 + phase, phase > 1 ? 7 : 11, t + 0.6);
+      const n = phase === 3 ? 8 : 5;
+      for (let i = 0; i < n; i++) {
+        const x = i * 5 - 10,
+          y = cy - 4 + sin(t * 2 + i);
+        span(x, y, '+*+', phase > 1 ? 8 : 6);
+        if (phase === 3) line(x + 1, y - 2, x + 1, y - 7, '|', 5);
+      }
+    }
+    // A sealed folio uses only a cipher, never the undiscovered creature's silhouette.
+    function emblem(t) {
+      const p = seal === -1 ? 6 : 15 + seal;
+      const rows = [
+        [30, 51, 51, 3, 6, 12, 12, 0, 12], // ?
+        [4, 12, 14, 30, 63, 55, 51, 30, 12],
+        [0, 0, 25, 38, 0, 25, 38, 0, 0],
+        [7, 14, 28, 56, 63, 7, 14, 28, 24],
+        [12, 30, 63, 51, 51, 51, 30, 12, 0],
+        [0, 12, 12, 63, 63, 12, 12, 0, 0],
+        [12, 12, 12, 30, 63, 30, 12, 12, 12],
+      ][seal + 1];
+      ring(0, 15, 23, t * 0.17, 4, 24);
+      ring(0, 15, 18, -t * 0.29, 3, 12);
+      for (const side of [-1, 1]) {
+        for (let i = 0; i < 12; i++) {
+          const x = side * (22 + i * 1.8),
+            y = 15 + sin(i * 0.5 + t) * 1.5;
+          put(x, y, i % 3 ? '~' : '*', i % 3 ? 4 : p);
+          put(x, 30 - y, '.', 3);
+        }
+        for (const y of [7, 23]) {
+          const x = side * (32 + 4 * cos(t * 0.8));
+          span(x - 3, y, '<-+*+->', p);
+          put(x, y - 1, '|', 6);
+          put(x, y + 1, '|', 6);
+        }
+      }
+      for (let y = 0; y < rows.length; y++)
+        for (let x = 0; x < 6; x++) {
+          if (!(rows[y] & (32 >> x))) continue;
+          const sx = x * 3 - 9,
+            sy = 6 + y * 2;
+          span(sx, sy, '#@#', p);
+          span(sx, sy + 1, '#%#', y % 3 === 0 ? 9 : p);
+        }
+    }
+    const drawEnemy = seal == null ? { undertow: kraken, bell, demon, oracle, eclipse }[id] : emblem;
+
+    return (time, phase, fx, age, victory) => {
+      field.fill(0);
+      for (let y = 0; y < CH; y++)
+        for (let x = -mid; x < mid; x++) {
+          const edge = abs(x) / mid,
+            r = hash(x, y);
+          if (y > 25 + sin(x * 0.18) * 1.6) {
+            const v = sin(x * 0.33 + y + time * 1.6);
+            put(x, y, r > 0.6 ? '~' : v > 0.45 ? '=' : '.', v > 0.7 ? 3 : 1);
+          } else if (edge > 0.65 && y > 9 + cos(x * 0.21) * 4 + (1 - edge) * 30) {
+            put(x, y, r > 0.6 ? '#' : r > 0.28 ? '%' : 'x', r > 0.8 ? 3 : 1);
+          } else if (r > 0.86) put(x, y, r > 0.97 ? '+' : '.', r > 0.95 && sin(time * 1.7 + x) > 0 ? 5 : 2);
+        }
+      for (const s of [-1, 1]) {
+        for (let k = 0; k < 2; k++) {
+          const x = s * (50 + 9 * k),
+            start = 5 + k * 4;
+          for (let j = start; j < 29; j++)
+            span(x - 2, j, j % 7 === 1 ? '[===]' : '|i:i|', j % 7 === 1 ? 4 : 2);
+          span(x - 3, start - 1, '[=====]', 4);
+          span(x - 2, start - 2, '/^^^\\', 3);
+          put(x, start - 3, '*', phase === 1 ? 11 : 7);
+        }
+      }
+      if (!victory || age < 0.57) drawEnemy(time, phase);
+      if (victory) {
+        for (let i = 0; i < 145; i++) {
+          const y = 30 - ((time * 4 + i * 5.14) % 33);
+          put(45 * sin(i * 6.72) + cos(i * 10 + time) * 3, y, i % 3 ? '*' : '+', i % 3 ? 9 : 11);
+        }
+        if (age >= 0.57) {
+          ring(0, 15, 17, time * 0.3, 4);
+          for (let i = -8; i <= 8; i++) {
+            const w = round(9 * (1 - sqrt(abs(i) / 8)));
+            for (let x = -w; x <= w; x++) put(x, 15 + i, abs(x) === w ? '*' : '#', abs(x) === w ? 8 : 10);
+          }
+        }
+      }
+      if (age < 0.47 && fx != null) {
+        const u = age / 0.47;
+        for (let i = 0; i < 100; i++) {
+          const a = (i * tau) / 100 + u,
+            r = (1 - u) * 8 + u * 42;
+          const x = cos(a) * r,
+            y = 14 + sin(a) * r * 0.55;
+          put(x, y, i % 2 ? '*' : '+', i % 5 === 0 ? 9 : 15 + fx);
+          if (i % 7 === 0) line(x, y, x * 0.76, 14 + (y - 14) * 0.76, 'x', 15 + fx);
+        }
+      }
+      g.fillStyle = colors[0];
+      g.fillRect(0, 0, canvas.width, canvas.height);
+      for (let i = 0; i < field.length; i++) rgba[i] = palette[field[i] >> 8];
+      mist.putImageData(image, 0, 0);
+      g.imageSmoothingEnabled = true;
+      g.globalAlpha = 0.17;
+      g.drawImage(haze, 0, 0, canvas.width, canvas.height);
+      g.globalAlpha = 1;
+      g.imageSmoothingEnabled = false;
+      for (let i = 0; i < field.length; i++)
+        if (field[i]) {
+          const n = field[i];
+          g.drawImage(atlas, (n & 255) * 6, (n >> 8) * 9, 6, 9, (i % CW) * 6, floor(i / CW) * 9, 6, 9);
+        }
+    };
+  }
+
+  // Intent decks are open information. Health thresholds change both the moves
+  // and their sequence; the player always sees the next move before committing.
+  const encounters = {
+    undertow: {
+      name: ['渊潮巨触', 'The Undertow'],
+      hp: 66,
+      lead: [
+        '它在暗流里蓄力。巨浪扑来时，开星盾把潮水送回去。',
+        'The current gathers. Cast Ward against a heavy blow to send it back.',
+      ],
+      moves: [
+        [
+          ['strike', 6, 2],
+          ['heavy', 16, 2],
+          ['strike', 7, 2],
+          ['drain', 5, 0],
+        ],
+        [
+          ['drain', 8, 2],
+          ['strike', 9, 0],
+          ['heavy', 19, 2],
+        ],
+      ],
+    },
+    bell: {
+      name: ['沉钟水母', 'The Drowned Bell'],
+      hp: 80,
+      lead: [
+        '第二声钟响会缝合裂痕。用星火打断它，星盾挡住接下来的巨响。',
+        'Ember interrupts the second chime’s healing. Ward the peal that follows.',
+      ],
+      moves: [
+        [
+          ['drain', 6, 1],
+          ['heal', 4, 0],
+          ['heavy', 21, 1],
+          ['strike', 6, 1],
+        ],
+        [
+          ['heal', 6, 0],
+          ['heavy', 22, 2],
+          ['drain', 8, 1],
+        ],
+      ],
+    },
+    demon: {
+      name: ['守渊魔 · 弥烬', 'Emberwarden'],
+      hp: 98,
+      lead: [
+        '它的余火会追上你。霜潮能灭火，趁着霜印还在，唤雷。',
+        'Tide quenches the embers. Cast Storm on the next turn to shatter the frost mark.',
+      ],
+      moves: [
+        [
+          ['burn', 8, 1],
+          ['strike', 8, 2],
+          ['heavy', 21, 1],
+          ['wall', 7, 1],
+        ],
+        [
+          ['burn', 10, 1],
+          ['wall', 9, 2],
+          ['heavy', 23, 1],
+          ['burn', 7, 1],
+        ],
+      ],
+    },
+    oracle: {
+      name: ['万触古神 · 缄海', 'The Hushed Deep'],
+      hp: 113,
+      lead: [
+        '它每眨一次眼就会换一道结界。看清弱点，再出手。',
+        'Its wards change with every blink. Read the new weakness before each spell.',
+      ],
+      moves: [
+        [
+          ['wall', 7, 0],
+          ['wall', 9, 1],
+          ['strike', 9, 2],
+          ['heavy', 22, 0],
+        ],
+        [
+          ['wall', 10, 2],
+          ['drain', 8, 0],
+          ['heavy', 24, 1],
+          ['heal', 7, 0],
+          ['wall', 10, 1],
+        ],
+      ],
+    },
+    eclipse: {
+      name: ['蚀日鲸 · 晦歌', 'Umbra, the Sun Eater'],
+      hp: 146,
+      lead: [
+        '晦歌困在自己的长影里。让它听见你的星火，打散缠身的暗影。',
+        'Umbra is caught in its own reflection. Scatter the shadow and call it home.',
+      ],
+      moves: [
+        [
+          ['wall', 8, 0],
+          ['drain', 7, 2],
+          ['heavy', 21, 1],
+          ['heal', 5, 0],
+        ],
+        [
+          ['burn', 10, 1],
+          ['wall', 11, 2],
+          ['drain', 9, 0],
+          ['heavy', 23, 1],
+        ],
+        [
+          ['heavy', 26, 2],
+          ['wall', 11, 0],
+          ['burn', 9, 1],
+          ['strike', 12, 2],
+        ],
+      ],
+    },
+  };
+  const schools = [
+    ['星火', 'Ember'],
+    ['霜潮', 'Tide'],
+    ['唤雷', 'Storm'],
+    ['星盾', 'Ward'],
+    ['回春', 'Mend'],
+    ['星落', 'Nova'],
+  ];
+  const moves = {
+    strike: ['暗潮', 'Surge'],
+    heavy: ['重击 · 星盾反弹', 'Heavy · Ward reflects'],
+    wall: ['结界 · 弱点破防', 'Barrier · Hit weakness'],
+    drain: ['汲魔 −2 MP', 'Siphon −2 MP'],
+    heal: ['自愈 +9 · 星火打断', 'Heal +9 · Ember breaks'],
+    burn: ['灼烧 · 霜潮灭火', 'Burn · Tide quenches'],
+  };
+  const sigils = ['✦', '≈', 'ϟ', '◇', '+', '★'];
+  const gains = [2, -2, -3, 3, -3, 0];
+  const key = 'magic.v1';
+  function make(tag, cls, text) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined) node.textContent = text;
+    if (tag === 'button') node.type = 'button';
+    return node;
+  }
+  function book() {
+    const data = site.read(key, {}) || {};
+    const wins = {};
+    for (const id of Object.keys(encounters)) {
+      const n = data.wins?.[id];
+      if (Number.isSafeInteger(n) && n > 0) wins[id] = Math.min(n, 9999);
+    }
+    const level = Math.min(6, 1 + Object.values(wins).reduce((a, b) => a + b, 0));
+    return { level, wins };
+  }
+  function start(enemy, level, attempt) {
+    const target = encounters[enemy],
+      max = 50 + 4 * (level - 1) + Math.min(attempt, 4) * 12;
+    return {
+      enemy,
+      target,
+      level,
+      attempt,
+      turn: 0,
+      max,
+      life: max,
+      mp: 6,
+      maxMP: level >= 4 ? 10 : 8,
+      hp: target.hp,
+      stars: (level >= 5 ? 1 : 0) + (attempt > 0 ? 1 : 0),
+      burn: 0,
+      frost: false,
+      rest: 0,
+    };
+  }
+  function phase(b) {
+    const last = b.target.moves.length;
+    return last - clamp(Math.floor(((Math.max(b.hp, 1) - 1) * last) / b.target.hp), 0, last - 1);
+  }
+  function intent(b) {
+    const deck = b.target.moves[phase(b) - 1];
+    return deck[b.turn % deck.length];
+  }
+  function available(b, i) {
+    if (i === 5) return b.level >= 2 && b.stars === 3;
+    if (i === 4 && (b.rest > 0 || b.life === b.max)) return false;
+    return b.mp + gains[i] >= 0;
+  }
+  // Preview and resolution share these formulas so the displayed damage is exact.
+  function forecast(b, i) {
+    const [kind, power, weak] = intent(b);
+    const shield = i === 3,
+      perfect = shield && kind === 'heavy',
+      nova = i === 5;
+    const extra = b.level >= 6 ? 2 : 0;
+    let damage = [
+      6 + extra,
+      10 + extra,
+      15 + extra + (b.frost ? 9 : 0),
+      perfect ? (b.level >= 4 ? 13 : 9) : 0,
+      0,
+      27 + extra,
+    ][i];
+    if (i === weak) damage += 6;
+    else if (kind === 'wall' && !shield && !nova) damage = Math.max(0, damage - 8);
+    const heal = i === 4 ? (b.level >= 3 ? 24 : 19) : nova ? 6 : 0;
+    const fire = b.burn > 0 && i !== 1 && !shield ? 3 : 0;
+    const hit = shield
+      ? 0
+      : (i === 1 ? Math.ceil(power / 2) : i === 4 ? Math.max(0, power - 5) : power) + fire;
+    return { damage, heal, hit, perfect };
+  }
+  function cast(b, i) {
+    const [kind, , weak] = intent(b);
+    const { damage, heal, hit, perfect } = forecast(b, i);
+    const oldPhase = phase(b);
+    b.mp = Math.min(b.maxMP, b.mp + gains[i]);
+    b.life = Math.min(b.max, b.life + heal);
+    b.hp = Math.max(0, b.hp - damage);
+    b.turn++;
+    if (i === 5) b.stars = 0;
+    else if (i === weak || perfect) b.stars = Math.min(3, b.stars + 1);
+    b.rest = i === 4 ? 2 : Math.max(0, b.rest - 1);
+    const shattered = b.frost && i === 2;
+    b.frost = i === 1;
+    const reflected = kind === 'heavy' && perfect;
+    const counter = kind === 'heal' && i === 0;
+    let restored = 0;
+    if (b.hp > 0) {
+      if (kind === 'heal' && !counter) {
+        restored = Math.min(9, b.target.hp - b.hp);
+        b.hp += restored;
+      }
+      if (kind === 'drain' && i !== 3) b.mp = Math.max(0, b.mp - 2);
+      b.burn = i === 1 || i === 3 ? 0 : kind === 'burn' ? 2 : Math.max(0, b.burn - 1);
+      b.life = Math.max(0, b.life - hit);
+    }
+    return { oldPhase, restored, reflected, counter, shattered, damage, hit };
+  }
+
+  function fight({ enemy, win = () => {}, flee = () => {} }) {
+    if (!Object.hasOwn(encounters, enemy)) throw new RangeError('Unknown encounter');
+    const { open, t, motion, chime } = site;
+    const local = (pair) => t(...pair);
+    const record = book();
+    let b = start(enemy, record.level, 0);
+    const name = local(b.target.name);
+    const d = open(name, 'spark', 'star-magic');
+    const root = make('section', 'sm');
+    root.lang = t('zh-CN', 'en');
+    root.dataset.enemy = enemy;
+    root.style.setProperty('--sm-accent', flavors[enemy][4]);
+    d.body.replaceChildren(root);
+    const head = make('div', 'sm-head');
+    const rank = make('span', 'sm-rank');
+    const hp = make('span', 'sm-count');
+    const enemyBar = make('div', 'sm-gauge sm-enemy');
+    enemyBar.append(make('i'));
+    head.append(rank, enemyBar, hp);
+    const canvas = make('canvas', 'sm-stage');
+    canvas.setAttribute('role', 'img');
+    canvas.setAttribute('aria-label', name + t(' · 字符绘像', ' · ASCII portrait'));
+    const paint = theater(canvas, enemy);
+    const message = make('p', 'sm-log');
+    message.setAttribute('role', 'status');
+    const strip = make('div', 'sm-intent');
+    const warning = make('span', 'sm-warning');
+    const weak = make('span', 'sm-weak');
+    strip.append(warning, weak);
+    const info = make('div', 'sm-stats');
+    const player = make('strong', 'sm-player');
+    const life = make('span', 'sm-life');
+    const mana = make('span', 'sm-mana');
+    const stars = make('span', 'sm-stars');
+    info.append(player, life, mana, stars);
+    const group = make('div', 'sm-spells');
+    const footer = make('div', 'sm-bottom');
+    const guide = make('section', 'sm-guide');
+    guide.hidden = true;
+    const retreat = make('button', 'sm-secondary', t('撤离', 'Retreat'));
+    const help = make('button', 'sm-secondary', t('魔法书', 'Spellbook'));
+    help.setAttribute('aria-expanded', 'false');
+    const turn = make('span', 'sm-turn');
+    footer.append(turn, help, retreat);
+    const result = make('div', 'sm-result');
+    result.hidden = true;
+    root.append(head, canvas, strip, info, message, group, result, footer, guide);
+    const spells = [];
+    for (let i = 0; i < schools.length; i++) {
+      const btn = make('button', 'sm-spell');
+      btn.dataset.spell = String(i + 1);
+      btn.setAttribute('aria-keyshortcuts', String(i + 1));
+      btn.style.setProperty('--sm-rune', light[i]);
+      const rune = make('span', 'sm-rune', sigils[i]);
+      rune.setAttribute('aria-hidden', 'true');
+      const title = make('span', 'sm-name', local(schools[i]));
+      const keycap = make('kbd', '', String(i + 1));
+      keycap.setAttribute('aria-hidden', 'true');
+      btn.append(rune, title, keycap, make('small', 'sm-detail'));
+      btn.onclick = () => turnSpell(i);
+      spells.push(btn);
+      group.append(btn);
+    }
+    let finished = false,
+      cleared = false,
+      closed = false,
+      paused = false,
+      timer = 0;
+    let fx = null,
+      since = -1000,
+      clock = 1.35;
+    const canPlay = () => !closed && !paused && site.top() === d && !document.hidden;
+    function draw() {
+      const animate = motion();
+      paint(animate ? clock : 1.35, phase(b), animate ? fx : null, animate ? clock - since : 2, cleared);
+    }
+    function animate() {
+      clearInterval(timer);
+      timer = 0;
+      if (!canPlay()) return;
+      draw();
+      if (motion())
+        timer = setInterval(() => {
+          if (!canPlay()) return;
+          if (!motion()) {
+            clearInterval(timer);
+            timer = 0;
+            draw();
+            return;
+          }
+          clock += 0.075;
+          draw();
+        }, 75);
+    }
+    function present() {
+      const [kind, power, weakness] = intent(b);
+      const step = phase(b);
+      root.dataset.phase = String(step);
+      root.dataset.turn = String(b.turn);
+      rank.textContent = t('第 ' + step + ' 阶', 'Phase ' + step) + ' / ' + b.target.moves.length;
+      hp.textContent = 'HP ' + b.hp + ' / ' + b.target.hp;
+      enemyBar.firstChild.style.width = (100 * b.hp) / b.target.hp + '%';
+      player.textContent = t('信使', 'Quetzal') + ' Lv.' + b.level;
+      life.textContent = 'HP ' + b.life + '/' + b.max;
+      life.classList.toggle('sm-danger', b.life <= power + (b.burn ? 3 : 0));
+      mana.textContent = 'MP ' + b.mp + '/' + b.maxMP;
+      stars.textContent = '★'.repeat(b.stars) + '☆'.repeat(3 - b.stars);
+      stars.setAttribute('aria-label', t('星能 ', 'Starlight ') + b.stars + '/3');
+      turn.textContent = t('回合 ', 'Turn ') + (b.turn + (finished ? 0 : 1));
+      warning.textContent = local(moves[kind]) + '  −' + (power + (b.burn ? 3 : 0)) + ' HP';
+      const w = local(schools[weakness]);
+      weak.textContent = t('弱点 · ', 'Weak · ') + w;
+      weak.style.color = light[weakness];
+      spells.forEach((btn, i) => {
+        const { damage, heal, perfect } = forecast(b, i);
+        const effect =
+          i === 0
+            ? damage + t(' 伤害', ' hit')
+            : i === 1
+              ? damage + t(' · 减伤一半', ' · Half hit')
+              : i === 2
+                ? damage + (b.frost ? t(' · 碎冰', ' · Shatter') : t(' 伤害', ' hit'))
+                : i === 3
+                  ? perfect
+                    ? t('反弹 ', 'Reflect ') + damage
+                    : t('全挡', 'Block')
+                  : i === 4
+                    ? b.rest
+                      ? t('冷却 ', 'Wait ') + b.rest
+                      : '+' + heal + ' HP'
+                    : b.level < 2
+                      ? t('Lv.2 解锁', 'Unlock Lv.2')
+                      : b.stars < 3
+                        ? t('集满三星', 'Need 3 stars')
+                        : damage + ' · +6 HP';
+        const cost = i === 5 ? '' : (gains[i] > 0 ? '+' : '') + gains[i] + ' MP';
+        btn.lastChild.textContent = effect + (cost ? '  ' + cost : '');
+        btn.disabled = !available(b, i);
+        btn.classList.toggle('sm-match', i === weakness || perfect);
+        btn.setAttribute('aria-label', i + 1 + ' · ' + local(schools[i]) + ' · ' + btn.lastChild.textContent);
+      });
+      draw();
+    }
+    function toggleGuide(open = guide.hidden) {
+      guide.hidden = !open;
+      help.setAttribute('aria-expanded', String(open));
+      help.textContent = open ? t('收起', 'Close book') : t('魔法书', 'Spellbook');
+      if (!open) return;
+      const notes = [
+        t(
+          '先看魔物下一招和弱点。选中弱点多打 6 点，并积一颗星。敌人先倒下便不会还手。',
+          'See the next move and weakness above. Hit the weakness for +6 damage and a star. Defeated foes cannot retaliate.',
+        ),
+        t(
+          '星火回魔，打断自愈。霜潮让本回合的来袭伤害减半并灭火，紧接唤雷再加 9 点。',
+          'Ember restores mana and cancels healing. Tide halves the incoming hit and puts out fire. Follow immediately with Storm for +9.',
+        ),
+        t(
+          '星盾抵挡伤害和汲魔。挡住重击，反弹伤害并集星。结界抵消 8 点伤害，弱点与星落可以穿透。',
+          'Ward blocks hits and siphons. Block a heavy blow to reflect it and gain a star. A barrier stops 8 damage unless you use Nova or a weakness.',
+        ),
+        t(
+          '灼烧持续两回合，每次多受 3 点伤害。回春恢复体力，减伤 5 点，再等两回合才能重用。',
+          'Burn adds 3 damage for two turns. Mend restores health and softens a hit by 5. Wait two turns to use it again.',
+        ),
+        t(
+          '每次获胜升一级，最高六级。二级开启星落，消耗三星造成 27 点伤害并恢复 6 点体力。三级强化回春，四级强化星盾，五级起手带星，六级增伤。',
+          'Win to level up, up to Lv.6. Lv.2 unlocks Nova: spend 3 stars for 27 damage and 6 health. Later levels improve Mend, Ward, starting stars and spell power.',
+        ),
+      ];
+      guide.replaceChildren(...notes.map((line) => make('p', '', line)));
+      guide.scrollIntoView({ block: 'nearest' });
+    }
+    function finish(success) {
+      if (finished) return;
+      finished = true;
+      cleared = success;
+      root.dataset.outcome = success ? 'win' : 'loss';
+      group.hidden = strip.hidden = footer.hidden = true;
+      result.hidden = false;
+      toggleGuide(false);
+      if (success) {
+        record.wins[enemy] = (record.wins[enemy] || 0) + 1;
+        site.write(key, { wins: record.wins });
+        const kinds = Object.keys(record.wins).length;
+        const cards = ['magic-1'];
+        if (kinds >= 3) cards.push('magic-2');
+        if (enemy === 'eclipse') cards.push('magic-3');
+        for (const card of cards) if (!window.IslandTrips.has?.(card)) window.IslandTrips.award(card);
+        const done = make('button', 'sm-primary', t('继续旅程 ›', 'Continue ›'));
+        done.dataset.combat = 'continue';
+        done.onclick = d.close;
+        const newLevel =
+          record.level >= 6
+            ? t('魔法已满级', 'Max level')
+            : t('升至 Lv.', 'Reached Lv.') +
+              (record.level + 1) +
+              (record.level === 1 ? t(' · 习得星落', ' · Learned Nova') : '');
+        const final =
+          enemy === 'eclipse'
+            ? t('暗影散开，晦歌听见了回家的潮声。', 'The shadow lifts. Umbra hears the tide calling home.')
+            : t('星光照开了前路。', 'Starlight opens the way.');
+        message.textContent = final;
+        result.replaceChildren(make('strong', '', newLevel), done);
+        done.focus({ preventScroll: true });
+        chime('win');
+      } else {
+        const again = make('button', 'sm-primary', t('再战', 'Retry'));
+        again.dataset.combat = 'retry';
+        again.onclick = () => {
+          b = start(enemy, record.level, b.attempt + 1);
+          finished = false;
+          fx = null;
+          root.dataset.outcome = 'fighting';
+          result.hidden = true;
+          group.hidden = strip.hidden = footer.hidden = false;
+          message.textContent = t(
+            '灯塔送来援光。体力已回满，开局多一颗星。',
+            'The tower sends aid. Health restored, with a bonus star.',
+          );
+          present();
+          spells[0].focus({ preventScroll: true });
+        };
+        const back = make('button', 'sm-secondary', t('撤离', 'Retreat'));
+        back.onclick = d.close;
+        back.dataset.combat = 'flee';
+        message.textContent = t(
+          '灯火散了。重试会得到额外体力和星能。',
+          'The light fades. Retry with more health and a bonus star.',
+        );
+        result.replaceChildren(again, back);
+        again.focus({ preventScroll: true });
+        chime('fail');
+      }
+      present();
+    }
+    function turnSpell(i) {
+      if (!canPlay() || finished || !available(b, i)) return;
+      const hadFocus = spells[i] === document.activeElement;
+      const result = cast(b, i);
+      fx = i;
+      since = clock;
+      if (!b.hp || !b.life) return finish(!b.hp);
+      const details = [];
+      if (result.reflected) details.push(t('反弹！', 'Reflected!'));
+      else if (result.shattered) details.push(t('碎冰！', 'Shattered!'));
+      else if (result.counter) details.push(t('打断自愈！', 'Heal stopped!'));
+      if (result.oldPhase !== phase(b)) details.push(t('魔物变换了姿态。', 'Phase shifted.'));
+      if (result.restored) details.push(t('敌方回春 +', 'Foe healed +') + result.restored);
+      if (b.burn) details.push(t('灼烧 ', 'Burn ') + b.burn);
+      if (b.frost) details.push(t('霜印 · 下轮雷伤 +9', 'Frost · Storm +9 next'));
+      message.textContent =
+        local(schools[i]) +
+        ' · ' +
+        t('造成 ', 'Dealt ') +
+        result.damage +
+        t('，承受 ', ' · Took ') +
+        result.hit +
+        '  ' +
+        details.join(' ');
+      present();
+      if (hadFocus && spells[i].disabled) spells[0].focus({ preventScroll: true });
+      chime([440, 523, 659, 349, 587, 784][i]);
+    }
+    help.onclick = () => toggleGuide();
+    retreat.dataset.combat = 'flee';
+    retreat.onclick = d.close;
+    function keys(e) {
+      if (!canPlay() || e.altKey || e.ctrlKey || e.metaKey || e.repeat || e.isComposing || finished) return;
+      if (/^[1-6]$/.test(e.key)) {
+        e.preventDefault();
+        turnSpell(Number(e.key) - 1);
+      } else if (e.key === '?' || e.key.toLowerCase() === 'h') {
+        e.preventDefault();
+        toggleGuide();
+      } else if (e.key.startsWith('Arrow')) {
+        const where = spells.indexOf(document.activeElement);
+        if (where < 0) return;
+        const shift = e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 1;
+        e.preventDefault();
+        for (let j = 1; j <= spells.length; j++) {
+          const next = spells[(where + shift * j + spells.length) % spells.length];
+          if (!next.disabled) {
+            next.focus();
+            break;
+          }
+        }
+      }
+    }
+    document.addEventListener('keydown', keys);
+    d.pause = (value) => {
+      paused = value;
+      animate();
+    };
+    d.resume = () => {
+      paused = false;
+      animate();
+    };
+    d.destroy = () => {
+      if (closed) return;
+      closed = true;
+      clearInterval(timer);
+      document.removeEventListener('keydown', keys);
+      // site.open removes the dialog and restores the caller after destroy().
+      queueMicrotask(() => {
+        if (cleared) win();
+        else flee();
+      });
+    };
+    message.textContent = local(b.target.lead);
+    root.dataset.outcome = 'fighting';
+    present();
+    animate();
+    spells[0].focus({ preventScroll: true });
+    return d;
+  }
+  // The bestiary is a view of the combat ledger. No separate unlock path or save key.
+  function grimoire({ d, t, motion, go, has }) {
+    const entries = Object.keys(encounters);
+    let state = book(),
+      monster = Math.max(
+        0,
+        entries.findIndex((id) => state.wins[id]),
+      ),
+      spell = 0;
+    let spells = false,
+      stage = 1,
+      paused = false,
+      closed = false,
+      timer = 0,
+      clock = 1.5,
+      fx = null,
+      castAt = -2,
+      paint;
+    const read = (pair) => t(...pair);
+    const index = () => (spells ? spell : monster);
+    const root = make('section', 'sm-library');
+    root.lang = t('zh-CN', 'en');
+    const nav = make('div', 'smg-nav');
+    const counters = make('strong', 'smg-count');
+    const pages = [t('魔物图鉴', 'Bestiary'), t('法术手记', 'Spell notes')].map((name, i) => {
+      const b = make('button', 'smg-tab', name);
+      b.dataset.grimoire = i ? 'spells' : 'bestiary';
+      b.onclick = () => {
+        spells = !!i;
+        refresh();
+      };
+      nav.append(b);
+      return b;
+    });
+    nav.append(counters);
+    const page = make('div', 'smg-page'),
+      list = make('div', 'smg-list'),
+      leaf = make('article', 'smg-leaf');
+    list.setAttribute('role', 'group');
+    const art = make('canvas', 'smg-art');
+    art.setAttribute('role', 'img');
+    const caption = make('div', 'smg-caption'),
+      head = make('h3', 'smg-heading'),
+      meta = make('span', 'smg-meta');
+    const note = make('p', 'smg-note'),
+      foot = make('div', 'smg-foot');
+    caption.setAttribute('aria-live', 'polite');
+    caption.append(head, meta, note);
+    leaf.append(art, caption, foot);
+    page.append(list, leaf);
+    root.append(nav, page);
+    d.body.replaceChildren(root);
+    const active = () => !closed && !paused && !document.hidden && site.top() === d;
+    function animate() {
+      clearInterval(timer);
+      timer = 0;
+      if (!active()) return;
+      paint(clock, stage, fx, clock - castAt, false);
+      if (motion())
+        timer = setInterval(() => {
+          if (!active()) return;
+          if (!motion()) {
+            clearInterval(timer);
+            timer = 0;
+            return;
+          }
+          clock += 0.09;
+          paint(clock, stage, fx, clock - castAt, false);
+        }, 90);
+    }
+    function control(key, label, fn, primary = false) {
+      const b = make('button', primary ? 'sm-primary' : 'sm-secondary', label);
+      b.dataset.grimoire = key;
+      b.onclick = fn;
+      foot.append(b);
+      return b;
+    }
+    function spellPage() {
+      const upgraded = state.level === 6 ? 2 : 0;
+      const damage = [
+        6 + upgraded,
+        10 + upgraded,
+        15 + upgraded,
+        state.level >= 4 ? 13 : 9,
+        state.level >= 3 ? 24 : 19,
+        27 + upgraded,
+      ][spell];
+      const locked = spell === 5 && state.level < 2;
+      const cost = spell === 5 ? t('三星', '3 stars') : (gains[spell] > 0 ? '+' : '') + gains[spell] + ' MP';
+      const notes = [
+        t(
+          '火花能打断自愈。魔力耗尽时，先让一点星火落在敌人身上。',
+          'A spark stops a healing chant. Cast it when you need to replenish mana.',
+        ),
+        t(
+          '冰潮扑灭灼烧，抵消一半来袭伤害。留下一枚霜印，下一回合用唤雷击碎它。',
+          'Quench burns, halve the incoming hit and leave a frost mark for Storm on the next turn.',
+        ),
+        t(
+          '紧接霜潮施放，碎冰会额外造成 9 点伤害。先留足两招所需的 5 点魔力。',
+          'Follow Tide immediately to shatter the frost mark for 9 extra damage. Keep 5 MP for the pair.',
+        ),
+        t(
+          '挡下这一回合的伤害和汲魔，还能熄灭余火。若对方正要重击，反弹伤害并获得一颗星。',
+          'Block damage and mana drain. Clear burns. Against a heavy blow, reflect damage and earn a star.',
+        ),
+        t(
+          '恢复体力并抵挡 5 点来袭伤害。施放后须等两回合，体力全满时无法使用。',
+          'Heal and soften the incoming hit by 5. Wait two turns between casts. Unavailable at full health.',
+        ),
+        t(
+          '击中弱点或反弹重击各得一星。三星齐聚，便能穿透结界，另恢复 6 点体力。',
+          'Earn a star by hitting a weakness or reflecting a heavy blow. Spend three to pierce a barrier and restore 6 HP.',
+        ),
+      ];
+      head.textContent = read(schools[spell]);
+      meta.textContent =
+        cost +
+        ' · ' +
+        (spell === 4 ? t('恢复 ', 'Heal ') : spell === 3 ? t('反弹 ', 'Reflect ') : t('伤害 ', 'Damage ')) +
+        damage;
+      note.textContent = notes[spell];
+      paint = theater(art, ['demon', 'undertow', 'eclipse', 'undertow', 'undertow', 'bell'][spell], spell);
+      if (locked) {
+        foot.append(make('span', 'smg-hint', t('首胜后解锁星落。', 'Win your first duel to unlock Nova.')));
+        control('travel', t('去鲸歌夜海', 'Whalesong Sound'), () => go('ascii'), true);
+      } else {
+        foot.append(make('span', 'smg-hint', t('试咏不消耗魔力。', 'Practice costs no mana.')));
+        const preview = control(
+          'preview',
+          t('试咏', 'Practice'),
+          () => {
+            castAt = clock;
+            fx = spell;
+            site.chime([440, 523, 659, 349, 587, 784][spell]);
+            paint(clock, stage, spell, motion() ? 0 : 0.2, false);
+            preview.textContent = t('再咏一次', 'Cast again');
+          },
+          true,
+        );
+      }
+    }
+    function monsterPage() {
+      const id = entries[monster],
+        target = encounters[id],
+        count = state.wins[id] || 0;
+      if (!count) {
+        head.textContent = t('雾中的书页', 'A page in the mist');
+        const location = monster < 2 ? 'ascii' : monster < 4 ? 'valley' : 'eclipse';
+        const route =
+          location === 'ascii' || !has('ascii-5')
+            ? 'ascii'
+            : location === 'valley' || !has('valley-4')
+              ? 'valley'
+              : 'eclipse';
+        const names = {
+          ascii: t('鲸歌夜海', 'Whalesong Sound'),
+          valley: t('夜谷', 'Night Vale'),
+          eclipse: t('日蚀台', 'Eclipse Dais'),
+        };
+        meta.textContent = names[location] + ' · ? ? ?';
+        note.textContent = t(
+          '纸上只有一圈微光。等你在旅途中战胜这道影子，它的名字和模样才会浮现。',
+          'Only a ring of light remains. Defeat this shadow on your journey to reveal its name and likeness.',
+        );
+        paint = theater(art, 'oracle', -1);
+        control('travel', t('前往', 'Visit ') + names[route] + ' ›', () => go(route), true);
+        return;
+      }
+      head.textContent = read(target.name);
+      meta.textContent =
+        'HP ' + target.hp + ' · ' + t('胜利 ' + count + ' 次', count + (count === 1 ? ' win' : ' wins'));
+      note.textContent = read(target.lead);
+      paint = theater(art, id);
+      const switchLabel = () => t('形态 ', 'Phase ') + stage + ' / ' + target.moves.length;
+      const cycle = control('phase', switchLabel(), () => {
+        stage = (stage % target.moves.length) + 1;
+        cycle.textContent = switchLabel();
+        paint(clock, stage, null, 2, false);
+      });
+      control(
+        'rematch',
+        t('重新挑战', 'Rematch'),
+        () => {
+          if (!active() || !book().wins[id]) return;
+          fight({ enemy: id });
+        },
+        true,
+      );
+    }
+    function select(i) {
+      if (spells) spell = i;
+      else monster = i;
+      for (const [j, button] of Array.from(list.children).entries())
+        button.setAttribute('aria-pressed', String(i === j));
+      stage = 1;
+      fx = null;
+      castAt = -2;
+      foot.replaceChildren();
+      if (spells) spellPage();
+      else monsterPage();
+      art.setAttribute('aria-label', head.textContent);
+      animate();
+    }
+    function refresh() {
+      const restore = foot.contains(document.activeElement) ? document.activeElement.dataset.grimoire : '';
+      state = book();
+      const discovered = Object.keys(state.wins).length;
+      counters.textContent = 'Lv.' + state.level + '  ·  ' + t('已记载 ', 'Found ') + discovered + '/5';
+      pages.forEach((b, i) => b.setAttribute('aria-pressed', String(!!i === spells)));
+      list.setAttribute('aria-label', pages[Number(spells)].textContent);
+      list.replaceChildren();
+      const total = spells ? schools.length : entries.length;
+      for (let i = 0; i < total; i++) {
+        const id = entries[i];
+        const known = spells ? i < 5 || state.level >= 2 : !!state.wins[id];
+        const title = spells ? read(schools[i]) : known ? read(encounters[id].name) : '???';
+        const tag = spells ? sigils[i] : String(i + 1).padStart(2, '0');
+        const btn = make('button', 'smg-index');
+        btn.dataset.folio = String(i);
+        btn.setAttribute('aria-label', tag + ' · ' + title + (known ? '' : t(' · 封印', ' · Sealed')));
+        btn.style.setProperty('--smg-ink', known ? (spells ? light[i] : flavors[id][4]) : '#95a0c8');
+        btn.append(make('b', '', tag), make('span', '', title));
+        btn.onclick = () => select(i);
+        btn.onkeydown = (event) => {
+          const next = {
+            ArrowLeft: i - 1,
+            ArrowUp: i - 1,
+            ArrowRight: i + 1,
+            ArrowDown: i + 1,
+            Home: 0,
+            End: total - 1,
+          }[event.key];
+          if (next === undefined) return;
+          event.preventDefault();
+          const target = (next + total) % total;
+          select(target);
+          list.children[target].focus();
+        };
+        list.append(btn);
+      }
+      select(index());
+      if (restore) foot.querySelector('[data-grimoire="' + restore + '"]')?.focus({ preventScroll: true });
+    }
+    d.pause = (value) => {
+      paused = value;
+      animate();
+    };
+    d.resume = () => {
+      paused = false;
+      refresh();
+    };
+    d.destroy = () => {
+      closed = true;
+      clearInterval(timer);
+    };
+    refresh();
+  }
+  if (window.IslandTrips?.register) window.IslandTrips.register('magic', grimoire);
+
+  window.StarMagic = Object.freeze({ fight });
+})();
+;
+/* game/stars.js */
+// Starfall Peak. A compressed orrery with an independent, offline software renderer.
+// Diameter (km) and orbital period (Earth days), rounded as in NASA's Planetary Fact Sheet.
+// https://nssdc.gsfc.nasa.gov/planetary/factsheet/
+(() => {
+  'use strict';
+  const TAU = Math.PI * 2;
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  function random(seed) {
+    return () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+  }
+  function el(tag, cls, ...content) {
+    const node = document.createElement(tag);
+    node.className = cls;
+    node.append(...content);
+    return node;
+  }
+  function button(label, key, onClick, title = '', cls = '') {
+    const node = el('button', 'qs-btn ' + cls, label);
+    node.type = 'button';
+    node.dataset.cosmos = key;
+    if (title) {
+      node.title = title;
+      node.setAttribute('aria-label', title);
+    }
+    node.addEventListener('click', onClick);
+    return node;
+  }
+  function canvas(width, height, cls = '') {
+    const c = el('canvas', cls);
+    c.width = width;
+    c.height = height;
+    c.setAttribute('aria-hidden', 'true');
+    return c;
+  }
+  function glow(g, x, y, radius, colors) {
+    const gradient = g.createRadialGradient(x, y, 0, x, y, radius);
+    colors.forEach((color, i) => gradient.addColorStop(i / (colors.length - 1), color));
+    g.fillStyle = gradient;
+    g.fillRect(x - radius, y - radius, 2 * radius, 2 * radius);
+  }
+  function spark(g, x, y, r, color) {
+    g.fillStyle = color;
+    g.fillRect(x - r, y, r * 2 + 1, 1);
+    g.fillRect(x, y - r, 1, r * 2 + 1);
+    g.fillStyle = '#fff';
+    g.fillRect(x, y, 1, 1);
+  }
+
+  // Layered value noise gives both the cloud banks and each globe a repeatable surface.
+  function noise(seed) {
+    const rng = random(seed);
+    const grid = Float32Array.from({ length: 128 * 128 }, rng);
+    return (u, v) => {
+      const x = Math.floor(u),
+        y = Math.floor(v);
+      let dx = u - x,
+        dy = v - y;
+      dx *= dx * (3 - 2 * dx);
+      dy *= dy * (3 - 2 * dy);
+      const a = (y & 127) << 7,
+        b = ((y + 1) & 127) << 7,
+        i = x & 127,
+        j = (x + 1) & 127;
+      return (
+        ((1 - dx) * grid[a + i] + dx * grid[a + j]) * (1 - dy) +
+        ((1 - dx) * grid[b + i] + dx * grid[b + j]) * dy
+      );
+    };
+  }
+  function nebula(image, variant) {
+    const g = image.getContext('2d');
+    const w = image.width,
+      h = image.height;
+    const n = noise(377 + variant * 101),
+      rng = random(719 + variant);
+    const small = canvas(256, 144),
+      brush = small.getContext('2d');
+    const pixels = brush.createImageData(256, 144);
+    for (let y = 0; y < 144; y++)
+      for (let x = 0; x < 256; x++) {
+        const u = x / 42,
+          v = y / 42;
+        const haze =
+          0.53 * n(u, v) + 0.27 * n(u * 2, v * 2) + 0.12 * n(u * 6, v * 6) + 0.08 * n(u * 11, v * 11);
+        const d = (y - 99 + x * 0.26 + 29 * (n(u, v) - 0.5)) / 33;
+        const bank = Math.exp(-d * d) * Math.max(0, haze - 0.27) * 1.7;
+        const blue = Math.cos(0.7 * u + variant * 3) * 0.45 + 0.55;
+        const j = (y * 256 + x) * 4;
+        pixels.data[j] = 5 + bank * (12 + 65 * blue) + 7 * haze;
+        pixels.data[j + 1] = 10 + bank * (66 - 42 * blue) + 13 * haze;
+        pixels.data[j + 2] = 31 + bank * 106 + 24 * haze;
+        pixels.data[j + 3] = 255;
+      }
+    brush.putImageData(pixels, 0, 0);
+    g.drawImage(small, 0, 0, w, h);
+    for (let i = 0; i < (w * h) / 225; i++) {
+      const x = Math.floor(rng() * w),
+        y = Math.floor(rng() * h),
+        bright = rng();
+      const tint = ['#87cdff', '#bba6f4', '#fff2ce', '#edf8ff'][i % 4];
+      if (bright > 0.989) {
+        glow(g, x, y, 14, [tint + 'aa', tint + '14', tint + '00']);
+        spark(g, x, y, 2 + (i % 3), tint);
+      } else {
+        g.globalAlpha = bright * 0.8 + 0.18;
+        g.fillStyle = tint;
+        const side = bright > 0.94 ? 2 : 1;
+        g.fillRect(x, y, side, side);
+        g.globalAlpha = 1;
+      }
+    }
+  }
+  function disposeScene(scene) {
+    if (!scene) return;
+    const items = new Set();
+    scene.traverse((node) => {
+      if (node.geometry) items.add(node.geometry);
+      for (const mat of Array.isArray(node.material) ? node.material : [node.material]) {
+        if (!mat) continue;
+        items.add(mat);
+        for (const value of Object.values(mat)) if (value?.isTexture) items.add(value);
+      }
+    });
+    for (const item of items) item.dispose();
+  }
+
+  // Both venues share one visible drawing surface at a time. No fetches or worker dependency.
+  function mount({ d, motion, t }, label) {
+    const root = el('div', 'qs-base');
+    const stars = canvas(960, 540, 'qs-stars');
+    const view = canvas(960, 540, 'qs-space');
+    const screen = el('div', 'qs-screen', stars, view);
+    screen.tabIndex = 0;
+    screen.setAttribute('aria-label', label);
+    screen.setAttribute('role', 'group');
+    screen.dataset.cursor = 'inspect';
+    root.append(screen);
+    d.body.replaceChildren(root);
+    const controller = new AbortController();
+    const { signal } = controller;
+    const on = (node, type, fn, options = {}) => node.addEventListener(type, fn, { ...options, signal });
+    const api = {
+      root,
+      screen,
+      stars,
+      view,
+      on,
+      label,
+      t,
+      motion,
+      alive: true,
+      width: 960,
+      height: 540,
+      pause: false,
+    };
+    let torn = false,
+      frame = 0,
+      last = 0,
+      variant = -1,
+      resize;
+    const T = window.THREE;
+    let renderer;
+    if (T) {
+      try {
+        const context =
+          view.getContext('webgl2', {
+            alpha: true,
+            antialias: false,
+            powerPreference: 'high-performance',
+          }) || view.getContext('webgl', { alpha: true, antialias: false });
+        if (context) renderer = new T.WebGLRenderer({ canvas: view, context, alpha: true, antialias: false });
+      } catch {
+        /* Software drawing remains fully interactive. */
+      }
+    }
+    function software() {
+      if (renderer || !api.view.getContext('2d')) {
+        const replacement = canvas(api.width, api.height, 'qs-space');
+        api.view.replaceWith(replacement);
+        api.view = replacement;
+      }
+      api.gl = null;
+      api.g = api.view.getContext('2d');
+      api.root.dataset.renderer = 'canvas';
+    }
+    if (renderer) {
+      api.gl = renderer;
+      api.T = T;
+      root.dataset.renderer = 'three';
+      renderer.setClearColor(0x000000, 0);
+      on(view, 'webglcontextlost', (e) => {
+        if (torn) return;
+        e.preventDefault();
+        software();
+        api.refresh();
+      });
+    } else software();
+    api.backdrop = (n) => {
+      if (n === variant) return;
+      variant = n;
+      nebula(stars, n);
+    };
+    function tick(now) {
+      frame = 0;
+      if (torn || api.pause || document.hidden) return;
+      const dt = last ? clamp((now - last) * 0.001, 0, 0.08) : 0;
+      last = now;
+      if (api.draw(dt)) api.refresh();
+      else last = 0;
+    }
+    api.refresh = () => {
+      if (!frame && !torn && !api.pause && !document.hidden) frame = requestAnimationFrame(tick);
+    };
+    api.start = (draw) => {
+      api.draw = draw;
+      resize = new ResizeObserver(([entry]) => {
+        const { width, height } = entry.contentRect;
+        if (width < 1 || height < 1) return;
+        api.cssWidth = width;
+        const factor = Math.min(window.devicePixelRatio || 1, 1.5, 1440 / width, 820 / height);
+        api.width = Math.round(width * factor);
+        api.height = Math.round(height * factor);
+        if (api.gl) api.gl.setSize(api.width, api.height, false);
+        else {
+          api.view.width = api.width;
+          api.view.height = api.height;
+        }
+        api.refresh();
+      });
+      resize.observe(screen);
+      api.refresh();
+    };
+    d.pause = (paused) => {
+      api.pause = paused;
+      if (paused) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+        last = 0;
+        api.cancel?.();
+      } else api.refresh();
+    };
+    d.resume = () => d.pause(false);
+    on(document, 'visibilitychange', () => {
+      last = 0;
+      if (!document.hidden) api.refresh();
+    });
+    on(matchMedia('(prefers-reduced-motion: reduce)'), 'change', () => {
+      if (!motion()) api.reduce?.();
+      api.refresh();
+    });
+    d.destroy = () => {
+      if (torn) return;
+      torn = true;
+      controller.abort();
+      resize?.disconnect();
+      cancelAnimationFrame(frame);
+      api.cleanup?.();
+      disposeScene(api.scene);
+      if (renderer) {
+        renderer.dispose();
+        renderer.forceContextLoss();
+      }
+      maps.clear();
+      surfaces.length = 0;
+      textures.length = 0;
+      api.alive = false;
+    };
+    return api;
+  }
+
+  const bodies = [
+    ['太阳', 'Sun', 0, 0, 0, 1.45, 0, '#ffb138'],
+    [
+      '水星',
+      'Mercury',
+      4879,
+      88,
+      2.65,
+      0.34,
+      2.99,
+      '#bca590',
+      '从一次日出等到下一次，水星已绕太阳走了约两圈。',
+      'One sunrise to the next takes about two Mercury years.',
+    ],
+    [
+      '金星',
+      'Venus',
+      12104,
+      224.7,
+      4.05,
+      0.54,
+      0.56,
+      '#fab25e',
+      '厚厚的云层下，地表比水星更热。',
+      'Beneath its clouds, Venus is hotter than Mercury.',
+    ],
+    [
+      '地球',
+      'Earth',
+      12756,
+      365.2,
+      5.55,
+      0.61,
+      4.24,
+      '#48bde8',
+      '蓝色海洋上方，白云绕着大陆流转。',
+      'White clouds drift above continents and blue oceans.',
+    ],
+    [
+      '火星',
+      'Mars',
+      6792,
+      687,
+      7.1,
+      0.46,
+      1.16,
+      '#f86e43',
+      '两颗小卫星陪着红色行星绕日而行。',
+      'Two small moons accompany the red planet.',
+    ],
+    [
+      '木星',
+      'Jupiter',
+      142984,
+      4331,
+      9.5,
+      1.32,
+      5.8,
+      '#e8a569',
+      '浅色云带间，找找那团椭圆的红色风暴。',
+      'Look for an oval red storm between the cloud bands.',
+    ],
+    [
+      '土星',
+      'Saturn',
+      120536,
+      10747,
+      12.05,
+      1.03,
+      2.48,
+      '#ffe0a3',
+      '转动视角，看一层层光环从球面前后穿过。',
+      'Tilt your view to see the layers of rings cross the globe.',
+    ],
+    [
+      '天王星',
+      'Uranus',
+      51118,
+      30589,
+      14.6,
+      0.8,
+      0.13,
+      '#80e4ef',
+      '自转轴倾斜近 98°，像躺着绕太阳滚动。',
+      'With a tilt near 98°, it orbits the Sun almost on its side.',
+    ],
+    [
+      '海王星',
+      'Neptune',
+      49528,
+      59800,
+      17,
+      0.77,
+      3.54,
+      '#558bff',
+      '这里的一年，要等上地球的约 164 年。',
+      'A year here lasts about 164 Earth years.',
+    ],
+  ];
+  const palettes = [
+    ['#cc4220', '#f27020', '#ffae29', '#ffe663', '#fffee0'],
+    ['#584d50', '#826f68', '#a98f81', '#d4bb9d', '#f1dbb6'],
+    ['#a24322', '#cf652a', '#eca03f', '#ffc469', '#ffe89b'],
+    ['#0c3879', '#1056b0', '#0878cd', '#18accc', '#47d1db'],
+    ['#7f2922', '#a8442b', '#cc5933', '#ed864b', '#ffc27f'],
+    ['#89382e', '#bc6547', '#dc996e', '#ffc794', '#ffedc9'],
+    ['#ae7148', '#ce9263', '#e8b679', '#ffda95', '#fff6bd'],
+    ['#2f97a7', '#4abac6', '#70d4df', '#9ce9e5', '#c8fff8'],
+    ['#12248e', '#1738c4', '#2757e3', '#4082ef', '#83bcff'],
+  ];
+  const textures = [];
+  // Hand-drawn, deliberately simplified coastlines, expressed in longitude / latitude.
+  function continents() {
+    const g = canvas(256, 128).getContext('2d');
+    const land = [
+      '-168,67 -153,71 -139,69 -126,72 -105,70 -97,75 -80,74 -82,65 -95,61 -94,52 -80,55 -78,63 -62,55 -57,49 -70,45 -76,37 -81,32 -80,25 -86,30 -96,28 -98,22 -91,18 -87,21 -85,15 -79,9 -81,7 -86,10 -95,16 -106,20 -117,31 -122,38 -124,48 -130,55 -141,60 -153,58 -156,63 -165,62',
+      '-81,9 -72,12 -64,10 -54,6 -49,0 -35,-6 -39,-17 -46,-24 -52,-29 -58,-36 -65,-47 -65,-55 -73,-51 -74,-36 -71,-20 -79,-7 -81,-3 -76,3',
+      '-73,78 -56,83 -23,82 -18,75 -25,67 -44,60 -52,66 -59,76',
+      '-17,15 -17,26 -9,34 1,37 12,36 14,32 22,31 32,32 39,20 44,11 51,12 49,6 42,-2 40,-11 34,-20 34,-26 27,-33 18,-35 13,-26 12,-16 14,-7 9,0 9,5 -2,5 -10,4',
+      '-9,36 -10,44 0,44 -4,49 10,54 19,55 28,61 22,65 18,60 11,56 5,59 12,67 29,72 45,68 60,73 69,68 83,74 107,77 123,72 146,73 165,70 179,67 179,60 164,62 161,52 155,50 159,60 145,57 140,48 134,43 129,35 125,39 122,33 122,24 109,20 109,11 104,8 100,14 103,2 98,5 98,15 93,21 87,22 83,17 78,8 73,17 69,23 61,25 55,27 48,30 57,22 44,12 39,19 34,31 36,36 26,37 23,34 17,41 13,46 16,40 12,42 8,44 2,42',
+      '113,-22 122,-16 130,-13 137,-15 142,-10 146,-18 153,-24 153,-31 145,-38 138,-35 131,-31 117,-35 114,-30',
+      '130,-1 141,-2 152,-6 149,-10 143,-8 136,-7',
+      '95,6 106,-4 106,-8 100,-4',
+      '109,1 116,7 119,-5 111,-4',
+      '105,-6 115,-7 120,-9 108,-8',
+      '130,32 137,37 142,43 144,40 138,34 133,31',
+      '-7,50 -5,59 0,55 1,51',
+      '-10,51 -10,55 -6,55 -6,52',
+      '44,-16 50,-12 48,-24 45,-25',
+      '166,-46 174,-40 177,-35 175,-42',
+    ];
+    for (const part of land) {
+      g.beginPath();
+      for (const point of part.split(' ')) {
+        const [lon, lat] = point.split(',').map(Number);
+        g.lineTo(((lon + 180) * 256) / 360, ((90 - lat) * 128) / 180);
+      }
+      g.closePath();
+      g.fill();
+    }
+    return g.getImageData(0, 0, 256, 128).data;
+  }
+  const initialAngle = (id) => (id === 3 ? -1.83 : id === 5 ? -3.02 : 0);
+  function surface(id) {
+    if (textures[id]) return textures[id];
+    const c = canvas(256, 128),
+      g = c.getContext('2d'),
+      n = noise(107 + id * 7),
+      rng = random(331 + id);
+    const colors = palettes[id],
+      image = g.createImageData(256, 128);
+    const coast = id === 3 ? continents() : null;
+    const colorCache = {};
+    for (let y = 0; y < 128; y++)
+      for (let x = 0; x < 256; x++) {
+        const u = x / 22,
+          v = y / 22;
+        const grain =
+          0.54 * n(u, v) + 0.26 * n(2 * u, 2 * v) + 0.13 * n(4 * u, 4 * v) + 0.07 * n(8 * u, 8 * v);
+        const wav = v * 7 + grain * 2 + Math.sin(u * 2) * 0.29;
+        let shade = grain;
+        if (id === 0) shade = 0.45 * grain + 0.35 * n(u * 5, v * 5) + 0.2 * rng() + 0.12;
+        if (id === 2 || id >= 5)
+          shade =
+            0.24 +
+            0.33 * grain +
+            0.13 * Math.sin(wav) +
+            0.11 * Math.cos(wav * 0.51) +
+            0.13 * n(u * 0.25, wav);
+        if (id === 7) shade = 0.35 + 0.45 * grain + 0.04 * Math.cos(wav);
+        let color = colors[clamp(Math.floor(shade * 5), 0, 4)];
+        if (id === 3) {
+          const land = coast[(y * 256 + x) * 4 + 3] / 255;
+          if (land > 0.45) {
+            const dry = y > 40 && y < 57 && x > 114 && x < 167;
+            color = dry
+              ? grain > 0.55
+                ? '#d4ab5d'
+                : '#ffe28f'
+              : grain > 0.62
+                ? '#90bb57'
+                : grain > 0.43
+                  ? '#53ad5b'
+                  : '#268d66';
+          } else if (land > 0.025) color = '#4ce7ee';
+          const cloud =
+            0.5 * n(u * 4, v * 6 + Math.sin(u * 3) + 2 * grain) +
+            0.35 * n(u * 1.7, v * 4 + grain) +
+            0.15 * n(u * 9, v * 12);
+          if (cloud > 0.704 || y < 4 + grain * 10 || y > 117 - grain * 6) color = '#f1ffff';
+          else if (cloud > 0.674) color = '#bce5ff';
+        }
+        if (id === 4 && (y < grain * 12 || y > 126 - grain * 9)) color = '#ffe2bb';
+        const rgb = (colorCache[color] ??= [1, 3, 5].map((a) => parseInt(color.slice(a, a + 2), 16)));
+        const offset = (y * 256 + x) * 4;
+        image.data[offset] = rgb[0];
+        image.data[offset + 1] = rgb[1];
+        image.data[offset + 2] = rgb[2];
+        image.data[offset + 3] = 255;
+      }
+    g.putImageData(image, 0, 0);
+    if (id === 1 || id === 4)
+      for (let j = 0; j < 95; j++) {
+        const x = rng() * 256,
+          y = rng() * 128,
+          r = rng() ** 3 * 6 + 1;
+        g.fillStyle = '#ffeabe55';
+        g.beginPath();
+        g.arc(x, y + 1, r, 0, TAU);
+        g.fill();
+        g.fillStyle = '#462e296e';
+        g.beginPath();
+        g.arc(x, y, r, 0, TAU);
+        g.fill();
+      }
+    if (id === 5)
+      for (const [r, col] of [
+        [16, '#f6cb97'],
+        [13, '#c65f3c'],
+        [9, '#a03c31'],
+        [6, '#f18756'],
+      ]) {
+        g.beginPath();
+        g.ellipse(182, 78, r, r * 0.52, -0.1, 0, TAU);
+        g.fillStyle = col;
+        g.fill();
+      }
+    textures[id] = c;
+    return c;
+  }
+
+  // Canvas uses an orthographic sphere projection of the very same equirectangular textures.
+  const maps = new Map();
+  const surfaces = [];
+  function sphere(g, id, x, y, r, angle = 0, side = -1) {
+    const d = clamp(Math.ceil(r * 2), 8, 256);
+    const key = d + ',' + side + ',' + (id === 0);
+    let map = maps.get(key);
+    if (!map) {
+      const pixels = canvas(d, d),
+        brush = pixels.getContext('2d'),
+        out = brush.createImageData(d, d);
+      const uv = new Int32Array(d * d),
+        lit = new Float32Array(d * d);
+      for (let j = 0; j < d; j++)
+        for (let i = 0; i < d; i++) {
+          const a = ((i + 0.5) * 2) / d - 1,
+            b = 1 - ((j + 0.5) * 2) / d;
+          if (a * a + b * b > 1) continue;
+          const z = Math.sqrt(1 - a * a - b * b),
+            p = j * d + i;
+          uv[p] =
+            Math.min(127, Math.floor((0.5 - Math.asin(b) / Math.PI) * 128)) * 256 +
+            (Math.floor((0.25 + Math.atan2(a, z) / TAU) * 256) & 255);
+          out.data[4 * p + 3] = 255;
+          lit[p] = id === 0 ? 1 : 0.24 + Math.max(0, side * a * 0.83 + b * 0.25 + z * 0.58) * 0.94;
+        }
+      map = { pixels, brush, out, uv, lit };
+      if (maps.size >= 22) maps.delete(maps.keys().next().value);
+      maps.set(key, map);
+    }
+    const { pixels, brush, out, uv, lit } = map;
+    const tex = (surfaces[id] ??= surface(id).getContext('2d').getImageData(0, 0, 256, 128).data);
+    const shift = Math.floor((-angle / TAU) * 256);
+    for (let j = 0; j < uv.length; j++) {
+      if (!lit[j]) continue;
+      const source = ((uv[j] & ~255) + ((uv[j] + shift) & 255)) * 4,
+        at = j * 4;
+      out.data[at] = tex[source] * lit[j];
+      out.data[at + 1] = tex[source + 1] * lit[j];
+      out.data[at + 2] = tex[source + 2] * lit[j];
+    }
+    brush.putImageData(out, 0, 0);
+    g.imageSmoothingEnabled = false;
+    g.drawImage(pixels, x - r, y - r, 2 * r, 2 * r);
+  }
+
+  function globe(T, id) {
+    const map = new T.CanvasTexture(surface(id));
+    map.colorSpace = T.SRGBColorSpace;
+    map.wrapS = T.RepeatWrapping;
+    map.magFilter = T.NearestFilter;
+    const material =
+      id === 0
+        ? new T.MeshBasicMaterial({ map })
+        : new T.MeshPhongMaterial({ map, shininess: id === 3 ? 27 : 3, specular: 0x242436 });
+    return new T.Mesh(new T.SphereGeometry(1, 64, 40), material);
+  }
+  const ringBands = [
+    [1.27, 1.46, 0xb08d73, 0.8],
+    [1.48, 1.76, 0xffd899, 0.92],
+    [1.81, 1.86, 0xffefd0, 0.9],
+    [1.9, 2.05, 0xd6a270, 0.75],
+    [2.1, 2.12, 0xffeaaf, 0.88],
+  ];
+  function rings(T, group) {
+    for (const [inner, outer, color, opacity] of ringBands) {
+      const band = new T.Mesh(
+        new T.RingGeometry(inner, outer, 128),
+        new T.MeshBasicMaterial({
+          color,
+          opacity,
+          transparent: true,
+          side: T.DoubleSide,
+          depthWrite: false,
+        }),
+      );
+      band.rotation.x = Math.PI / 2;
+      group.add(band);
+    }
+  }
+  function flatRings(g, x, y, r, tilt, front, ratio = 0.32) {
+    if (ratio < 0) front = !front;
+    ratio = Math.max(0.012, Math.abs(ratio));
+    g.save();
+    g.translate(x, y);
+    g.rotate(tilt);
+    for (const [inner, outer, color, opacity] of ringBands) {
+      const rad = (inner + outer) * 0.5 * r;
+      g.beginPath();
+      g.ellipse(0, 0, rad, rad * ratio, 0, front ? 0 : Math.PI, front ? Math.PI : TAU);
+      g.lineWidth = Math.max(0.65, r * (outer - inner));
+      g.globalAlpha = opacity;
+      g.strokeStyle = '#' + color.toString(16);
+      g.stroke();
+    }
+    g.restore();
+  }
+  function halo(T, color, diameter) {
+    const c = canvas(128, 128);
+    glow(c.getContext('2d'), 64, 64, 64, [color, color + 'a0', color + '3f', color + '0d', color + '00']);
+    const sprite = new T.Sprite(
+      new T.SpriteMaterial({
+        map: new T.CanvasTexture(c),
+        blending: T.AdditiveBlending,
+        depthWrite: false,
+        transparent: true,
+      }),
+    );
+    sprite.scale.setScalar(diameter);
+    return sprite;
+  }
+
+  window.QuetzalSky = {
+    TAU,
+    el,
+    canvas,
+    button,
+    mount,
+    glow,
+    spark,
+    clamp,
+    random,
+    globe,
+    sphere,
+    flatRings,
+    rings,
+    halo,
+  };
+
+  // Use a circular teaching model. The starting phases, radii and distances are illustrative.
+  function makeSystem(stage) {
+    const T = stage.T;
+    const scene = (stage.scene = new T.Scene());
+    const camera = new T.OrthographicCamera(-1, 1, 1, -1, 0.1, 160);
+    camera.position.z = 65;
+    const world = new T.Group(),
+      paths = new T.Group();
+    scene.add(world);
+    world.add(paths);
+    const lamps = new T.PointLight(0xffeccc, 2.45, 0, 0);
+    const closeLight = new T.DirectionalLight(0xffefcc, 2.65);
+    closeLight.position.set(-4, 2, 3.5);
+    scene.add(lamps, closeLight, new T.HemisphereLight(0xcfe5ff, 0x815286, 0.82));
+    const orbits = bodies.map((b, i) => {
+      if (!i) return null;
+      const points = Array.from(
+        { length: 192 },
+        (_, j) => new T.Vector3(b[4] * Math.cos((TAU * j) / 192), 0, b[4] * Math.sin((TAU * j) / 192)),
+      );
+      const orbit = new T.LineLoop(
+        new T.BufferGeometry().setFromPoints(points),
+        new T.LineBasicMaterial({
+          color: 0x86bae9,
+          transparent: true,
+          opacity: 0.37,
+          depthWrite: false,
+        }),
+      );
+      paths.add(orbit);
+      return orbit;
+    });
+    const dust = new T.BufferGeometry().setFromPoints(asteroids.map(([x, z]) => new T.Vector3(x, 0, z)));
+    paths.add(
+      new T.Points(
+        dust,
+        new T.PointsMaterial({
+          color: 0xc3c6db,
+          opacity: 0.58,
+          transparent: true,
+          size: 1.5,
+          sizeAttenuation: false,
+        }),
+      ),
+    );
+    const models = bodies.map((b, i) => {
+      const body = new T.Group(),
+        mesh = globe(T, i);
+      body.add(mesh);
+      world.add(body);
+      body.rotation.z = [0, 0, 0.045, -0.41, -0.43, -0.05, -0.46, -1.4, -0.48][i];
+      if (i === 6) rings(T, body);
+      if (!i) body.add(halo(T, '#ff9724', 6.9));
+      return { body, mesh };
+    });
+    const moon = globe(T, 1);
+    moon.scale.setScalar(0.15);
+    world.add(moon);
+    return (bodies2D, view, close, moonPosition) => {
+      camera.left = -stage.width / (2 * view.scale);
+      camera.right = -camera.left;
+      camera.top = stage.height / (2 * view.scale);
+      camera.bottom = -camera.top;
+      camera.updateProjectionMatrix();
+      world.rotation.set(view.tilt, close ? 0 : view.yaw, 0);
+      paths.visible = !close;
+      lamps.visible = !close;
+      closeLight.visible = !!close;
+      for (const point of bodies2D) {
+        const { body, mesh } = models[point.id];
+        body.visible = !close || point.id === close;
+        body.position.set(point.x, 0, point.z);
+        body.scale.setScalar(point.r);
+        mesh.rotation.y = point.spin;
+        if (orbits[point.id]) orbits[point.id].material.opacity = point.hovered ? 0.95 : 0.37;
+      }
+      moon.visible = !close || close === 3;
+      moon.position.set(moonPosition.x, 0.08, moonPosition.z);
+      stage.gl.render(scene, camera);
+    };
+  }
+  const asteroidRng = random(722);
+  const asteroids = Array.from({ length: 550 }, () => {
+    const r = 8.22 + (asteroidRng() - 0.5) * 0.86,
+      a = TAU * asteroidRng();
+    return [r * Math.cos(a), r * Math.sin(a)];
+  });
+  function softSystem(stage, points, view, close, moon) {
+    const g = stage.g,
+      w = stage.width,
+      h = stage.height;
+    g.clearRect(0, 0, w, h);
+    const ratio = Math.sin(view.tilt);
+    if (!close) {
+      for (const p of points.slice(1)) {
+        const rad = bodies[p.id][4] * view.scale;
+        g.beginPath();
+        g.ellipse(w / 2, h / 2, rad, ratio * rad, 0, 0, TAU);
+        g.strokeStyle = p.hovered ? '#b4edf5' : '#7eb3f164';
+        g.stroke();
+      }
+      g.fillStyle = '#c3c6db93';
+      for (const [x, z] of asteroids) {
+        const a = x * Math.cos(view.yaw) + z * Math.sin(view.yaw);
+        const b = z * Math.cos(view.yaw) - x * Math.sin(view.yaw);
+        g.fillRect(w / 2 + a * view.scale, h / 2 + b * view.scale * ratio, 1.5, 1.5);
+      }
+    }
+    const visible = points.filter((p) => !close || p.id === close);
+    if (!close || close === 3) visible.push(moon);
+    for (const p of visible.sort((a, b) => a.depth - b.depth)) {
+      const { cx, cy, id, screenR: r } = p;
+      if (id === 0) glow(g, cx, cy, r * 3.45, ['#fff8ae', '#ff952597', '#ff761831', '#ff4a1000']);
+      if (id === 6) flatRings(g, cx, cy, r, 0.39, false, ratio);
+      sphere(g, id, cx, cy, r, p.spin, close || cx > w / 2 ? -1 : 1);
+      if (id === 6) flatRings(g, cx, cy, r, 0.39, true, ratio);
+    }
+  }
+
+  window.IslandTrips.register('stars', (context) => {
+    const { t, award, has, read, write, go, motion } = context;
+    const stage = mount(
+      context,
+      t('行星仪。左右旋转，上下俯仰，数字键 1 到 8 选星。', 'Orrery. Arrow keys rotate, 1–8 select planets.'),
+    );
+    stage.backdrop(0);
+    const { root, screen, on } = stage;
+    const saved = read({}) || {};
+    const seen = new Set(
+      Array.isArray(saved.seen) ? saved.seen.filter((v) => Number.isInteger(v) && v > 0 && v <= 8) : [],
+    );
+    const name = (id) => t(bodies[id][0], bodies[id][1]);
+    let focus = 0,
+      days = 0,
+      spin = 0,
+      speed = 7,
+      running = motion(),
+      yaw = 0,
+      tilt = 0.44,
+      zoom = 1,
+      hovered = -1;
+    let points = [];
+    const renderer = stage.gl ? makeSystem(stage) : null;
+    const status = el('span', 'qs-place');
+    const elapsed = el('span', 'qs-elapsed');
+    const overview = button(t('‹ 全景', '‹ Overview'), 'overview', () => select(0));
+    const note = el('span', 'qs-drag', t('拖动旋转 · 点选行星', 'Drag to orbit · Pick a planet'));
+    const zoomBy = (v) => {
+      zoom = clamp(zoom * v, 0.68, focus ? 2.3 : 3.8);
+      stage.refresh();
+    };
+    const zoomDock = el(
+      'div',
+      'qs-zoom',
+      button('+', 'zoom-in', () => zoomBy(1.21), t('放大', 'Zoom in')),
+      button('−', 'zoom-out', () => zoomBy(1 / 1.21), t('缩小', 'Zoom out')),
+    );
+    screen.append(el('div', 'qs-corners', status, elapsed), overview, note, zoomDock);
+    const marks = bodies.map((b, i) => {
+      const tag = el('span', 'qs-mark', name(i));
+      tag.setAttribute('aria-hidden', 'true');
+      screen.append(tag);
+      return tag;
+    });
+    const fleet = el('div', 'qs-fleet');
+    fleet.setAttribute('role', 'group');
+    fleet.setAttribute('aria-label', t('太阳系行星', 'Planets'));
+    const pills = bodies.map((b, i) => {
+      if (!i) return null;
+      const badge = canvas(54, 38, 'qs-badge'),
+        pen = badge.getContext('2d');
+      const size = i === 6 ? 12 : 16;
+      if (i === 6) flatRings(pen, 27, 19, size, -0.34, false);
+      sphere(pen, i, 27, 19, size, initialAngle(i));
+      if (i === 6) flatRings(pen, 27, 19, size, -0.34, true);
+      const pick = button(name(i), 'planet-' + i, () => select(i), name(i), 'qs-planet');
+      pick.dataset.planet = i;
+      pick.prepend(badge);
+      pick.addEventListener('pointerenter', () => {
+        hovered = i;
+        stage.refresh();
+      });
+      pick.addEventListener('pointerleave', () => {
+        hovered = -1;
+        stage.refresh();
+      });
+      fleet.append(pick);
+      return pick;
+    });
+    const title = el('strong', 'qs-title'),
+      stats = el('span', 'qs-stats'),
+      caption = el('p', 'qs-caption');
+    const description = el('div', 'qs-description', el('div', 'qs-facts', title, stats), caption);
+    description.setAttribute('aria-live', 'polite');
+    const play = button(
+      '',
+      'play',
+      () => {
+        running = !running;
+        showPlay();
+        stage.refresh();
+      },
+      '',
+      'qs-primary',
+    );
+    function showPlay() {
+      play.textContent = running ? t('暂停', 'Pause') : t('播放', 'Play');
+      play.setAttribute('aria-pressed', String(running));
+    }
+    stage.reduce = () => {
+      running = false;
+      showPlay();
+    };
+    const rate = el('select', 'qs-speed');
+    rate.setAttribute('aria-label', t('模拟时间速度', 'Simulation speed'));
+    for (const v of [-30, 1, 7, 30, 180]) {
+      const option = el('option', '', v + t(' 天/秒', ' days/s'));
+      option.value = v;
+      option.selected = v === speed;
+      rate.append(option);
+    }
+    rate.onchange = () => {
+      speed = Number(rate.value);
+      stage.refresh();
+    };
+    const jump = (n) => {
+      days += n;
+      spin += n * 0.018;
+      stage.refresh();
+    };
+    const control = el(
+      'div',
+      'qs-controls',
+      play,
+      rate,
+      button(t('−30 天', '−30 d'), 'past', () => jump(-30)),
+      button(t('+30 天', '+30 d'), 'future', () => jump(30)),
+      button(t('复位', 'Reset'), 'reset', () => {
+        days = 0;
+        spin = 0;
+        select(0);
+      }),
+      button(t('深空观测站 ↗', 'Deep space ↗'), 'deep', () => go('orbit'), '', 'qs-travel'),
+    );
+    root.append(fleet, description, control);
+    function select(id) {
+      focus = id;
+      yaw = 0;
+      tilt = id ? 0.28 : 0.44;
+      zoom = 1;
+      hovered = -1;
+      const b = bodies[id];
+      if (id && !seen.has(id)) {
+        seen.add(id);
+        write({ seen: [...seen] });
+      }
+      if (id) {
+        if (seen.has(3) && !has('stars-1')) award('stars-1');
+        if ([1, 2, 3, 4].every((v) => seen.has(v)) && !has('stars-2')) award('stars-2');
+        if (seen.size === 8 && !has('stars-3')) award('stars-3');
+      }
+      for (let j = 1; j < pills.length; j++) {
+        pills[j].setAttribute('aria-pressed', String(id === j));
+        pills[j].classList.toggle('qs-seen', seen.has(j));
+      }
+      overview.hidden = !id;
+      note.hidden = !!id;
+      status.textContent = (id ? name(id) : t('太阳系', 'Solar system')) + '   ·   ' + seen.size + '/8';
+      title.textContent = id ? name(id) : t('八大行星', 'Eight planets');
+      stats.textContent = id
+        ? t('直径 ', 'Diameter ') +
+          b[2].toLocaleString('en-US') +
+          ' km  ·  ' +
+          t('公转约 ', 'Orbit ~') +
+          b[3].toLocaleString('en-US') +
+          t(' 天', ' days')
+        : t('示意模型 · 大小与距离不按比例', 'Illustration · Sizes and distances not to scale');
+      caption.textContent = id
+        ? t(b[8], b[9])
+        : t(
+            '从地球出发，逐一观察八颗行星。时间控制公转，初始位置仅作示意。',
+            'Start with Earth and discover all eight planets. Time controls their orbits. Starting positions are illustrative.',
+          );
+      showPlay();
+      stage.refresh();
+    }
+
+    const pointers = new Map();
+    let pinch = 0;
+    function locate(e) {
+      const rect = screen.getBoundingClientRect();
+      return { x: (e.clientX - rect.left) / rect.width, y: (e.clientY - rect.top) / rect.height };
+    }
+    function nearest(e) {
+      if (focus) return -1;
+      const p = locate(e);
+      let best = Infinity,
+        found = -1;
+      for (const body of points) {
+        if (!body.id) continue;
+        const distance = Math.hypot(p.x * stage.width - body.cx, p.y * stage.height - body.cy);
+        if (
+          distance < Math.max(body.screenR * 1.6, (20 * stage.width) / screen.clientWidth) &&
+          distance < best
+        ) {
+          found = body.id;
+          best = distance;
+        }
+      }
+      return found;
+    }
+    function rotate(dx, dy) {
+      yaw += dx;
+      tilt = clamp(tilt + dy, focus ? -0.9 : 0.15, 1.42);
+      stage.refresh();
+    }
+    on(screen, 'pointerdown', (e) => {
+      if (e.target.closest('button') || e.button !== 0) return;
+      screen.focus({ preventScroll: true });
+      screen.setPointerCapture(e.pointerId);
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, distance: 0 });
+      if (pointers.size > 1) {
+        const [a, b] = [...pointers.values()];
+        a.distance = b.distance = 99;
+        pinch = Math.hypot(a.x - b.x, a.y - b.y);
+      }
+    });
+    on(screen, 'pointermove', (e) => {
+      const pointer = pointers.get(e.pointerId);
+      if (!pointer) {
+        const id = nearest(e);
+        if (id !== hovered) {
+          hovered = id;
+          stage.refresh();
+        }
+        return;
+      }
+      const dx = e.clientX - pointer.x,
+        dy = e.clientY - pointer.y;
+      pointer.distance += Math.abs(dx) + Math.abs(dy);
+      pointer.x = e.clientX;
+      pointer.y = e.clientY;
+      if (pointers.size === 2) {
+        const [a, b] = [...pointers.values()];
+        const next = Math.hypot(a.x - b.x, a.y - b.y);
+        if (pinch > 1) zoomBy(next / pinch);
+        pinch = next;
+      } else if (pointer.distance > 4) rotate(dx * 0.009, -dy * 0.007);
+    });
+    on(screen, 'pointerup', (e) => {
+      const p = pointers.get(e.pointerId);
+      pointers.delete(e.pointerId);
+      if (p && p.distance < 7) {
+        const id = nearest(e);
+        if (id > 0) select(id);
+      }
+    });
+    on(screen, 'lostpointercapture', (e) => pointers.delete(e.pointerId));
+    on(screen, 'pointerleave', () => {
+      hovered = -1;
+      stage.refresh();
+    });
+    on(
+      screen,
+      'wheel',
+      (e) => {
+        e.preventDefault();
+        zoomBy(Math.exp(-clamp(e.deltaY, -160, 160) * 0.002));
+      },
+      { passive: false },
+    );
+    stage.cancel = () => pointers.clear();
+    on(context.d.el, 'keydown', (e) => {
+      if (stage.pause || e.altKey || e.metaKey || e.ctrlKey || e.target.tagName === 'SELECT') return;
+      const key = e.key;
+      const move = {
+        ArrowLeft: [-0.15, 0],
+        ArrowRight: [0.15, 0],
+        ArrowUp: [0, 0.09],
+        ArrowDown: [0, -0.09],
+      }[key];
+      if (move) rotate(...move);
+      else if (/^[0-8]$/.test(key)) select(Number(key));
+      else if (key === '+' || key === '=') zoomBy(1.18);
+      else if (key === '-') zoomBy(0.85);
+      else if (key === ' ' && e.target === screen) play.click();
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    select(0);
+    stage.start((dt) => {
+      if (running) {
+        days += dt * speed;
+        spin += dt * Math.sign(speed) * 0.155;
+      }
+      const w = stage.width,
+        h = stage.height;
+      const scale =
+        zoom *
+        (focus
+          ? Math.min(w, h) / (focus === 6 ? 4.9 : 3.5)
+          : Math.min(w / 38, h / (35 * Math.sin(tilt) + 4.4)));
+      const view = { yaw, tilt, scale };
+      const project = (id, x, z, r, spin, y = 0) => {
+        const c = focus ? 1 : Math.cos(yaw),
+          s = focus ? 0 : Math.sin(yaw);
+        const depth = z * c - x * s;
+        return {
+          id,
+          x,
+          z,
+          r,
+          spin,
+          depth,
+          hovered: id === hovered,
+          cx: w / 2 + scale * (x * c + z * s),
+          cy: h / 2 + scale * (depth * Math.sin(tilt) - y * Math.cos(tilt)),
+          screenR: r * scale,
+        };
+      };
+      points = bodies.map((b, i) => {
+        const angle = i ? b[6] - (TAU * days) / b[3] : 0;
+        return project(
+          i,
+          focus ? 0 : b[4] * Math.cos(angle),
+          focus ? 0 : b[4] * Math.sin(angle),
+          focus ? 1 : b[5],
+          initialAngle(i) + (focus ? yaw : 0) + spin * (i === 2 || i === 7 ? -1 : 1),
+        );
+      });
+      const placed = [];
+      const px = w / (stage.cssWidth || screen.clientWidth);
+      for (const p of points) {
+        const i = p.id;
+        const marker = marks[i];
+        const half = t(21, 32) * px;
+        let labelY;
+        if (!focus && i && (w / px >= 615 || i === hovered) && p.cx > half && p.cx < w - half) {
+          for (const sign of [1, -1]) {
+            const y = p.cy + sign * (p.screenR * 1.1 + 11 * px);
+            if (y < 29 * px || y > h - 25 * px) continue;
+            if (
+              i !== hovered &&
+              (placed.some((q) => Math.abs(q.y - y) < 17 * px && Math.abs(q.x - p.cx) < 2 * half) ||
+                points.some(
+                  (other) =>
+                    other !== p &&
+                    Math.hypot(Math.max(0, Math.abs(other.cx - p.cx) - half), other.cy - y) <
+                      other.screenR + 7 * px,
+                ))
+            )
+              continue;
+            labelY = y;
+            break;
+          }
+        }
+        if (marker.hidden !== !labelY) marker.hidden = !labelY;
+        if (labelY) {
+          placed.push({ x: p.cx, y: labelY });
+          marker.style.transform =
+            'translate(-50%,-50%) translate(' + p.cx / px + 'px,' + labelY / px + 'px)';
+          marker.classList.toggle('qs-lit', i === hovered);
+        }
+      }
+      const earth = points[3],
+        angle = (-days * TAU) / 27.3 + 0.38;
+      const orbit = focus ? 1.52 : 0.94;
+      const moon = project(
+        1,
+        earth.x + orbit * Math.cos(angle),
+        earth.z + orbit * Math.sin(angle),
+        0.15,
+        spin,
+        0.08,
+      );
+      if (stage.gl) renderer(points, view, focus, moon);
+      else softSystem(stage, points, view, focus, moon);
+      const clock = 'D ' + (days >= 0 ? '+' : '') + Math.trunc(days);
+      if (clock !== elapsed.textContent) elapsed.textContent = clock;
+      return running;
+    });
+  });
+})();
+;
+/* game/orbit.js */
+// Starfall Peak · Deep space receiver. Three fictional signals from the story islands.
+(() => {
+  'use strict';
+
+  const stations = [
+    {
+      title: ['归航信标', 'Homing Beacon'],
+      position: [0.65, 0.44],
+      target: [32],
+      tint: '#ffcc73',
+      received: [
+        '「风铃港，听得见吗？第十三艘船也进港啦！」',
+        '“Bellport, do you copy? The thirteenth boat is home!”',
+      ],
+    },
+    {
+      title: ['脉冲回声', 'Pulsar Echo'],
+      position: [0.44, 0.51],
+      target: [73, 36],
+      tint: '#64e7ff',
+      received: [
+        '滴，滴，滴。星光的节拍，恰好合上了灯塔的钟声。',
+        'Three pulses of starlight, keeping time with the lighthouse bell.',
+      ],
+    },
+    {
+      title: ['星海和弦', 'Cosmic Chord'],
+      position: [0.59, 0.47],
+      target: [18, 82],
+      tint: '#f5a1ff',
+      received: [
+        '三道星光合成一句晚安。信使把它录进了窗边的唱片。',
+        'Three stars hum a lullaby. Quetzal saves it for the gramophone by the window.',
+      ],
+    },
+  ];
+
+  function models(stage, kit) {
+    const { T } = stage;
+    const { TAU, globe, rings, halo } = kit;
+    const scene = (stage.scene = new T.Scene());
+    const camera = new T.OrthographicCamera(-1, 1, 1, -1, 0.1, 80);
+    camera.position.z = 40;
+    scene.add(new T.HemisphereLight(0xccefff, 0x8f5181, 1.2));
+    const sun = new T.DirectionalLight(0xffeabc, 3.35);
+    sun.position.set(4, 3, 1);
+    scene.add(sun);
+    const side = new T.DirectionalLight(0x75c8ff, 1.1);
+    side.position.set(-4, -2, -2);
+    scene.add(side);
+    function make(parent, geometry, color, x = 0, y = 0, z = 0, emit = false) {
+      const material = emit
+        ? new T.MeshBasicMaterial({ color })
+        : new T.MeshPhongMaterial({ color, shininess: 48, flatShading: true, specular: 0x414861 });
+      const obj = new T.Mesh(geometry, material);
+      obj.position.set(x, y, z);
+      parent.add(obj);
+      return obj;
+    }
+    function plate(parent, x, y, z, w, h, depth, color, lit = false) {
+      return make(parent, new T.BoxGeometry(w, h, depth), color, x, y, z, lit);
+    }
+    function circle(parent, r, color, tube = 0.016) {
+      return make(parent, new T.TorusGeometry(r, tube, 6, 84), color, 0, 0, 0, true);
+    }
+    const giant = new T.Group(),
+      surface = globe(T, 6);
+    giant.add(surface);
+    rings(T, giant);
+    scene.add(giant);
+    giant.rotation.set(0.33, -0.12, 0.32);
+    const distant = globe(T, 1);
+    scene.add(distant);
+    const targets = stations.map((s) => {
+      const group = new T.Group();
+      group.add(halo(T, s.tint, 3.3));
+      scene.add(group);
+      return group;
+    });
+    // An articulated pair of solar wings and a hollow parabolic receiver.
+    const [craft, pulsar, chord] = targets;
+    const wings = [];
+    plate(craft, 0, 0, 0, 0.7, 0.73, 0.72, 0xe89728);
+    for (let i = 0; i < 5; i++) plate(craft, 0, -0.27 + i * 0.13, 0, 0.735, 0.036, 0.74, 0xffce57);
+    for (const dir of [-1, 1]) {
+      plate(craft, dir * 0.44, 0, 0, 0.24, 0.1, 0.12, 0x7e94bb);
+      const wing = new T.Group();
+      wing.position.x = dir * 0.54;
+      craft.add(wing);
+      wings.push(wing);
+      plate(wing, dir * 0.58, 0, 0, 1.16, 0.68, 0.052, 0xcedfed);
+      plate(wing, dir * 0.58, 0, 0.04, 1.11, 0.62, 0.038, 0x172858);
+      // A single pixel texture on each panel keeps the grid crisp without 48 separate cells.
+      const panel = kit.canvas(96, 48),
+        g = panel.getContext('2d');
+      for (let i = 0; i < 6; i++)
+        for (let j = 0; j < 3; j++) {
+          g.fillStyle = i % 3 === j ? '#416edc' : '#2448ae';
+          g.fillRect(1 + i * 16, j * 16 + 1, 14, 14);
+          g.fillStyle = '#789efe';
+          g.fillRect(1 + i * 16, j * 16 + 1, 14, 1);
+        }
+      const tex = new T.CanvasTexture(panel);
+      tex.colorSpace = T.SRGBColorSpace;
+      tex.magFilter = T.NearestFilter;
+      const grid = make(wing, new T.PlaneGeometry(1.08, 0.6), 0xffffff, dir * 0.58, 0, 0.065);
+      grid.material.map = tex;
+      const nav = make(wing, new T.SphereGeometry(0.044, 9, 7), 0x69ffed, dir * 1.15, 0.32, 0, true);
+      nav.add(halo(T, '#78fff7', 0.34));
+    }
+    const lens = make(craft, new T.CylinderGeometry(0.22, 0.23, 0.21, 14), 0x243c61, 0, 0, 0.43);
+    lens.rotation.x = Math.PI / 2;
+    make(craft, new T.SphereGeometry(0.145, 16, 10), 0x8deefa, 0, 0, 0.5, true);
+    const dish = new T.Group();
+    dish.position.y = 0.37;
+    dish.rotation.z = -0.42;
+    craft.add(dish);
+    make(dish, new T.CylinderGeometry(0.042, 0.048, 0.4, 10), 0xbacade, 0, 0.14, 0);
+    const arc = Array.from({ length: 10 }, (_, i) => new T.Vector2(i * 0.054, 0.25 + i * i * 0.0022));
+    const bowl = make(dish, new T.LatheGeometry(arc, 30), 0xfff3cf);
+    bowl.material.side = T.DoubleSide;
+    make(dish, new T.CylinderGeometry(0.018, 0.018, 0.32, 6), 0x383d5b, 0, 0.41, 0);
+    make(dish, new T.SphereGeometry(0.055, 9, 7), 0xff8236, 0, 0.58, 0, true);
+    for (const dir of [-1, 1]) {
+      const engine = make(
+        craft,
+        new T.CylinderGeometry(0.115, 0.19, 0.18, 10),
+        0x485483,
+        dir * 0.2,
+        -0.43,
+        0,
+      );
+      engine.add(halo(T, '#7ddaff', 0.66));
+    }
+    // A luminous spinning core with two magnetic jets and angled field lines.
+    make(pulsar, new T.IcosahedronGeometry(0.52, 2), 0xdefeff, 0, 0, 0, true);
+    pulsar.add(halo(T, '#86ffff', 4.1));
+    for (const dir of [-1, 1]) {
+      for (const scale of [0.052, 0.19, 0.32]) {
+        const beam = make(
+          pulsar,
+          new T.CylinderGeometry(dir > 0 ? scale : 0.046, dir > 0 ? 0.046 : scale, 2.6, 16),
+          0x56eaff,
+          0,
+          dir * 1.35,
+          0,
+          true,
+        );
+        Object.assign(beam.material, {
+          transparent: true,
+          opacity: scale < 0.1 ? 0.97 : 0.22,
+          depthWrite: false,
+          blending: T.AdditiveBlending,
+        });
+      }
+    }
+    const loops = [];
+    for (let j = 0; j < 7; j++) {
+      const orbit = circle(pulsar, 0.78 + j * 0.14, j % 2 ? 0x2085d5 : 0x7df9fb, 0.012 + j * 0.001);
+      orbit.rotation.x = 1.05 + j * 0.112;
+      orbit.rotation.z = 0.23 * j;
+      loops.push(orbit);
+    }
+    for (let i = 0; i < 4; i++) {
+      const lines = circle(pulsar, 0.49, 0x75bafc, 0.014);
+      lines.rotation.y = (i * TAU) / 8;
+      lines.scale.set(0.85, 2.1, 1);
+    }
+    // Counter-rotating crystal fragments surround the last signal.
+    const fragments = [];
+    for (let j = 0; j < 9; j++) {
+      const gem = make(chord, new T.OctahedronGeometry(1), [0x9e63ec, 0xff89c5, 0x6eeaff][j % 3]);
+      gem.material.emissive.setHex([0x3a1262, 0x5c0b52, 0x095570][j % 3]);
+      gem.add(halo(T, ['#ca73ff', '#f668cb', '#70e8ff'][j % 3], 3));
+      fragments.push(gem);
+    }
+    const bands = [];
+    for (let i = 0; i < 3; i++) {
+      const orb = circle(chord, 1.25 + i * 0.24, [0xbd82e4, 0xe494d5, 0x7cdaf3][i], 0.011);
+      bands.push(orb);
+    }
+    const nucleus = make(chord, new T.IcosahedronGeometry(0.175, 1), 0xffefca, 0, 0, 0, true);
+    nucleus.add(halo(T, '#ffb6ed', 1.78));
+
+    return (id, clock, px, py) => {
+      const aspect = stage.width / stage.height;
+      const scale = Math.min(1, aspect * 0.78);
+      camera.left = -aspect * 5;
+      camera.right = aspect * 5;
+      camera.top = 5;
+      camera.bottom = -5;
+      camera.updateProjectionMatrix();
+      giant.position.set(-aspect * 4.62, -5.92, -14);
+      giant.scale.setScalar(3.18 * scale);
+      surface.rotation.y = clock * 0.025;
+      distant.position.set(aspect * 4.12, 2.04, -11);
+      distant.scale.setScalar(0.52 * scale);
+      targets.forEach((group, i) => {
+        group.visible = i === id;
+        group.position.set((px - 0.5) * 10 * aspect, (0.5 - py) * 10, 0);
+        group.scale.setScalar(scale);
+      });
+      if (id === 0) {
+        craft.rotation.set(
+          0.29 + 0.08 * Math.cos(clock * 0.8),
+          Math.sin(clock * 0.48) * 0.39,
+          -0.2 + 0.12 * Math.sin(clock * 0.26),
+        );
+        wings[0].rotation.x = 0.12 * Math.sin(clock * 0.82);
+        wings[1].rotation.x = -wings[0].rotation.x;
+        dish.rotation.y = 0.52 * Math.sin(clock * 0.61);
+      } else if (id === 1) {
+        pulsar.rotation.set(0.19, 0.21 * Math.cos(clock * 0.7), -0.48 + 0.18 * Math.sin(clock * 0.74));
+        loops.forEach((ring, i) => {
+          ring.rotation.y = 0.16 * Math.sin(clock * 1.3 + i * 0.4);
+        });
+      } else {
+        fragments.forEach((gem, i) => {
+          const a = (TAU * i) / 3 + clock * (i < 3 ? 0.29 : -0.18) + (i >= 6 ? 0.83 : 0);
+          const r = i < 3 ? 1.02 : i < 6 ? 1.47 : 1.86;
+          gem.position.set(Math.cos(a) * r, Math.sin(a) * r, 0.47 * Math.sin(a * 2 + clock));
+          const s = i < 3 ? 0.36 : 0.095;
+          gem.scale.set(s, s * 1.85, s);
+          gem.rotation.set(0.25, clock * 0.8 + i, a);
+        });
+        bands.forEach((ring, i) => ring.rotation.set(0.7 + 0.4 * i, 0.55, clock * 0.17 + i));
+      }
+      stage.gl.render(scene, camera);
+    };
+  }
+
+  function drawOffline(stage, kit, id, clock, px, py) {
+    const { width: w, height: h, g } = stage,
+      { TAU, sphere, glow, flatRings } = kit;
+    g.clearRect(0, 0, w, h);
+    const unit = Math.min(h, w * 0.78) / 10;
+    const gx = w * 0.038,
+      gy = h * 1.092,
+      r = unit * 3.18;
+    flatRings(g, gx, gy, r, -0.32, false, 0.32);
+    sphere(g, 6, gx, gy, r, clock * 0.025, 1);
+    flatRings(g, gx, gy, r, -0.32, true, 0.32);
+    sphere(g, 1, w * 0.912, h * 0.296, unit * 0.52, clock * 0.03, 1);
+    g.save();
+    g.translate(w * px, h * py);
+    g.scale(unit / 100, unit / 100);
+    const color = stations[id].tint;
+    glow(g, 0, 0, 175, [color + 'be', color + '46', color + '1c', color + '00']);
+    const rect = (x, y, w, h, c) => {
+      g.fillStyle = c;
+      g.fillRect(x, y, w, h);
+    };
+    const ellipse = (x, y, a, b, rot, c, fill = false) => {
+      g.beginPath();
+      g.ellipse(x, y, a, b, rot, 0, TAU);
+      if (fill) {
+        g.fillStyle = c;
+        g.fill();
+      } else {
+        g.strokeStyle = c;
+        g.lineWidth = 2;
+        g.stroke();
+      }
+    };
+    if (id === 0) {
+      g.rotate(0.23 + Math.sin(clock * 0.4) * 0.12);
+      rect(-74, -5, 148, 10, '#a8bccf');
+      for (const x of [-168, 56]) {
+        rect(x, -34, 112, 68, '#b8d7ef');
+        rect(x + 3, -31, 106, 62, '#192b5d');
+        for (let i = 0; i < 6; i++)
+          for (let j = 0; j < 3; j++) {
+            rect(x + 4 + 17.5 * i, -30 + 20 * j, 15, 18, j === i % 3 ? '#526bdf' : '#2949a4');
+            rect(x + 4 + 17.5 * i, -30 + 20 * j, 15, 2, '#8eaafd');
+          }
+      }
+      rect(-34, -37, 68, 78, '#bd6628');
+      rect(-34, -37, 58, 66, '#ffd052');
+      for (let j = 0; j < 5; j++) rect(-34, -31 + j * 11, 60, 3, '#de802d');
+      ellipse(0, 3, 21, 21, 0, '#243962', true);
+      ellipse(0, 3, 14, 14, 0, '#a9ffff', true);
+      rect(-5, -65, 10, 30, '#c7c9da');
+      ellipse(1, -65, 45, 18, 0.34, '#b4b6bd', true);
+      ellipse(4, -73, 46, 11, 0.34, '#fffbe3', true);
+      rect(7, -91, 3, 21, '#552c55');
+      rect(4, -96, 9, 7, '#ff7452');
+    } else if (id === 1) {
+      g.rotate(0.53 - 0.18 * Math.sin(clock * 0.74));
+      for (const side of [-1, 1]) {
+        g.beginPath();
+        g.moveTo(0, 0);
+        g.lineTo(-26, 264 * side);
+        g.lineTo(26, 264 * side);
+        g.fillStyle = '#66dfff44';
+        g.fill();
+      }
+      rect(-3, -267, 6, 534, '#a0f5ff');
+      for (let i = 0; i < 7; i++)
+        ellipse(
+          0,
+          0,
+          75 + i * 14,
+          15 + i * 4,
+          Math.sin(clock * 0.84 + i) * 0.13,
+          i % 2 ? '#3386cf' : '#8cf4ff',
+        );
+      glow(g, 0, 0, 128, ['#ffffff', '#7efffdbb', '#55c6ff33', '#1eeaff00']);
+      ellipse(0, 0, 51, 51, 0, '#eeffff', true);
+    } else {
+      for (let i = 0; i < 3; i++)
+        ellipse(0, 0, 122 + i * 20, 50 + i * 11, i + clock * 0.17, ['#bb89ff', '#fe97d6', '#80c8ff'][i]);
+      for (let i = 0; i < 9; i++) {
+        const a = (i * TAU) / 3 + (i < 3 ? 0.29 : -0.18) * clock + (i >= 6 ? 0.83 : 0),
+          r = i < 3 ? 96 : i < 6 ? 147 : 186;
+        g.save();
+        g.translate(Math.cos(a) * r, Math.sin(a) * r);
+        g.rotate(-a);
+        if (i >= 3) g.scale(0.36, 0.36);
+        glow(g, 0, 0, 78, [color + 'db', color + '00']);
+        for (const j of [-1, 1]) {
+          g.beginPath();
+          g.moveTo(0, -62);
+          g.lineTo(j * 34, 0);
+          g.lineTo(0, 62);
+          g.fillStyle = j < 0 ? '#ffe5ff' : ['#8947e7', '#eb50a5', '#37c4f8'][i % 3];
+          g.fill();
+        }
+        g.restore();
+      }
+      ellipse(0, 0, 16, 16, 0, '#ffebaa', true);
+    }
+    g.restore();
+  }
+
+  function waveform(image, clock, station, settings, aligned) {
+    const g = image.getContext('2d');
+    const w = image.width,
+      h = image.height;
+    g.clearRect(0, 0, w, h);
+    g.fillStyle = '#91d5dd2b';
+    for (let x = 0; x < w; x += 28) g.fillRect(x, 0, 1, h);
+    for (let y = 0; y < h; y += 14) g.fillRect(0, y, w, 1);
+    for (const [sequence, color] of [
+      [station.target, station.tint],
+      [settings, '#f9ecaf'],
+    ]) {
+      g.beginPath();
+      for (let x = 0; x < w; x += 2) {
+        const u = x / w;
+        const wave =
+          6.283185 * (u - 0.5) * (2 + sequence[0] * 0.068) + clock * 0.96 + (sequence[1] || 0) * 0.048;
+        let y = Math.sin(wave) * 0.28 + Math.cos(2 * wave) * 0.08;
+        if (sequence === settings && !aligned)
+          y = 0.12 * Math.sin(wave * 5) + 0.07 * Math.cos(x * 23 + clock * 1.3);
+        g.lineTo(x, h * (0.5 + y));
+      }
+      g.lineWidth = sequence === settings ? 2 : 4;
+      g.strokeStyle = color;
+      g.stroke();
+    }
+  }
+
+  window.IslandTrips.register('orbit', (context) => {
+    const { d, t, motion, go, read, write, award, has } = context;
+    const kit = window.QuetzalSky;
+    const { el, button, mount, canvas, clamp } = kit;
+    const stage = mount(
+      context,
+      t('移动望远镜寻找信号，方向键微调。', 'Point at a signal. Arrow keys move the telescope.'),
+    );
+    const { screen, root, on } = stage;
+    root.classList.add('qo-base');
+    const history = read({}) || {};
+    const completed = (i) => has('orbit-' + (i + 1));
+    let current = 0,
+      clock = 0,
+      locked = false,
+      decoded = false,
+      px = 0.5,
+      py = 0.5,
+      settings = [],
+      source,
+      drag = null;
+    const render3 = stage.gl ? models(stage, kit) : null;
+    const name = el('span', 'qs-place'),
+      strength = el('span', 'qs-elapsed');
+    const line = el('div', 'qo-line');
+    const sight = el('div', 'qo-sight', el('span', ''));
+    sight.setAttribute('aria-hidden', 'true');
+    const auto = button(
+      t('对准', 'Align'),
+      'align',
+      () => {
+        move(...source.position);
+        knobs[0].track.focus({ preventScroll: true });
+      },
+      t('望远镜对准信号源', 'Center the signal'),
+      'qo-align',
+    );
+    const wave = canvas(540, 70, 'qo-wave');
+    screen.append(el('div', 'qs-corners', name, strength), line, sight, auto, wave);
+    const tracks = el('div', 'qo-tracks');
+    const labels = stations.map((s, i) => {
+      const b = button(t(...s.title), 'signal-' + (i + 1), () => choose(i));
+      b.dataset.station = i + 1;
+      tracks.append(b);
+      return b;
+    });
+    const feedback = el('p', 'qo-feedback');
+    feedback.setAttribute('role', 'status');
+    const panel = el('div', 'qo-dials');
+    const actions = el('div', 'qo-actions');
+    const decode = button(t('解码', 'Decode'), 'decode', decodeOrAdvance, '', 'qs-primary');
+    const heading = el(
+      'div',
+      'qo-buttons',
+      decode,
+      button(t('天文馆 ↗', 'Planets ↗'), 'planets', () => go('stars'), '', 'qs-travel'),
+    );
+    const replay = button(t('再收听', 'Replay'), 'replay', () => choose(current, true));
+    actions.append(feedback, heading);
+    root.append(tracks, el('div', 'qo-lower', panel, actions));
+    const knobs = [t('频率', 'Frequency'), t('相位', 'Phase')].map((caption, i) => {
+      const value = el('output', '');
+      const badge = el('span', 'qo-delta');
+      const track = el('input', '');
+      track.type = 'range';
+      track.min = '0';
+      track.max = '100';
+      track.step = '1';
+      track.dataset.band = i;
+      track.setAttribute('aria-label', caption);
+      const row = el('label', 'qo-tuner', el('span', 'qo-knob', caption, value, badge), track);
+      on(track, 'input', () => {
+        settings[i] = Number(track.value);
+        update();
+      });
+      panel.append(row);
+      return { row, track, value, badge };
+    });
+    const near = () =>
+      Math.hypot((px - source.position[0]) * stage.width, (py - source.position[1]) * stage.height) <
+      Math.min(stage.width, stage.height) * 0.119;
+    const matched = () => source.target.every((v, i) => Math.abs(v - settings[i]) <= 3);
+    const available = (i) => i === 0 || completed(i - 1) || completed(i);
+    function tabs() {
+      labels.forEach((node, i) => {
+        node.disabled = !available(i);
+        node.setAttribute('aria-pressed', String(i === current));
+        node.textContent = (completed(i) ? '✓ ' : '0' + (i + 1) + ' ') + t(...stations[i].title);
+      });
+    }
+    function choose(i, force = false) {
+      current = i;
+      source = stations[i];
+      decoded = !force && completed(i);
+      clock = 0;
+      drag = null;
+      px = decoded ? source.position[0] : 0.28;
+      py = decoded ? source.position[1] : 0.44;
+      settings = decoded ? [...source.target] : source.target.map(() => 50);
+      name.textContent = '0' + (i + 1) + '  ·  ' + t(...source.title);
+      stage.backdrop(i + 1);
+      tabs();
+      update();
+    }
+    function move(x, y) {
+      if (decoded) return;
+      px = clamp(x, 0.04, 0.96);
+      py = clamp(y, 0.1, 0.78);
+      if (near()) [px, py] = source.position;
+      update();
+    }
+    function update() {
+      locked = near();
+      const stable = locked && matched();
+      const distance = Math.hypot(px - source.position[0], py - source.position[1]);
+      const delta =
+        source.target.reduce((sum, n, i) => sum + Math.abs(n - settings[i]), 0) / source.target.length;
+      const level = stable
+        ? 100
+        : Math.round(locked ? Math.max(42, 98 - delta * 1.5) : Math.max(1, 38 - distance * 55));
+      strength.textContent = t('信号 ', 'Signal ') + level + '%';
+      auto.hidden = locked;
+      sight.style.left = px * 100 + '%';
+      sight.style.top = py * 100 + '%';
+      sight.classList.toggle('qo-lock', locked);
+      root.classList.toggle('qo-match', stable);
+      line.hidden = locked;
+      const x = (source.position[0] - px) * stage.width,
+        y = (source.position[1] - py) * stage.height;
+      line.style.left = px * 100 + '%';
+      line.style.top = py * 100 + '%';
+      line.style.width = (Math.hypot(x, y) / stage.width) * 100 + '%';
+      line.style.transform = 'rotate(' + Math.atan2(y, x) + 'rad)';
+      knobs.forEach(({ row, track, value, badge }, i) => {
+        row.hidden = i >= source.target.length;
+        if (row.hidden) return;
+        track.value = settings[i];
+        track.disabled = decoded;
+        value.textContent = settings[i];
+        const gap = source.target[i] - settings[i];
+        badge.textContent = !locked
+          ? t('待对准', 'Align')
+          : Math.abs(gap) <= 3
+            ? t('吻合', 'Match')
+            : gap > 0
+              ? t('往右 ›', 'Right ›')
+              : t('‹ 往左', '‹ Left');
+        badge.classList.toggle('qo-found', locked && Math.abs(gap) <= 3);
+        track.setAttribute('aria-valuetext', value.textContent + ' · ' + badge.textContent);
+      });
+      feedback.textContent = decoded
+        ? t(...source.received)
+        : !locked
+          ? t(
+              '点选发光的目标，或把十字移到它中央。',
+              'Tap the glowing object or move the crosshair to its center.',
+            )
+          : stable
+            ? t('两条波形重合了，试着解码这段来信。', 'The waves line up. Decode the transmission.')
+            : t(
+                '顺着提示调节滑杆，让两条波形重合。',
+                'Follow the hints on the sliders to match the two waves.',
+              );
+      if (decoded && current < 2) {
+        decode.textContent = t('下一站', 'Next');
+        if (!replay.isConnected) heading.insertBefore(replay, decode);
+      } else {
+        replay.remove();
+        decode.textContent = decoded ? t('再收听', 'Replay') : t('解码', 'Decode');
+      }
+      decode.disabled = !decoded && !stable;
+      stage.refresh();
+    }
+    function decodeOrAdvance() {
+      if (decoded) return current < 2 ? choose(current + 1) : choose(current, true);
+      if (!locked || !matched()) return;
+      decoded = true;
+      if (!completed(current)) award('orbit-' + (current + 1));
+      write({ last: current });
+      tabs();
+      update();
+    }
+    const place = (e) => {
+      const area = screen.getBoundingClientRect();
+      move((e.clientX - area.left) / area.width, (e.clientY - area.top) / area.height);
+    };
+    on(screen, 'pointerdown', (e) => {
+      if (decoded || e.target.closest('button') || e.button !== 0) return;
+      screen.focus({ preventScroll: true });
+      drag = e.pointerId;
+      screen.setPointerCapture(e.pointerId);
+      place(e);
+    });
+    on(screen, 'pointermove', (e) => {
+      if (e.pointerId === drag) place(e);
+    });
+    on(screen, 'lostpointercapture', () => {
+      drag = null;
+    });
+    stage.cancel = () => {
+      drag = null;
+    };
+    on(d.el, 'keydown', (e) => {
+      if (stage.pause || e.ctrlKey || e.altKey || e.metaKey || e.target.tagName === 'INPUT') return;
+      const key = e.key.toLowerCase();
+      const step = {
+        arrowleft: [-0.035, 0],
+        arrowright: [0.035, 0],
+        arrowup: [0, -0.035],
+        arrowdown: [0, 0.035],
+      }[key];
+      if (step) move(px + step[0], py + step[1]);
+      else if (['1', '2', '3'].includes(key) && available(+key - 1)) choose(+key - 1);
+      else if (key === 'enter' && e.target === screen) {
+        if (!locked) auto.click();
+        else if (!decode.disabled) decodeOrAdvance();
+        else knobs[0].track.focus();
+      } else return;
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    const index = stations.findIndex((_, i) => !completed(i));
+    choose(index < 0 ? (Number.isInteger(history.last) && stations[history.last] ? history.last : 0) : index);
+    let oldWidth = 0,
+      oldHeight = 0;
+    stage.start((dt) => {
+      if (oldWidth !== stage.width || oldHeight !== stage.height) {
+        oldWidth = stage.width;
+        oldHeight = stage.height;
+        update();
+      }
+      if (motion()) clock += dt;
+      if (stage.gl) render3(current, clock, ...source.position);
+      else drawOffline(stage, kit, current, clock, ...source.position);
+      waveform(wave, clock, source, locked && matched() ? source.target : settings, locked);
+      return motion();
+    });
+  });
+})();
+;
+/* game/cloud.js */
+// The two high-country expeditions use a common pixel grid and compass panel.
+(() => {
+  'use strict';
+  const ink = '#162746',
+    white = '#fffbe8',
+    gold = '#ffdb60',
+    lime = '#93ffce';
+  const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
+  const mix = (a, b, f) => a + (b - a) * f;
+  const ease = (f) => f * f * (3 - 2 * f);
+  function seeded(seed) {
+    return (n) => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return Math.floor((n * seed) / 4294967296);
+    };
+  }
+  function node(type, cls, value) {
+    const el = document.createElement(type);
+    el.className = cls;
+    if (value != null) el.textContent = value;
+    return el;
+  }
+  function canvas(w, h) {
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    return c;
+  }
+  function blend(c, d, m) {
+    const a = parseInt(c.slice(1), 16),
+      b = parseInt(d.slice(1), 16);
+    const n = [16, 8, 0].reduce((v, s) => v + (Math.round(mix((a >> s) & 255, (b >> s) & 255, m)) << s), 0);
+    return '#' + n.toString(16).padStart(6, '0');
+  }
+  function draw(c) {
+    const g = c.getContext('2d');
+    g.imageSmoothingEnabled = false;
+    const rect = (x, y, w, h, p) => {
+      g.fillStyle = p;
+      g.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
+    };
+    const dot = (x, y, p) => rect(x, y, 1, 1, p);
+    const line = (x, y, a, b, p, z = 1) => {
+      const n = Math.ceil(Math.max(Math.abs(x - a), Math.abs(y - b), 1));
+      for (let i = 0; i <= n; i++) rect(mix(x, a, i / n), mix(y, b, i / n), z, z, p);
+    };
+    const oval = (x, y, w, h, p) => {
+      h = Math.max(0, Math.round(h));
+      for (let j = -h; j <= h; j++) {
+        const s = Math.round(w * Math.sqrt(1 - (j / (h + 0.38)) ** 2));
+        rect(x - s, y + j, 2 * s + 1, 1, p);
+      }
+    };
+    const ring = (x, y, w, h, p, size = 1) => {
+      const n = Math.ceil(7 * Math.max(w, h));
+      for (let j = 0; j < n; j++) {
+        const a = (j * Math.PI * 2) / n;
+        rect(x + Math.sin(a) * w, y + Math.cos(a) * h, size, size, p);
+      }
+    };
+    const sprite = (x, y, src, palette, scale = 1) => {
+      const rows = src.trim().split(/\s+/);
+      for (let j = 0; j < rows.length; j++) {
+        for (let i = 0; i < rows[j].length; i++) {
+          const key = rows[j][i];
+          if (key !== '.') rect(x + i * scale, y + j * scale, scale, scale, palette[key]);
+        }
+      }
+    };
+    const star = (x, y, r = 2, p = white) => {
+      rect(x - r, y, r * 2 + 1, 1, p);
+      rect(x, y - r, 1, r * 2 + 1, p);
+      if (r > 2) rect(x - 1, y - 1, 3, 3, p);
+      dot(x, y, white);
+    };
+    const shine = (x, y, r, p, alpha = 0.45) => {
+      const old = g.globalAlpha;
+      for (let i = 4; i > 0; i--) {
+        g.globalAlpha = old * alpha * (0.64 - i * 0.09);
+        oval(x, y, Math.round((r * i) / 4), Math.round((r * i) / 4), p);
+      }
+      g.globalAlpha = old;
+    };
+    const gradient = (top, bottom, stops) => {
+      for (let j = 0; j < stops.length - 1; j++) {
+        const [a, A] = stops[j],
+          [b, B] = stops[j + 1];
+        const start = Math.round(mix(top, bottom, a)),
+          end = Math.round(mix(top, bottom, b));
+        for (let y = start; y < end; y++)
+          rect(0, y, c.width, 1, blend(A, B, Math.floor(((y - start) / (end - start)) * 40) / 40));
+      }
+    };
+    return { c, g, rect, dot, line, oval, ring, sprite, star, shine, gradient };
+  }
+
+  class Deck {
+    constructor(api, label) {
+      this.api = api;
+      this.root = node('section', 'q-height');
+      this.live = true;
+      this.time = 0;
+      this.paused = false;
+      this.visible = true;
+      this.inView = true;
+      this.ctrl = new AbortController();
+      this.mq = matchMedia('(prefers-reduced-motion: reduce)');
+      this.hud = node('div', 'qh-hud');
+      this.values = node('div', 'qh-readout');
+      this.menu = node('div', 'qh-controls');
+      this.hud.append(this.values, this.menu);
+      this.field = node('div', 'qh-scene');
+      this.canvas = canvas(512, 260);
+      this.canvas.tabIndex = 0;
+      this.canvas.dataset.cursor = 'travel';
+      this.canvas.setAttribute('aria-label', label);
+      this.canvas.setAttribute('role', 'group');
+      this.feedback = node('div', 'qh-feedback');
+      this.feedback.role = 'status';
+      this.field.append(this.canvas, this.feedback);
+      this.footer = node('div', 'qh-foot');
+      this.text = node('div', 'qh-copy');
+      this.message = node('p', 'qh-message');
+      this.message.setAttribute('aria-live', 'polite');
+      this.hint = node('p', 'qh-hint');
+      this.text.append(this.message, this.hint);
+      this.actions = node('div', 'qh-actions qh-controls');
+      this.footer.append(this.text, this.actions);
+      this.root.append(this.hud, this.field, this.footer);
+      api.d.body.replaceChildren(this.root);
+    }
+    on(el, event, action, options = {}) {
+      el.addEventListener(event, action, { ...options, signal: this.ctrl.signal });
+    }
+    stat(label) {
+      const line = node('span', '', label),
+        n = node('b', '');
+      line.append(n);
+      this.values.append(line);
+      return (value) => {
+        if (n.textContent !== String(value)) n.textContent = value;
+      };
+    }
+    key(holder, text, fn, cls = '') {
+      const el = node('button', 'qh-key ' + cls, text);
+      el.type = 'button';
+      el.dataset.cursor = 'hand';
+      this.on(el, 'click', () => {
+        if (this.active()) fn(el);
+      });
+      holder.append(el);
+      return el;
+    }
+    spot(name, label, fn) {
+      const el = this.key(this.field, label, fn);
+      el.className = 'qh-spot';
+      el.dataset.stop = name;
+      el.dataset.cursor = 'travel';
+      return el;
+    }
+    locate(el, x, y) {
+      el.style.left = (100 * x) / this.w + '%';
+      el.style.top = (100 * y) / this.h + '%';
+    }
+    say(title, hint = '') {
+      if (title !== this.message.textContent) this.message.textContent = title;
+      this.hint.textContent = hint;
+    }
+    flash(text, duration = 2000) {
+      clearTimeout(this.notice);
+      this.feedback.textContent = text;
+      if (text)
+        this.notice = setTimeout(() => {
+          this.feedback.textContent = '';
+        }, duration);
+    }
+    point(e) {
+      const b = this.canvas.getBoundingClientRect();
+      return [
+        clamp((e.clientX - b.left) / b.width, 0, 1) * this.w,
+        clamp((e.clientY - b.top) / b.height, 0, 1) * this.h,
+      ];
+    }
+    active() {
+      return this.live && !this.paused && !document.hidden && this.api.d.el.open !== false;
+    }
+    start(callbacks) {
+      this.fn = callbacks;
+      const { d } = this.api;
+      d.pause = (p) => {
+        this.paused = p;
+        this.sync();
+      };
+      d.resume = () => {
+        this.paused = false;
+        this.sync();
+      };
+      d.destroy = () => {
+        if (!this.live) return;
+        this.live = false;
+        this.fn.exit?.();
+        this.ctrl.abort();
+        this.observer.disconnect();
+        this.intersection.disconnect();
+        clearTimeout(this.notice);
+        cancelAnimationFrame(this.frame);
+        this.root.remove();
+      };
+      this.on(document, 'visibilitychange', () => this.sync());
+      this.on(window, 'blur', () => this.fn.cancel?.());
+      this.on(this.mq, 'change', () => this.sync());
+      this.on(d.el, 'keydown', (event) => {
+        if (
+          !this.active() ||
+          event.isComposing ||
+          event.altKey ||
+          event.ctrlKey ||
+          event.metaKey ||
+          event.defaultPrevented
+        )
+          return;
+        if ((event.code === 'Space' || event.code === 'Enter') && event.target.closest('button')) return;
+        if (this.fn.key?.(event)) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      });
+      this.observer = new ResizeObserver(() => this.resize());
+      this.observer.observe(this.field);
+      this.intersection = new IntersectionObserver(([entry]) => {
+        if (this.inView === entry.isIntersecting) return;
+        this.inView = entry.isIntersecting;
+        this.sync();
+      });
+      this.intersection.observe(this.field);
+      this.sync();
+      this.canvas.focus({ preventScroll: true });
+    }
+    resize() {
+      const width = this.field.clientWidth;
+      if (!this.live || !width) return false;
+      const narrow = width < 540;
+      const [w, h] = narrow ? [320, 332] : [512, 260];
+      if (w === this.w) return false;
+      this.w = this.canvas.width = w;
+      this.h = this.canvas.height = h;
+      this.mobile = narrow;
+      this.art = draw(this.canvas);
+      this.fn.build();
+      this.request();
+      return true;
+    }
+    sync() {
+      cancelAnimationFrame(this.frame);
+      this.frame = null;
+      this.prev = null;
+      this.anim = this.api.motion() && !this.mq.matches;
+      if (!this.active() || !this.inView) {
+        this.fn.cancel?.();
+        return;
+      }
+      this.resize();
+      this.fn.resume?.();
+      this.request();
+    }
+    request() {
+      if (this.frame != null || !this.w || !this.active() || !this.inView) return;
+      this.frame = requestAnimationFrame((now) => {
+        this.frame = null;
+        if (!this.active() || !this.inView) return;
+        const dt = Math.min(0.06, Math.max(0, (now - (this.prev ?? now)) / 1000));
+        this.prev = now;
+        if (this.anim) this.time += dt;
+        const dynamic = this.fn.tick(dt);
+        this.fn.paint(this.art, this.time);
+        if (this.anim || dynamic) this.request();
+        else this.prev = null;
+      });
+    }
+  }
+  window.TripSkies = { Deck, canvas, draw, seeded, mix, ease, clamp, blend, ink, white, gold, lime };
+
+  const leaf = ['#143b41', '#095747', '#09834b', '#3fab37', '#7ed339', '#c0e540', '#f2fc8c'];
+  const cliff = ['#243051', '#47395c', '#715066', '#a56b5c', '#d58e5c', '#ffc477', '#ffe390'];
+
+  function cloudBank(w, h, seed, shades, scale = 1) {
+    const c = canvas(w, h),
+      a = draw(c),
+      rnd = seeded(seed);
+    // A seamless strip of overlapping lobes with shadowed bases.
+    for (let row = 0; row < 4; row++) {
+      const clouds = [];
+      for (let x = 0; x < w; x += 10 + rnd(15)) {
+        const y = 9 + row * (h * 0.25) + Math.sin(x * 0.033 + row) * 7 + rnd(14);
+        const r = Math.round(scale * (9 + rnd(12)));
+        clouds.push([x, y, r]);
+      }
+      for (const [x, y, r] of clouds) {
+        for (const X of [x - w, x, x + w]) {
+          if (X < -36 || X > w + 36) continue;
+          a.oval(X, y + 8, r + 6, r, shades[0]);
+          a.oval(X, y + 3, r + 4, r - 1, shades[1]);
+          a.oval(X - 3, y, r, r - 2, shades[2]);
+          a.oval(X - 5, y - 4, r - 4, Math.max(2, r - 7), shades[3]);
+          a.rect(X - 9, y - 4, 7, 1, shades[2]);
+          a.rect(X + 2, y + 6, 11, 1, shades[1]);
+        }
+      }
+    }
+    return c;
+  }
+  function skyScene(w, h, night) {
+    const c = canvas(w, h),
+      a = draw(c),
+      rnd = seeded(95);
+    const half = w < 400;
+    a.gradient(
+      0,
+      h,
+      night
+        ? [
+            [0, '#0e164c'],
+            [0.36, '#383887'],
+            [0.73, '#9272bd'],
+            [1, '#ffbbb2'],
+          ]
+        : [
+            [0, '#1285d4'],
+            [0.28, '#47c4ef'],
+            [0.56, '#a1eef1'],
+            [0.74, '#ffe7ac'],
+            [1, '#ce9ca4'],
+          ],
+    );
+    if (night)
+      for (let i = 0; i < 130; i++) {
+        const x = rnd(w),
+          y = rnd(h * 0.67);
+        if (i % 17 === 0) a.star(x, y, 2, '#6baff8');
+        else a.dot(x, y, i % 3 ? white : '#9daafb');
+      }
+    const sx = w * (half ? 0.41 : 0.449),
+      sy = h * 0.093;
+    a.shine(sx, sy, 34, night ? '#ffc7f5' : '#fff3b6', 0.49);
+    a.oval(sx, sy, 15, 15, night ? '#ffe5ad' : '#fffadd');
+    if (night) {
+      a.oval(sx + 6, sy - 5, 13, 13, '#33337c');
+      a.star(sx + 17, sy - 10, 2, white);
+    }
+    const haze = night
+      ? ['#444884', '#535493', '#626098', '#a78fc0']
+      : ['#72c9de', '#8ad9e2', '#a7e2e5', '#d9f4ed'];
+    for (let i = 0; i < 24; i++) {
+      const x = rnd(w),
+        y = rnd(h * 0.55) + h * 0.04,
+        rx = rnd(26) + 6;
+      a.g.globalAlpha = 0.52;
+      a.rect(x - rx, y, rx * 2, 1, haze[3]);
+      a.rect(x - rx / 2, y - 2, rx, 1, haze[3]);
+      if (i % 3 === 0) a.oval(x, y - 3, rx * 0.44, 4, haze[3]);
+      a.g.globalAlpha = 1;
+    }
+    // Long sight lines. Distant crags carry the same lookout towers as the playable islands.
+    for (let j = 0; j < 12; j++) {
+      const x = rnd(w),
+        y = h * (0.28 + rnd(37) / 100),
+        r = 6 + rnd(12);
+      for (let n = 0; n < r * 1.8; n++) {
+        const span = r - n * 0.55;
+        a.rect(x - span, y + n, Math.max(1, span * 1.8), 1, haze[0]);
+        a.rect(x - span, y + n, Math.max(1, span * 0.75), 1, haze[1]);
+      }
+      a.oval(x, y - 1, r, 3, haze[1]);
+      if (j % 2) {
+        a.rect(x - 2, y - 17, 4, 17, haze[0]);
+        a.rect(x - 2, y - 16, 2, 15, haze[2]);
+        a.rect(x - 4, y - 19, 8, 3, haze[0]);
+        a.rect(x, y - 24, 1, 6, haze[0]);
+      }
+      for (let k = 0; k < 4; k++) a.oval(x + rnd(r * 2) - r, y - 3, 3, 3, haze[1]);
+      if (j % 3 === 0) a.rect(x + 2, y + 3, 2, r * 3, haze[3]);
+    }
+    const bands = night
+      ? ['#3c3e8b', '#54539e', '#8273b5', '#d894c5']
+      : ['#70b8e1', '#91d5ec', '#c9eedf', '#fff9d6'];
+    a.g.drawImage(cloudBank(w, Math.round(h * 0.5), 517, bands), 0, Math.round(h * 0.61));
+    const low = night
+      ? ['#1a256b', '#303581', '#5a53a0', '#9673b1']
+      : ['#347bc0', '#5ea9d8', '#99d2e6', '#e0f6e9'];
+    return { c, front: cloudBank(w, Math.round(h * 0.33), 917, low, 1.4) };
+  }
+
+  function buildIsland(kind, night, scale) {
+    const c = canvas(144, 152),
+      a = draw(c),
+      { g, rect, line, dot, oval, star } = a;
+    g.translate(72, 84);
+    const rnd = seeded(1073 + kind);
+    const rw = Math.round((kind === 0 ? 58 : 52) * scale);
+    const height = kind === 3 ? 55 : 48;
+    // Hanging tails, moss and exposed strata, lit from the upper left.
+    for (let z = 0; z < 3; z++) {
+      const x = (z - 1) * rw * 0.46;
+      for (let j = 0; j < height - (z === 1 ? 0 : 15); j++) {
+        const r = (height - j) * (z === 1 ? 0.5 : 0.27);
+        const X = x + Math.sin(j * 0.07) * 5;
+        rect(X - r, j, Math.round(2 * r + 1), 1, cliff[0]);
+        rect(X - r, j, r * 0.86, 1, cliff[3]);
+      }
+    }
+    for (let i = -rw; i <= rw; i++) {
+      const top = Math.round(-5 + Math.sin(i * 0.28) * 1.6 + Math.sin(i * 0.8));
+      const bottom = Math.floor(9 + (rw - Math.abs(i)) * 0.58 + Math.cos(i * 0.29) * 4 + rnd(8));
+      const stripe = Math.sin(0.59 * i) + Math.sin(0.2 * i) * 0.86;
+      for (let j = top; j < bottom; j++) {
+        const shade = clamp(Math.floor(3.2 + stripe - i / rw - j / 22), 0, 5);
+        dot(i, j, cliff[j === bottom - 1 ? 0 : !rnd(10) ? Math.min(6, shade + 1) : shade]);
+      }
+      const fringe = Math.round(6 + Math.sin(0.21 * i) * 2 + rnd(4));
+      rect(i, top, 1, fringe, leaf[1]);
+      rect(i, top, 1, fringe - 3, leaf[3]);
+      rect(i, top, 1, 3, leaf[5]);
+      if (!rnd(8)) rect(i, top + 4, 1, 6 + rnd(11), leaf[2]);
+    }
+    for (let j = 0; j < 7; j++) {
+      const x = rnd(rw * 2) - rw;
+      rect(x, 6, 1, 7 + rnd(13), leaf[1]);
+      rect(x + 1, 7, 1, 9, leaf[4]);
+      for (let n = 0; n < 3; n++) rect(x - 2 + (n % 2), 7 + n * 4, 3, 2, leaf[3]);
+    }
+    oval(0, -6, rw, 8, leaf[3]);
+    oval(0, -7, rw - 3, 7, leaf[4]);
+    oval(-3, -7, rw - 8, 4, leaf[5]);
+    for (let j = 0; j < 110; j++) dot(rnd(2 * rw - 6) - rw + 3, rnd(8) - 10, leaf[3 + rnd(3)]);
+
+    function tree(x, y, r, p = leaf) {
+      rect(x - 1, y - r * 2, 3, 2 * r + 1, cliff[1]);
+      rect(x, y - r * 2, 1, 2 * r, cliff[4]);
+      oval(x, y - r * 1.7, r + 1, r, p[0]);
+      for (const [X, Y] of [
+        [x - r * 0.6, y - r * 1.8],
+        [x + r * 0.5, y - r * 2],
+        [x, y - r * 2.6],
+      ]) {
+        oval(X, Y, r - 1, r - 1, p[1]);
+        oval(X, Y - 1, r - 1, r - 2, p[3]);
+        oval(X - 1, Y - 2, r - 2, r - 3, p[4]);
+        rect(X - r * 0.5, Y - r + 1, 3, 1, p[6]);
+        for (let n = 0; n < r * 2; n++) dot(X + rnd(r) - r * 0.5, Y + rnd(r) - r * 0.5 - 2, p[3 + rnd(3)]);
+      }
+    }
+    function fir(x, y, h) {
+      rect(x - 1, y - 8, 2, 8, cliff[1]);
+      for (let j = 0; j < h; j++) {
+        const n = Math.max(0, Math.floor(j * 0.25) - (j % 6 === 0 ? 1 : 0));
+        rect(x - n, y + j - h - 4, 2 * n + 1, 1, leaf[j % 6 ? 1 : 0]);
+        rect(x - n, y + j - h - 4, n + 1, 1, leaf[j % 6 > 1 ? 3 : 2]);
+        if (j % 4 === 0) dot(x - n, y + j - h - 4, leaf[5]);
+      }
+    }
+    const pink = ['#532949', '#81304d', '#ae3552', '#d83e63', '#fc7390', '#ffb4b0', '#ffe8c6'];
+    for (let j = 0; j < 3; j++) {
+      fir(-rw + 11 + j * 6, -11, 18 + rnd(16));
+      fir(rw - 12 - j * 4, -11, 12 + rnd(13));
+    }
+    tree(-rw + 7, -6, 7, kind === 2 ? pink : leaf);
+    tree(rw - 9, -9, 8, kind === 1 ? pink : leaf);
+    function roof(x, y, r, p) {
+      for (let i = 0; i <= r; i++) {
+        rect(x - i, y + i, i * 2 + 1, 1, ink);
+        rect(x - i + 1, y + i, i * 1.4, 1, p);
+        dot(x - i + 1, y + i, '#ffbd55');
+      }
+      rect(x - r, y + r, 2 * r + 1, 2, '#592932');
+    }
+    function hut(x, y, p) {
+      rect(x - 11, y - 13, 23, 14, cliff[0]);
+      rect(x - 10, y - 12, 20, 12, '#dd9661');
+      rect(x - 10, y - 12, 12, 12, white);
+      rect(x - 5, y - 7, 4, 7, cliff[1]);
+      rect(x + 4, y - 8, 4, 5, ink);
+      rect(x + 5, y - 7, 2, 3, night ? gold : '#85ceff');
+      rect(x + 4, y - 20, 3, 7, cliff[1]);
+      roof(x - 4, y - 24, 11, p);
+      for (let j = 0; j < 11; j++) rect(x - 3 + j, y - 24 + j, 9, 1, j % 3 ? p : '#ff8d33');
+    }
+    function flag(x, y) {
+      rect(x, y - 11, 1, 12, ink);
+      rect(x + 1, y - 11, 10, 3, '#fa3e24');
+      rect(x + 1, y - 11, 5, 1, '#ffdd4e');
+      rect(x + 6, y - 8, 6, 1, '#de2437');
+    }
+    function bridge(x, y, n) {
+      for (let i = 0; i < n; i++) {
+        const X = x + i * 4;
+        rect(X, y, 5, 5, cliff[0]);
+        rect(X, y, 3, 3, cliff[4]);
+        rect(X, y, 3, 1, cliff[6]);
+        if (i % 3 === 0) {
+          rect(X, y - 4, 2, 10, cliff[1]);
+          rect(X, y - 4, 2, 1, cliff[6]);
+        }
+      }
+    }
+    if (kind === 0) {
+      hut(16, -6, '#d34628');
+      hut(-22, -6, '#cb361f');
+      for (let j = 0; j < 41; j++) {
+        const w = 5 + Math.floor(j / 10),
+          Y = j - 48;
+        rect(-5 - w, Y, 2 * w + 1, 1, ink);
+        rect(-4 - w, Y, 2 * w - 1, 1, j > 13 && j < 22 ? '#aa2e38' : '#b6ada2');
+        rect(-4 - w, Y, w + 2, 1, j > 13 && j < 22 ? '#ff4b2c' : white);
+      }
+      for (let j = 0; j < 3; j++) rect(-8, -42 + j * 13, 3, 5, ink);
+      rect(-13, -50, 17, 4, ink);
+      rect(-10, -57, 11, 7, ink);
+      rect(-9, -56, 9, 6, gold);
+      rect(-8, -55, 3, 4, white);
+      roof(-5, -66, 9, '#ec3c25');
+      flag(-5, -65);
+      bridge(7, 0, Math.round((rw + 5) / 4));
+    } else if (kind === 1) {
+      hut(18, -8, '#cb4027');
+      for (let j = 0; j < 36; j++) {
+        const w = 7 + Math.floor(j * 0.2);
+        rect(-7 - w, j - 42, w * 2 + 1, 1, ink);
+        rect(-6 - w, j - 42, w * 2 - 1, 1, '#dd935a');
+        rect(-6 - w, j - 42, w + 3, 1, white);
+      }
+      rect(-20, -17, 28, 3, cliff[1]);
+      rect(-10, -14, 6, 8, cliff[1]);
+      roof(-7, -54, 12, '#cd421e');
+      flag(-7, -54);
+      for (let i = 0; i < 9; i++) {
+        const x = 12 + i * 3;
+        rect(x, -9, 2, 5, '#c67228');
+        rect(x, -11, 1, 6, gold);
+      }
+    } else if (kind === 2) {
+      for (let j = 0; j < 3; j++) {
+        rect(-24 + j * 2, -10 - j * 3, 49 - j * 4, 4, ink);
+        rect(-23 + j * 2, -10 - j * 3, 47 - j * 4, 2, '#ebc492');
+      }
+      for (let j = -2; j <= 2; j++) {
+        const x = j * 8;
+        rect(x - 3, -32, 7, 16, ink);
+        rect(x - 2, -31, 4, 14, white);
+        rect(x + 1, -31, 2, 14, '#ba997c');
+      }
+      oval(0, -33, 21, 19, ink);
+      oval(-1, -34, 19, 17, '#345292');
+      oval(-5, -37, 14, 13, '#168db1');
+      oval(-9, -41, 8, 6, '#6ad5d6');
+      for (let j = -1; j <= 1; j++)
+        for (let i = 0; i < 19; i++) dot(j * 10 * Math.cos(i * 0.074), -33 - i, '#ffc455');
+      line(1, -41, 23, -60, ink, 8);
+      line(3, -41, 23, -58, '#ab673e', 6);
+      line(3, -41, 23, -58, '#ffd16b', 3);
+      line(22, -61, 30, -53, ink, 4);
+      line(23, -61, 31, -53, '#73f6ff', 2);
+      rect(-23, -33, 47, 6, ink);
+      rect(-23, -32, 47, 3, gold);
+      rect(-20, -26, 41, 11, '#dab47d');
+      for (let i = -2; i <= 2; i++) {
+        rect(i * 8 - 2, -25, 4, 8, ink);
+        rect(i * 8 - 1, -24, 2, 5, night ? gold : '#258aae');
+      }
+    } else {
+      for (const n of [-1, 1]) {
+        rect(n * 18 - 4, -31, 9, 26, ink);
+        rect(n * 18 - 3, -29, 6, 21, '#b3a9ad');
+        rect(n * 18 - 3, -29, 3, 21, white);
+        rect(n * 18 - 6, -34, 13, 5, ink);
+        rect(n * 18 - 6, -34, 12, 3, gold);
+        rect(n * 18 - 3, -36, 7, 2, leaf[3]);
+      }
+      for (let j = 0; j < 8; j++) {
+        rect(-14 + j, -8 - j * 2, 29 - j * 2, 2, ['#6c7793', white][j % 2]);
+      }
+      for (let j = 0; j < 37; j++) {
+        const w = Math.round(Math.min(9, j * 0.55, (36 - j) * 0.57));
+        rect(-w, j - 62, 1 + w * 2, 1, ink);
+        rect(-w + 1, j - 62, w, 1, '#40effd');
+        rect(0, j - 62, w, 1, '#0c70c2');
+        line(-Math.round(w * 0.45), j - 62, -Math.round(w * 0.45), j - 62, white);
+        dot(w, j - 62, '#9effff');
+      }
+      star(-6, -54, 3, white);
+    }
+    for (let i = 0; i < 24; i++) {
+      const x = rnd(rw - 11) * (i % 2 ? 1 : -1);
+      const y = -3 + rnd(7);
+      rect(x, y, 2, 2, leaf[1]);
+      dot(x, y, [white, gold, '#ff483e'][i % 3]);
+    }
+    if (kind === 1 || kind === 3) {
+      const x = kind === 1 ? -25 : 20;
+      for (let j = 0; j < 5; j++)
+        rect(x + j, -6, 1, 63 + (j % 3) * 3, ['#d5fcff', '#22c4f8', '#aafaff', '#0b9dd6', '#edffff'][j]);
+    }
+    if (night) {
+      g.globalCompositeOperation = 'source-atop';
+      rect(-72, -84, 144, 152, '#15175882');
+      g.globalCompositeOperation = 'source-over';
+      for (let i = -1; i <= 1; i++) {
+        a.shine(i * 16, -13, 7, '#ff8819', 0.65);
+        rect(i * 16 - 1, -15, 2, 4, '#fff3ab');
+      }
+    }
+    return c;
+  }
+
+  function airship(a, x, y, dir, time) {
+    const { g, oval, rect, line, dot } = a;
+    g.save();
+    g.translate(Math.round(x), Math.round(y));
+    g.scale(dir, 1);
+    for (const side of [-1, 1]) {
+      for (let j = 0; j < 8; j++) {
+        rect(-25 + j, side * (j * 0.72 + 1) - 2, 1, 6, ink);
+        rect(-25 + j, side * (j * 0.72 + 1) - 1, 1, 4, '#fa482c');
+      }
+      line(10 * side, 5, 6 * side, 13, ink);
+    }
+    oval(0, 0, 21, 10, ink);
+    oval(0, 0, 20, 9, '#a53026');
+    oval(0, -1, 20, 8, '#ff6526');
+    oval(1, -3, 18, 5, '#ffb538');
+    oval(-1, -5, 12, 2, '#ffe77d');
+    for (let j = -7; j <= 7; j++) {
+      const w = Math.sqrt(1 - (j * j) / 67);
+      for (const n of [-1, 1]) rect(n * 13 * w - 1, j, 3, 1, j > 4 ? '#ffc353' : white);
+    }
+    oval(2, -1, 6, 6, ink);
+    oval(2, -1, 5, 5, '#0193a5');
+    a.star(2, -1, 3, white);
+    rect(-10, 10, 20, 5, ink);
+    rect(-8, 14, 16, 3, ink);
+    rect(-8, 11, 16, 3, '#bc5128');
+    for (let i = -6; i <= 6; i += 4) rect(i, 11, 2, 2, gold);
+    rect(-13, 11, 4, 2, ink);
+    rect(-14, 9, 2, 6, ink);
+    line(-14, 11, -14 + Math.cos(time * 28) * 2, 11 + Math.sin(time * 28) * 5, white);
+    g.restore();
+  }
+
+  function cloud(api) {
+    const { t, award, has, read, write } = api;
+    const page = new Deck(
+      api,
+      t('飞艇航线，方向键驾驶，空格点灯', 'Airship. Arrows steer, Space lights a beacon.'),
+    );
+    const old = read({}) || {};
+    let signals = Number.isInteger(old.signals) ? old.signals & 7 : 0,
+      stamps = Number.isInteger(old.stamps) ? old.stamps & 31 : 0;
+    let delivered = !!old.delivered,
+      night = typeof old.night === 'boolean' ? old.night : document.documentElement.dataset.sky === 'night';
+    const names = [
+      t('起航港', 'Port'),
+      t('风车丘', 'Windmill'),
+      t('摘星台', 'Star Dome'),
+      t('晶泉岛', 'Crystal Isle'),
+    ];
+    const done = (i) => (i === 0 ? delivered : !!(signals & (1 << (i - 1))));
+    const count = (m) => m.toString(2).split('1').length - 1;
+    const signalCount = page.stat(t('信标', 'Beacons'));
+    const stampCount = page.stat(t('风环', 'Rings'));
+    const shift = page.key(page.menu, '', () => {
+      night = !night;
+      save();
+      build();
+      update();
+      page.request();
+    });
+    const launch = page.key(page.actions, '', runPrimary, 'qh-primary');
+    const second = page.key(page.actions, '', runSecond);
+    const gauge = node('div', 'qh-gauge'),
+      zone = node('div', 'qh-zone'),
+      needle = node('div', 'qh-needle');
+    gauge.append(zone, needle);
+    page.text.prepend(gauge);
+    const spots = names.map((text, i) => page.spot(i, text, () => navigate(i)));
+    let world,
+      points,
+      rings,
+      ship = { x: 0, y: 0, dir: 1 },
+      auto = null,
+      located = false;
+    let moored = -1,
+      speed = 0,
+      phase = 0,
+      misses = 0,
+      left = 0.4,
+      width = 0.3;
+    const keys = new Set();
+    function save() {
+      write({ signals, stamps, delivered, night });
+    }
+    function badge(n) {
+      if (!has('cloud-' + n)) award('cloud-' + n);
+    }
+    function build() {
+      const { w, h, mobile } = page;
+      const previous = world;
+      world = {
+        ...skyScene(w, h, night),
+        w,
+        h,
+        tiles: [0, 1, 2, 3].map((i) => buildIsland(i, night, mobile ? 0.87 : 1)),
+      };
+      const pos = mobile
+        ? [
+            [0.213, 0.703],
+            [0.236, 0.265],
+            [0.756, 0.275],
+            [0.782, 0.73],
+          ]
+        : [
+            [0.143, 0.68],
+            [0.25, 0.286],
+            [0.69, 0.289],
+            [0.823, 0.71],
+          ];
+      points = pos.map(([x, y], i) => {
+        const X = Math.round(w * x),
+          Y = Math.round(h * y),
+          side = i < 2 ? 1 : -1;
+        page.locate(spots[i], X, Y + (mobile ? 38 : 36));
+        return { x: X, y: Y, tx: X + side * (mobile ? 38 : 50), ty: Y - 17 };
+      });
+      const mid = (i, j) => [(points[i].tx + points[j].tx) * 0.5, (points[i].ty + points[j].ty) * 0.5];
+      rings = [mid(0, 1), mid(1, 2), mid(2, 3), mid(3, 0), [w * 0.5, h * 0.46]];
+      if (!mobile) {
+        rings[0][1] += 19;
+        rings[0][0] -= 10;
+        rings[2][1] += 18;
+        rings[2][0] += 12;
+      }
+      if (!located) {
+        ship.x = points[0].tx;
+        ship.y = points[0].ty;
+        located = true;
+      } else if (previous.w !== w) {
+        ship.x *= w / previous.w;
+        ship.y *= h / previous.h;
+        auto = null;
+        moored = -1;
+        update();
+      }
+    }
+    function update() {
+      shift.textContent = night ? t('换成白天', 'Daylight') : t('换成夜晚', 'Nightfall');
+      signalCount(count(signals) + '/3');
+      stampCount(count(stamps) + '/5');
+      spots.forEach((el, i) => {
+        el.classList.toggle('qh-lit', done(i));
+        el.setAttribute('aria-pressed', String(moored === i || auto?.id === i));
+        el.setAttribute('aria-label', names[i] + (done(i) ? t(' · 已完成', ' · Complete') : ''));
+      });
+      const tune = moored > 0 && !done(moored);
+      gauge.hidden = !tune || !page.anim;
+      if (tune) {
+        page.say(
+          names[moored] + t(' · 收到风讯！', ' · A signal!'),
+          page.anim
+            ? t(
+                '指针进入绿带时点灯。点错可再试。',
+                'Light it when the needle reaches green. Try as often as you like.',
+              )
+            : t('风讯稳定，可以点灯。', 'Steady signal. Light this beacon.'),
+        );
+        launch.textContent = t('点亮信标', 'Light beacon');
+        second.textContent = t('离港', 'Leave');
+      } else {
+        const next = signals !== 7 ? names[[1, 2, 3].find((i) => !done(i))] : names[0];
+        const message = delivered
+          ? t('三封回信已投进港口的红邮筒。', 'Three letters delivered to the red postbox.')
+          : signals === 7
+            ? t('三盏信标齐亮。快回起航港送信！', 'All three lit. Bring the letters to Port!')
+            : t('穿过金色风环，点亮三座浮岛。', 'Sail through golden rings and light three sky islands.');
+        page.say(
+          message,
+          t(
+            '点地图或用方向键驾驶，点击岛名可直达。',
+            'Tap the sky or use arrows. Select an island to cruise there.',
+          ),
+        );
+        launch.textContent = delivered ? t('再飞一趟', 'Fly again') : t('飞往', 'To ') + next;
+        second.textContent = t('寻风环', 'Chase ring');
+      }
+      second.hidden = !tune && stamps === 31;
+      page.request();
+    }
+    function runPrimary() {
+      if (moored > 0 && !done(moored)) {
+        const u = (Math.sin(phase) + 1) / 2;
+        if (page.anim && (u < left || u > left + width)) {
+          misses++;
+          width = Math.min(1, width + 0.19);
+          left = clamp(left - 0.095, 0, 1 - width);
+          zone.style.left = left * 100 + '%';
+          zone.style.width = width * 100 + '%';
+          page.flash(t('差一点，绿带变宽了！', 'Close! The green band is wider.'), 950);
+          return;
+        }
+        signals |= 1 << (moored - 1);
+        save();
+        page.flash(names[moored] + t('亮起来了！', ' shines!'));
+        moored = -1;
+        update();
+        if (signals === 7) badge(2);
+      } else if (delivered) {
+        signals = 0;
+        stamps = 0;
+        delivered = false;
+        auto = null;
+        moored = -1;
+        ship.x = points[0].tx;
+        ship.y = points[0].ty;
+        save();
+        update();
+      } else navigate([1, 2, 3].find((i) => !done(i)) || 0);
+    }
+    function runSecond() {
+      if (moored > 0 && !done(moored)) {
+        moored = -1;
+        update();
+        return;
+      }
+      const ring = rings.find((_, i) => !(stamps & (1 << i)));
+      if (ring) target(ring[0], ring[1]);
+    }
+    function target(x, y, id = -1) {
+      moored = -1;
+      keys.clear();
+      auto = { x: clamp(x, 18, page.w - 18), y: clamp(y, 14, page.h - 17), id };
+      update();
+    }
+    function navigate(id) {
+      const p = points[id];
+      target(p.tx, p.ty, id);
+    }
+    function arrive(i) {
+      moored = i;
+      auto = null;
+      keys.clear();
+      if (i === 0 && signals === 7 && !delivered) {
+        delivered = true;
+        save();
+        update();
+        badge(3);
+        page.flash(t('邮戳落下，云端航线开通！', 'Stamped and delivered!'));
+        return;
+      }
+      if (i > 0 && !done(i)) {
+        phase = -Math.PI / 2;
+        misses = 0;
+        width = 0.35;
+        left = [0, 0.14, 0.52, 0.35][i];
+        zone.style.left = left * 100 + '%';
+        zone.style.width = width * 100 + '%';
+      }
+      update();
+    }
+    function tick(dt) {
+      if (moored > 0 && !done(moored)) {
+        if (page.anim) {
+          phase += dt * 2.35;
+          needle.style.left = 50 + Math.sin(phase) * 50 + '%';
+        }
+        return false;
+      }
+      speed = Math.max(0, speed - dt);
+      let dx = 0,
+        dy = 0;
+      if (auto) {
+        dx = auto.x - ship.x;
+        dy = auto.y - ship.y;
+      } else {
+        dx = Number(keys.has('ArrowRight')) - Number(keys.has('ArrowLeft'));
+        dy = Number(keys.has('ArrowDown')) - Number(keys.has('ArrowUp'));
+      }
+      let dist = Math.hypot(dx, dy);
+      if (!dist && !auto) return false;
+      if (Math.abs(dx) > 0.1) ship.dir = Math.sign(dx);
+      const step = dt * (page.mobile ? 97 : 127) * (speed > 0 ? 1.54 : 1);
+      const f = auto ? Math.min(1, step / (dist || 1)) : step / (dist || 1);
+      ship.x = clamp(ship.x + dx * f, 16, page.w - 16);
+      ship.y = clamp(ship.y + dy * f, 12, page.h - 16);
+      rings.forEach(([x, y], i) => {
+        if (!(stamps & (1 << i)) && Math.hypot(x - ship.x, y - ship.y) < 15) {
+          stamps |= 1 << i;
+          speed = 1.42;
+          save();
+          update();
+          badge(1);
+          page.flash(
+            stamps === 31
+              ? t('五道顺风，全部捕获！', 'All five currents caught!')
+              : t('顺风加速！', 'Tailwind!'),
+            880,
+          );
+        }
+      });
+      if (auto && dist <= step + 0.001) {
+        const id = auto.id;
+        auto = null;
+        if (id !== -1) arrive(id);
+        else update();
+      } else if (!auto) {
+        const id = points.findIndex((p) => Math.hypot(p.tx - ship.x, p.ty - ship.y) < 13);
+        if (id >= 0 && !done(id)) arrive(id);
+      }
+      return !!auto || keys.size > 0;
+    }
+    function paint(a, time) {
+      const { w, h } = page;
+      const { g, rect, dot, ring, oval, line } = a;
+      g.drawImage(world.c, 0, 0);
+      const drift = Math.round((time * 3) % w);
+      for (const x of [-drift, w - drift]) g.drawImage(world.front, x, Math.round(h * 0.805));
+      if (night)
+        for (let i = 0; i < 17; i++)
+          if (Math.sin(time * 2 + i) > 0.3) a.star((i * 91) % w, (i * 41) % Math.round(h * 0.67), 1);
+      for (const [i, p] of points.entries()) {
+        const { x, y, tx, ty } = p;
+        const bob = Math.round(Math.sin(time * 1.1 + i * 2) * 1.5);
+        g.drawImage(world.tiles[i], x - 72, y - 84 + bob);
+        if (i === 1) {
+          const X = x - 7,
+            Y = y - 35 + bob;
+          for (let n = 0; n < 4; n++) {
+            const angle = n * Math.PI * 0.5 + time * (done(1) ? 1.2 : 0.38) + 0.34;
+            const u = Math.cos(angle),
+              v = Math.sin(angle);
+            line(X, Y, X + u * 22, Y + v * 22, ink, 2);
+            for (let j = 7; j < 22; j++)
+              line(
+                X + u * j,
+                Y + v * j,
+                X + u * j - v * 5,
+                Y + v * j + u * 5,
+                j % 5 === 0 ? '#a96633' : white,
+              );
+          }
+          oval(X, Y, 3, 3, ink);
+          oval(X, Y, 2, 2, gold);
+        }
+        if (i === 1 || i === 3) {
+          const X = x + (i === 1 ? -25 : 20);
+          for (let k = 0; k < 8; k++) rect(X + (k % 4), y + ((k * 13 + time * 21) % 58), 1, 4, white);
+        }
+        if (i === 0) {
+          rect(x + 28, y - 13, 8, 13, ink);
+          rect(x + 29, y - 12, 6, 11, '#f23b24');
+          rect(x + 30, y - 10, 4, 2, ink);
+        }
+        const lit = done(i) || (!i && signals === 7);
+        line(tx, ty + 2, tx, y + 2, ink, 2);
+        oval(tx, ty, 6, 6, ink);
+        oval(tx, ty, 5, 5, lit ? lime : gold);
+        if (lit) {
+          a.shine(tx, ty, 14, '#fff267', 0.5);
+          a.star(tx, ty, 3);
+          for (let k = 0; k < 5; k++)
+            dot(tx + Math.sin(k * 4) * 6, ty - 5 - ((time * 9 + k * 5) % 19), white);
+        } else {
+          rect(tx - 1, ty - 4, 2, 5, ink);
+          rect(tx - 1, ty + 2, 2, 2, ink);
+        }
+      }
+      if (auto) {
+        const dx = auto.x - ship.x,
+          dy = auto.y - ship.y,
+          n = Math.hypot(dx, dy) / 8;
+        for (let i = 1; i < n; i++) oval(ship.x + (dx * i) / n, ship.y + (dy * i) / n, 1, 1, white);
+        ring(auto.x, auto.y, 9, 9, white);
+      }
+      rings.forEach(([x, y], i) => {
+        const used = stamps & (1 << i);
+        if (used) {
+          a.star(x, y, 2, lime);
+          return;
+        }
+        const Y = y + Math.round(Math.sin(i + time * 2) * 2);
+        ring(x, Y, 8, 13, '#9a511b', 3);
+        ring(x, Y, 8, 13, gold, 2);
+        ring(x, Y, 7, 12, white);
+        a.star(x + 7, Y - 7, 3, gold);
+        for (let j = 0; j < 3; j++) {
+          const X = x + 10 + ((j * 6 + time * 13) % 17);
+          rect(X, Y + j * 3 - 3, j + 2, 1, white);
+        }
+      });
+      if (speed > 0 && page.anim)
+        for (let j = 0; j < 6; j++) {
+          rect(
+            ship.x - ship.dir * (19 + ((j * 5 + time * 70) % 21)),
+            ship.y - 6 + j * 3,
+            3 + (j % 3),
+            1,
+            white,
+          );
+        }
+      airship(a, ship.x, ship.y + Math.sin(time * 2) * 1.4, ship.dir, time);
+    }
+    const aliases = { KeyW: 'ArrowUp', KeyS: 'ArrowDown', KeyA: 'ArrowLeft', KeyD: 'ArrowRight' };
+    const code = (e) => aliases[e.code] || e.code;
+    function key(e) {
+      if (e.code === 'Space' || e.code === 'Enter') {
+        if (!e.repeat) runPrimary();
+        return true;
+      }
+      const k = code(e);
+      if (!k.startsWith('Arrow')) return false;
+      if (moored > 0 && !done(moored)) return true;
+      if (auto || moored !== -1) {
+        auto = null;
+        moored = -1;
+        update();
+      }
+      keys.add(k);
+      page.request();
+      return true;
+    }
+    page.on(window, 'keyup', (e) => keys.delete(code(e)));
+    page.on(page.canvas, 'pointerdown', (e) => {
+      if (!page.active() || !e.isPrimary) return;
+      page.canvas.focus({ preventScroll: true });
+      const [x, y] = page.point(e);
+      const id = points.findIndex(
+        (p) => Math.hypot(p.x - x, p.y - y - 8) < 46 || Math.hypot(p.tx - x, p.ty - y) < 18,
+      );
+      if (id !== -1) navigate(id);
+      else target(x, y);
+    });
+    page.start({ build, tick, paint, key, cancel: () => keys.clear(), resume: update });
+    update();
+  }
+  window.IslandTrips.register('cloud', cloud);
+})();
+;
+/* game/snow.js */
+// Frostpine: a downhill run, a thermal pool, and a quiet night behind the telescope.
+(() => {
+  'use strict';
+  window.IslandTrips.register('snow', (api) => {
+    const { t, award, has, read, write } = api;
+    const { Deck, draw, canvas, mix, clamp, seeded, ink, white, gold } = window.TripSkies;
+    const ui = new Deck(
+      api,
+      t(
+        '雪道，温泉与星空。方向键选择，空格确认。',
+        'Snow trail, springs and stars. Arrows to move, Space to act.',
+      ),
+    );
+    const data = read({}) || {};
+    let night =
+      typeof data.night === 'boolean' ? data.night : document.documentElement.dataset.sky === 'night';
+    let best = Number.isFinite(data.best) ? clamp(Math.round(data.best), 0, 7) : 0;
+    let landed = !!data.landed,
+      rested = !!data.rested,
+      taken = !!data.taken;
+    let mode = landed ? 'village' : 'ready',
+      paused = false;
+    let world, grounds, profile;
+    let meter = 0,
+      lane = 0,
+      aim = 0,
+      score = 0,
+      next = 0,
+      missed = false;
+    let dial = 0,
+      angles = [4, 2, 3];
+    const gates = [0, -1, 1, 0, 1, -1, 1];
+    const progress = ui.stat(t('旗门', 'Gates'));
+    const record = ui.stat(t('最好', 'Best'));
+    const weather = ui.key(ui.menu, '', () => {
+      night = !night;
+      save();
+      build();
+      panel();
+    });
+    const switcher = ui.key(ui.menu, '', () => {
+      if (mode === 'ski') {
+        paused = !paused;
+        panel();
+        return;
+      }
+      if (mode === 'align' || mode === 'photo' || mode === 'bath') {
+        set('village');
+        return;
+      }
+      set(landed && mode === 'ready' ? 'village' : 'ready');
+    });
+    const left = ui.key(ui.actions, t('向左', 'Left'), () => move(-1), 'qh-steer');
+    const right = ui.key(ui.actions, t('向右', 'Right'), () => move(1), 'qh-steer');
+    const main = ui.key(ui.actions, '', primary, 'qh-primary');
+    const extra = ui.key(ui.actions, '', secondary);
+    const starKeys = [0, 1, 2].map((i) => ui.key(ui.actions, '', () => rotate(i), 'qh-star-key'));
+    const pool = ui.spot('spring', t('雪中温泉', 'Springs'), bath);
+    const dome = ui.spot('scope', t('观测台', 'Observatory'), observe);
+    function save() {
+      write({ night, best, landed, rested, taken });
+    }
+    function get(n) {
+      if (!has('snow-' + n)) award('snow-' + n);
+    }
+    function set(to) {
+      mode = to;
+      paused = false;
+      ui.flash('');
+      if (to === 'ski') {
+        meter = 0;
+        lane = 0;
+        aim = 0;
+        score = 0;
+        next = 0;
+        missed = false;
+      }
+      panel();
+      ui.canvas.focus({ preventScroll: true });
+    }
+    function bath() {
+      if (!landed) return;
+      rested = true;
+      save();
+      set('bath');
+      get(2);
+    }
+    function observe() {
+      if (!landed) return;
+      if (!night) {
+        night = true;
+        build();
+        save();
+      }
+      if (!taken) {
+        angles = [4, 2, 3];
+        dial = 0;
+      }
+      set(taken ? 'photo' : 'align');
+    }
+    const aligned = () => angles.every((x) => x === 0);
+    function rotate(i) {
+      if (mode !== 'align' || angles[i] === 0) return;
+      dial = i;
+      angles[i] = (angles[i] + 1) % 6;
+      if (!angles[i]) dial = angles.findIndex((x) => x !== 0);
+      panel();
+    }
+    function capture() {
+      if (!aligned()) return;
+      taken = true;
+      save();
+      set('photo');
+      get(3);
+    }
+    function primary() {
+      switch (mode) {
+        case 'ready':
+          set('ski');
+          break;
+        case 'ski':
+          if (paused) {
+            paused = false;
+            panel();
+          } else if (!ui.anim) gate();
+          break;
+        case 'village':
+          bath();
+          break;
+        case 'bath':
+          observe();
+          break;
+        case 'align':
+          capture();
+          break;
+        case 'photo':
+          postcard();
+          break;
+      }
+    }
+    function secondary() {
+      if (mode === 'village') observe();
+      else if (mode === 'photo' || mode === 'bath') set('village');
+      else if (mode === 'align') {
+        angles = [4, 2, 3];
+        dial = 0;
+        panel();
+      } else if (mode === 'ski' && paused) set('ready');
+      else set('ski');
+    }
+    function panel() {
+      const running = mode === 'ski',
+        puzzle = mode === 'align',
+        village = mode === 'village';
+      progress(score + '/7');
+      record(best + '/7');
+      pool.hidden = dome.hidden = !village;
+      pool.classList.toggle('qh-lit', rested);
+      dome.classList.toggle('qh-lit', taken);
+      switcher.hidden = mode === 'ready' && !landed;
+      switcher.textContent = running
+        ? paused
+          ? t('继续', 'Resume')
+          : t('暂停', 'Pause')
+        : village
+          ? t('回雪道', 'Ski again')
+          : t('回村', 'Village');
+      weather.hidden = puzzle || mode === 'photo';
+      weather.textContent = night ? t('看日出', 'Daylight') : t('看极光', 'Nightfall');
+      left.hidden = right.hidden = !running || paused;
+      main.hidden = running && !paused && ui.anim;
+      main.disabled = puzzle && !aligned();
+      extra.hidden = mode === 'ready' || (running && !paused);
+      starKeys.forEach((button, i) => {
+        button.hidden = !puzzle;
+        button.textContent = ['I', 'II', 'III'][i] + ' · ' + ((6 - angles[i]) % 6);
+        button.setAttribute('aria-pressed', String(!angles[i]));
+        button.setAttribute(
+          'aria-label',
+          t(
+            '第' + (i + 1) + '颗星，还差' + ((6 - angles[i]) % 6) + '格',
+            'Star ' + (i + 1) + ', ' + ((6 - angles[i]) % 6) + ' steps left',
+          ),
+        );
+      });
+      if (mode === 'ready') {
+        main.textContent = t('出发滑雪', 'Start run');
+        ui.say(
+          t('滑过三道旗门，就能带走雪松别针。', 'Pass three gates in one run for the Pine Pin.'),
+          ui.anim
+            ? t(
+                '点击雪道选方向，或用左右键。山脚有温泉。',
+                'Tap a lane or steer with arrows. A hot spring awaits below.',
+              )
+            : t(
+                '逐门滑行。选好方向，按空格或滑行通过。',
+                'One gate at a time. Choose a lane and press Glide or Space.',
+              ),
+        );
+      } else if (running) {
+        main.textContent = paused ? t('继续滑行', 'Resume') : t('滑行', 'Glide');
+        extra.textContent = t('重新出发', 'Restart');
+        const laneNames = [t('左', 'Left'), t('中', 'Center'), t('右', 'Right')];
+        ui.say(
+          paused
+            ? t('雪道已暂停。', 'Run paused.')
+            : t(
+                '旗门在' + laneNames[gates[next] + 1] + '道 · 你在' + laneNames[aim + 1] + '道',
+                'Next gate: ' + laneNames[gates[next] + 1] + ' · Your lane: ' + laneNames[aim + 1],
+              ),
+          paused
+            ? t('按空格继续。', 'Space to resume.')
+            : ui.anim
+              ? t('左右换道，穿过两面红旗之间。', 'Steer between the two red flags.')
+              : t('点雪道选道，再按滑行。', 'Tap a lane, then Glide.'),
+        );
+      } else if (village) {
+        main.textContent = t('泡温泉', 'Hot spring');
+        extra.textContent = t('观测极光', 'Observe');
+        ui.say(
+          next === 7
+            ? t(
+                '抵达雪谷！七座旗门穿过了 ' + score + ' 座。',
+                'Snowvale! You cleared ' + score + ' of seven gates.',
+              )
+            : t('雪谷到了。木桥边的温泉正冒着热气。', 'Snowvale. Steam rises beside the old wooden bridge.'),
+          t('点温泉休息，或去山上的观测台。', 'Visit the spring or climb to the observatory.'),
+        );
+      } else if (mode === 'bath') {
+        main.textContent = t('去观测台', 'Observatory');
+        extra.textContent = t('回村', 'Village');
+        ui.say(
+          t(
+            '信使把冻僵的脚爪浸进热水，一颗温泉石滚到了脚边。',
+            'Quetzal dips chilly toes in the pool. A smooth, warm pebble rolls over.',
+          ),
+          t('雪落到水里，连一声响也没有。', 'Snow falls on the water without a sound.'),
+        );
+      } else if (puzzle) {
+        main.textContent = t('拍下极光', 'Take photo');
+        extra.textContent = t('重置', 'Reset');
+        ui.say(
+          aligned()
+            ? t('三颗星都对齐了。按下快门！', 'All three stars aligned. Take the shot!')
+            : t(
+                '把三颗星送进金框。按数字 1、2、3 或点星轨。',
+                'Guide stars to the gold frames. Tap an orbit or press 1, 2, 3.',
+              ),
+          t('每次前进一格，按钮数字是剩余步数。', 'Each tap moves one step. Buttons show steps left.'),
+        );
+      } else {
+        main.textContent = t('保存照片', 'Save photo');
+        extra.textContent = t('回村', 'Village');
+        ui.say(
+          t('北方的天空给你寄了一封绿色的信。', 'A letter in green, sent by the northern sky.'),
+          t('极光底片 · 雪谷观测台', 'Aurora Film · Snowvale Observatory'),
+        );
+      }
+      ui.actions.classList.toggle('qh-align', puzzle);
+      ui.request();
+    }
+
+    function mountain(w, h) {
+      const c = canvas(w, h),
+        a = draw(c),
+        { rect, dot, line, oval } = a,
+        r = seeded(797);
+      const horizon = Math.round(h * 0.474);
+      const shades = night
+        ? ['#071437', '#142d68', '#356192', '#71c7cb']
+        : ['#12559e', '#359ee0', '#b3eef9', '#fff0c3'];
+      a.gradient(0, horizon, [
+        [0, shades[0]],
+        [0.42, shades[1]],
+        [0.8, shades[2]],
+        [1, shades[3]],
+      ]);
+      if (night) {
+        for (let j = 0; j < 195; j++) {
+          const x = r(w),
+            y = r(horizon);
+          if (j % 14) dot(x, y, white);
+          else a.star(x, y, 1, '#bbefff');
+        }
+        // Three hanging curtains of light. Columns vary in height and tint.
+        for (let n = 0; n < 3; n++) {
+          for (let x = 0; x < w; x++) {
+            const y = Math.floor(
+              h * (0.135 + n * 0.053) + Math.sin(x * 0.028 + n) * 16 + Math.sin(x * 0.047) * 6,
+            );
+            const len = 44 + r(22) + Math.floor(12 * Math.sin(x * 0.17));
+            const col = n === 0 ? '#99e6ff' : n === 1 ? '#42ffbd' : '#ad93ff';
+            for (let j = 0; j < 10; j++) {
+              a.g.globalAlpha = (1 - j * 0.1) * (0.48 + Math.sin(x * 0.27) * 0.13);
+              rect(x, y - Math.floor((j * len) / 10), 1, Math.ceil(len / 10), col);
+            }
+            a.g.globalAlpha = 1;
+          }
+        }
+      } else {
+        for (let j = 0; j < 28; j++) {
+          const x = r(w),
+            y = r(horizon * 0.67);
+          a.g.globalAlpha = 0.41;
+          rect(x, y, r(32) + 14, 1, white);
+          if (j % 3 === 0) oval(x + 8, y - 2, 16, 3, white);
+        }
+        a.g.globalAlpha = 1;
+      }
+      const sx = w * 0.76,
+        sy = h * 0.13;
+      a.shine(sx, sy, 28, night ? '#a9f5ff' : '#fffaab', 0.64);
+      oval(sx, sy, 12, 12, night ? '#feffd7' : '#fff9da');
+      if (night) oval(sx + 4, sy - 4, 10, 10, '#2a6e97');
+      const peaks = night
+        ? ['#0b214f', '#20396a', '#36588b', '#6a94c1', '#a2d5de']
+        : ['#345499', '#5683bd', '#7cb2dc', '#bbddfa', '#fffdf6'];
+      // Ridgelines emerge from behind one another. White spurs run down the lit face.
+      for (let j = 0; j < 3; j++) {
+        const base = horizon - j * 2,
+          amp = h * (0.155 + j * 0.035);
+        for (let x = 0; x < w; x++) {
+          const k = x / w;
+          const z = Math.sin(x * 0.21 + j) * 2 + Math.sin(x * 0.65) * 1.1 + r(2);
+          const rise =
+            j === 1
+              ? 1.18 - Math.abs(k - 0.38) * 3.8
+              : Math.abs(Math.sin(k * 8 + j * 0.8)) * (0.45 + j * 0.18);
+          const tall = Math.max(0, Math.floor(amp * (rise + 0.22 * Math.sin(x * 0.042 + j)) + z));
+          if (!tall) continue;
+          const top = base - tall;
+          rect(x, top, 1, horizon - top, peaks[Math.max(0, 2 - j)]);
+          const light = Math.cos(x * 0.12) * 0.4 + Math.sin(x * 0.057 + j);
+          const snow = Math.floor(tall * (0.27 + light * 0.12 + r(5) * 0.012));
+          for (let v = 0; v < tall; v++) {
+            const vein =
+              Math.sin((x + v * 0.76) * 0.18 + j + top * 0.012) + Math.cos((x + v * 0.78) * 0.66) * 0.27;
+            const tint = v < snow + vein * 5 ? (vein > 0.49 ? 3 : 4) : vein > 0.64 ? 1 : vein < -0.46 ? 3 : 2;
+            dot(x, top + v, peaks[tint]);
+          }
+        }
+      }
+      const wood = night ? ['#274572', '#1b355c', '#0a2345'] : ['#649cbc', '#407fa0', '#2b617c'];
+      for (let j = 0; j < 3; j++)
+        for (let x = 0; x < w; x += 2) {
+          const hh = Math.floor(
+            4 + 5 * (1 + Math.sin(x * 0.037 + j)) + r(5) + Math.pow(Math.abs(x / w - 0.5), 2) * 55,
+          );
+          const y = horizon - hh + j * 3;
+          rect(x, y, 2, hh, wood[j]);
+          if (!r(3)) line(x, y - 4, x - 1, y + 2, wood[j]);
+        }
+      return { c, horizon };
+    }
+    function pine(a, x, y, h) {
+      const { rect, oval } = a,
+        tree = night
+          ? ['#081632', '#0b2548', '#1e4763', '#4d86ad', '#bcddff']
+          : ['#152b48', '#154460', '#19666d', '#9fcdef', '#f9ffff'];
+      h = Math.round(h);
+      oval(x + h * 0.09, y, Math.round(h * 0.23), Math.round(h * 0.045), '#1a3e713d');
+      rect(x - h * 0.04, y - h, Math.max(1, h * 0.08), h, tree[0]);
+      for (let i = 0; i < 5; i++) {
+        const base = Math.floor(h * (0.32 + i * 0.14)),
+          span = h * (0.095 + i * 0.04);
+        for (let j = 0; j < h * 0.28; j++) {
+          const w = Math.round((span * j) / (h * 0.28));
+          const Y = y - h + base - h * 0.28 + j;
+          rect(x - w, Y, 2 * w + 1, 1, tree[0]);
+          rect(x - w, Y, Math.floor(1.36 * w) + 1, 1, tree[2]);
+          if (j < h * 0.165) {
+            rect(x - w, Y, w * 2 + 1, 1, tree[3]);
+            rect(x - w, Y, w + 1, 1, tree[4]);
+          }
+        }
+      }
+    }
+    function house(a, x, y, s) {
+      const { rect, oval, dot, line, g } = a;
+      g.save();
+      g.translate(Math.round(x), Math.round(y));
+      g.scale(s, s);
+      oval(1, 2, 30, 5, '#16386656');
+      rect(-23, -25, 50, 26, ink);
+      rect(-22, -24, 46, 22, '#93462e');
+      for (let j = -23; j < 0; j += 4) rect(-21, j, 45, 1, '#c06c3b');
+      rect(11, -43, 7, 19, ink);
+      rect(12, -42, 4, 18, '#bc7864');
+      rect(9, -45, 10, 4, white);
+      for (let j = 0; j < 21; j++) {
+        const X = -6 - j;
+        rect(X, -43 + j, 12 + j * 2, 1, '#672d3f');
+        rect(X + 1, -43 + j, 2 * j, 1, '#b05d3a');
+        rect(X, -43 + j, 5, 1, white);
+        rect(-6 + j, -43 + j, 14, 1, night ? '#79a6d0' : '#c7effe');
+        rect(-6 + j, -43 + j, 5, 1, white);
+      }
+      for (let i = -1; i <= 1; i++) {
+        const X = i * 15;
+        rect(X - 5, -17, 11, 10, ink);
+        rect(X - 4, -16, 9, 8, '#ffab37');
+        rect(X - 4, -16, 4, 7, white);
+        rect(X, -16, 1, 8, '#81382f');
+        rect(X - 4, -13, 9, 1, '#8f4d33');
+        a.shine(X, -11, 10, '#ff8e20', night ? 0.62 : 0.2);
+      }
+      rect(-9, -33, 7, 7, ink);
+      rect(-8, -32, 5, 5, gold);
+      rect(-24, -2, 51, 3, white);
+      rect(-22, -24, 47, 2, ink);
+      rect(-23, -24, 49, 1, white);
+      rect(8, -16, 10, 15, ink);
+      rect(9, -15, 8, 13, '#4f333a');
+      rect(10, -14, 6, 5, gold);
+      for (const x of [-21, -8, 5]) rect(x, -5, 9, 2, '#ffc46b');
+      g.restore();
+    }
+    function village(w, h) {
+      const c = canvas(w, h),
+        a = draw(c),
+        { rect, oval, line } = a,
+        r = seeded(228);
+      a.g.drawImage(world.c, 0, 0);
+      const top = world.horizon;
+      const snow = night ? ['#4d73a3', '#6286bb', '#9bc6e2'] : ['#8abbe0', '#d7eeff', '#fffef9'];
+      a.gradient(top, h, [
+        [0, snow[0]],
+        [0.39, snow[1]],
+        [1, snow[2]],
+      ]);
+      for (let j = 0; j < 175; j++) rect(r(w), top + r(h - top), 3 + r(19), 1, snow[2]);
+      for (let i = 0; i < 35; i++) pine(a, r(w), top + r(24), 22 + r(34));
+      const ox = Math.round(w * 0.76),
+        oy = Math.round(h * 0.62);
+      const px = Math.round(w * 0.247),
+        py = Math.round(h * 0.79);
+      for (let x = 21; x < ox - 49; x += 39) house(a, x, top + r(8) + 16, 0.7);
+      for (let x = 6; x < ox - 50; x += 52) {
+        pine(a, x, top + 30, 28 + r(18));
+        if (x > 17 && x < ox - 84) house(a, x + 10, top + 40, 0.97);
+      }
+      for (let x = 14; x < ox - 21; x += 11) {
+        rect(x, top + 43, 3, 7, '#623542');
+        rect(x, top + 42, 3, 2, white);
+        rect(x, top + 45, 12, 2, '#8e6054');
+        rect(x, top + 44, 12, 1, white);
+      }
+      house(a, ox - 40, oy, 0.88);
+      rect(ox - 22, oy - 26, 45, 27, ink);
+      rect(ox - 20, oy - 25, 41, 24, '#b68270');
+      oval(ox, oy - 30, 24, 22, ink);
+      oval(ox, oy - 31, 22, 20, '#3078a3');
+      oval(ox - 6, oy - 36, 13, 13, '#6ccbd1');
+      for (let j = 0; j < 20; j++) {
+        rect(ox - 9 + j, oy - 41 - j * 0.61, 7, 8, ink);
+        rect(ox - 9 + j, oy - 40 - j * 0.61, 6, 4, '#ffd67b');
+      }
+      line(ox + 11, oy - 56, ox + 17, oy - 47, ink, 5);
+      line(ox + 12, oy - 56, ox + 18, oy - 48, '#caefff', 2);
+      rect(ox - 25, oy - 28, 51, 5, ink);
+      rect(ox - 25, oy - 27, 51, 2, white);
+      rect(ox - 22, oy - 23, 45, 22, '#a28679');
+      for (let j = 0; j < 5; j++) {
+        rect(ox - 19 + j * 8, oy - 19, 6, 13, ink);
+        rect(ox - 18 + j * 8, oy - 18, 4, 10, gold);
+      }
+      for (let j = 0; j < 24; j++) {
+        const X = mix(px + 50, ox, j / 24),
+          Y = mix(py + 8, oy + 3, j / 24);
+        rect(X, Y - 4, Math.round(w * 0.031), 10, ink);
+        rect(X, Y - 3, Math.round(w * 0.031) - 1, 8, '#be774f');
+        rect(X, Y - 3, Math.round(w * 0.031), 1, '#ffcb89');
+        if (j % 3 === 0) {
+          rect(X, Y - 10, 2, 9, '#633142');
+          rect(X - 1, Y - 11, 4, 2, '#ff863b');
+        }
+      }
+      line(px + 49, py - 1, ox, oy - 7, '#733138', 2);
+      for (let i = 0; i < 7; i++) pine(a, ox + 42 + r(64), oy + r(28), 36 + r(54));
+      for (let j = 0; j < 2; j++) {
+        const x = px + 58 + j * 27;
+        rect(x, py - 23 - j * 7, 3, 27, ink);
+        rect(x - 3, py - 28 - j * 7, 9, 10, ink);
+        rect(x - 2, py - 27 - j * 7, 7, 7, gold);
+        a.shine(x + 1, py - 24 - j * 7, 13, '#ff9225');
+      }
+      oval(px, py, 61, 22, ink);
+      oval(px, py - 3, 59, 21, '#147492');
+      oval(px, py - 4, 49, 17, '#18acb4');
+      for (let j = 0; j < 35; j++) rect(px - 41 + r(79), py - 14 + r(21), r(12) + 1, 1, '#90eee3');
+      for (let j = 0; j < 17; j++) {
+        const X = px + Math.sin(j * 0.37) * 59,
+          Y = py + Math.cos(j * 0.37) * 21;
+        oval(X, Y, 8, 5, ink);
+        oval(X, Y - 1, 7, 5, '#534c5c');
+        oval(X, Y - 4, 6, 2, white);
+      }
+      for (let j = 0; j < 9; j++) pine(a, r(42), py + r(25), 51 + r(41));
+      for (let j = 0; j < 12; j++) pine(a, w - r(82), h + r(30), 46 + r(67));
+      for (let j = 0; j < 15; j++) pine(a, r(w * 0.42), h + 6, 21 + r(20));
+      const sx = w * 0.634,
+        sy = h * 0.882;
+      for (let i = 0; i < 17; i++) oval(sx + i * 4, sy - i * 2 + (i % 2) * 2, 1, 1, snow[0]);
+      oval(sx, sy, 13, 3, '#41629e79');
+      for (const [dy, size] of [
+        [-7, 9],
+        [-18, 7],
+      ]) {
+        oval(sx, sy + dy, size + 1, size + 1, ink);
+        oval(sx, sy + dy, size, size, '#c6deec');
+        oval(sx - 2, sy + dy - 1, size - 2, size - 2, white);
+      }
+      rect(sx - 9, sy - 23, 18, 2, ink);
+      rect(sx - 6, sy - 29, 11, 6, ink);
+      rect(sx - 6, sy - 25, 11, 2, '#ce3540');
+      rect(sx - 7, sy - 14, 14, 3, '#f32632');
+      rect(sx + 4, sy - 12, 3, 6, '#b62349');
+      rect(sx - 4, sy - 20, 2, 2, ink);
+      rect(sx, sy - 20, 2, 2, ink);
+      rect(sx - 8, sy - 17, 7, 2, '#ff7e27');
+      line(sx - 7, sy - 9, sx - 14, sy - 17, '#562b34', 2);
+      line(sx + 7, sy - 9, sx + 15, sy - 16, '#562b34', 2);
+      return { c, px, py, ox, oy };
+    }
+
+    function build() {
+      const { w, h } = ui;
+      world = mountain(w, h);
+      grounds = village(w, h);
+      ui.locate(pool, grounds.px, grounds.py + 28);
+      ui.locate(dome, grounds.ox, grounds.oy + 14);
+      profile = [0.23, 0.5, 0.77].map((n, i) => [
+        Math.round(n * w),
+        Math.round((i === 1 ? 0.168 : 0.235) * h),
+      ]);
+    }
+    function move(dir) {
+      if (mode !== 'ski' || paused) return;
+      aim = clamp(aim + dir, -1, 1);
+      if (!ui.anim) lane = aim;
+      panel();
+    }
+    function gate() {
+      const hit = Math.abs(gates[next] - lane) < 0.59;
+      if (hit) score++;
+      missed = !hit;
+      next++;
+      if (next >= 7) {
+        landed = true;
+        best = Math.max(score, best);
+        save();
+        set('village');
+        if (score >= 3) get(1);
+      } else panel();
+    }
+    function tick(dt) {
+      if (mode === 'ski' && !paused) {
+        if (ui.anim) {
+          lane += (aim - lane) * (1 - Math.exp(-dt * 12));
+          meter += dt * (0.44 + 0.055 * (next / 7));
+          if (meter >= 1) {
+            meter -= 1;
+            gate();
+          }
+          return true;
+        }
+        lane = aim;
+        meter = 0.67;
+      }
+      return false;
+    }
+    const skier = `
+      ......kk.kk...
+      .....kgkgagk..
+      ....kmaaggggk.
+      ...kmggggggjkk
+      ...kwkkkkkkkgk
+      ...kkcckkcckkk
+      ...kkuckkuckk.
+      ....kwwooywk..
+      .kkkkrrrrrrkk.
+      kprrkjrrrrrpk.
+      .kkkgjwwwwggk.
+      ...kgggwwggkk.
+      ....kkkkkkkk..`;
+    function bird(a, x, y, size, bathing = false) {
+      const { g, sprite, oval, rect, line } = a;
+      g.save();
+      g.translate(Math.round(x), Math.round(y));
+      g.scale(size, size);
+      if (!bathing) {
+        oval(0, 2, 9, 2, '#18345c7a');
+        for (const n of [-1, 1]) {
+          rect(n * 4 - 1, -6, 3, 9, ink);
+          rect(n * 4, -5, 1, 7, '#fc4634');
+          line(n * 6, -7, n * 10, -2, ink);
+        }
+      } else oval(0, 0, 11, 2, '#adf7e2');
+      sprite(-7, bathing ? -11 : -15, skier, {
+        k: ink,
+        m: '#8bffd2',
+        g: '#13c888',
+        a: '#36dfae',
+        j: '#078170',
+        w: white,
+        r: '#d3293c',
+        p: '#fa5638',
+        o: '#ff8c27',
+        y: gold,
+        c: '#73ebff',
+        u: '#1a84df',
+      });
+      if (bathing) {
+        rect(-8, 0, 20, 2, '#28ada8');
+        rect(-5, -12, 12, 2, white);
+      }
+      g.restore();
+    }
+    function slope(a, time) {
+      const { w, h } = ui,
+        { horizon } = world;
+      const { g, rect, oval, line, dot } = a;
+      g.drawImage(world.c, 0, 0);
+      const snow = night
+        ? ['#244b83', '#4373aa', '#6596c6', '#a0caed']
+        : ['#548bbd', '#94c4e2', '#e1f5ff', white];
+      const m = mode === 'ready' ? 0.18 : meter;
+      const travel = next + m;
+      const center = (f) => w * 0.5 + Math.sin((1 - f) * 3.5 + travel * 0.25) * w * 0.08 * (1 - f);
+      const spread = (f) => w * (0.057 + 0.23 * f);
+      const screen = (f) => horizon + f * (h * 0.391);
+      const color = night ? '#142954' : '#3483ba';
+      const len = h - horizon;
+      for (let j = 0; j < len; j++) {
+        const f = j / (h * 0.391),
+          X = center(f),
+          r = spread(f) * 1.39,
+          Y = j + horizon;
+        rect(0, Y, w, 1, snow[1]);
+        rect(X - r, Y, 2 * r, 1, snow[2]);
+        rect(X - r, Y, 3, 1, snow[0]);
+        rect(X + r, Y, 3, 1, snow[3]);
+        for (const n of [-1, 1]) {
+          rect(X + n * spread(f) * 0.5, Y, 2, 1, snow[1]);
+          rect(X + n * r + n * 5, Y, 3, 1, snow[2]);
+        }
+      }
+      for (let j = 0; j < 54; j++) {
+        const f = ((j * 0.163 + travel * 0.42) % 1) ** 2 * 1.38;
+        const side = j % 2 ? 1 : -1;
+        const offset = (1.55 + ((j * 71) % 10) * 0.24) * side;
+        if (f < 1.4) pine(a, center(f) + spread(f) * offset, screen(f), 10 + f * (35 + ((j * 13) % 42)));
+      }
+      for (let j = 0; j < 60; j++) {
+        const f = ((j * 0.15 + travel * 0.55) % 1) ** 2 * 1.4;
+        const X = center(f) + Math.cos(j * 2.27) * spread(f) * 1.3;
+        line(X, screen(f), X + Math.sign(X - w / 2) * 2, screen(f) + f * 3, j % 4 ? snow[3] : snow[1]);
+      }
+      if (next > 0 && m < 0.6) arch(gates[next - 1], 1 + m * 0.75, true);
+      for (let n = 3; n >= 0; n--) {
+        if (next + n > 6) continue;
+        const f = 1 / (1 + (1 - m + n) * 2.2);
+        arch(gates[next + n], f, false);
+      }
+      const X = center(1) + lane * spread(1),
+        Y = screen(1);
+      for (let i = 0; i < 2; i++) line(X - 7 + i * 15, Y, X - 9 + i * 19, h, snow[0], 2);
+      for (let i = 0; i < 12; i++)
+        rect(X + (i % 2 ? -1 : 1) * (8 + i * 0.8), Y + ((i + time * 17) % 15), 2, 2, white);
+      bird(a, X, Y, ui.mobile ? 1.5 : 2);
+      function arch(l, f, passed) {
+        const S = spread(f),
+          x = center(f) + S * l,
+          y = screen(f),
+          sz = Math.round(10 + f * 28);
+        const flag = passed ? (missed ? '#496488' : '#009976') : '#e92737';
+        for (let n of [-1, 1]) {
+          const u = x + S * 0.48 * n;
+          rect(u - 1, y - sz, 3, sz, ink);
+          rect(u, y - sz, 1, sz, white);
+          const width = sz * 0.45;
+          rect(u - (n < 0 ? width : 0), y - sz, width, sz * 0.36, flag);
+          rect(u - (n < 0 ? width : 0), y - sz + 2, width, 1, white);
+        }
+        rect(x - S * 0.48, y, S * 0.96, 1, passed ? flag : color);
+        if (!passed) a.star(x, y - 3, Math.round(1 + 2 * f), '#fea718');
+      }
+    }
+    function scene(a, time, photo = false) {
+      const { w, h } = ui,
+        { g, rect, dot, line, ring, star, oval } = a;
+      g.drawImage(grounds.c, 0, 0);
+      const { px, py, ox, oy } = grounds;
+      for (let j = 0; j < 12; j++) {
+        const lift = (j * 9 + time * 10) % 38;
+        g.globalAlpha = 0.6 * (1 - lift / 38);
+        oval(
+          px - 41 + j * 7 + Math.sin(time * 2 + j) * 4,
+          py - 6 - lift,
+          3 + Math.floor(lift * 0.08),
+          4,
+          white,
+        );
+      }
+      g.globalAlpha = 1;
+      if (mode === 'bath') {
+        bird(a, px, py, 2, true);
+        star(px + 15, py - 12, 4, gold);
+        for (let i = 0; i < 4; i++) rect(px - 30 + i * 14, py + 6 + Math.sin(time + i) * 2, 9, 1, white);
+      } else bird(a, ox - 40, oy + 9, 1);
+      if (night) {
+        for (let i = 0; i < 34; i++) {
+          const X = (i * 29 + 12) % w,
+            Y = 4 + ((i * 13) % (h * 0.275));
+          if (Math.sin(time * 1.4 + i) > 0.14) star(X, Y, i % 3 === 0 ? 2 : 1, white);
+        }
+      }
+      if (mode === 'align' || photo) {
+        if (!photo) rect(0, 0, w, h * 0.37, '#071d453f');
+        const R = ui.mobile ? 29 : 31;
+        const dests = profile.map(([x, y], i) => [
+          x + Math.cos(-2.1 + i * 2.1) * R,
+          y + Math.sin(-2.1 + i * 2.1) * R,
+        ]);
+        for (let i = 0; i < 2; i++) line(...dests[i], ...dests[i + 1], photo ? '#fcffdc' : '#ddfaffab');
+        profile.forEach(([X, Y], i) => {
+          const u = angles[i],
+            alpha = (Math.PI * u) / 3 - 2.1 + i * 2.1;
+          const [x, y] = dests[i];
+          if (!photo) {
+            ring(X, Y, R, R, i === dial ? '#ffefa2' : '#99e5fb');
+            for (let j = 0; j < 6; j++)
+              oval(
+                X + Math.cos((j * Math.PI) / 3 - 2.1 + i * 2.1) * R,
+                Y + Math.sin((j * Math.PI) / 3 - 2.1 + i * 2.1) * R,
+                2,
+                2,
+                white,
+              );
+            ring(x, y, 7, 7, gold, 2);
+            for (let n = 0; n <= i; n++) rect(X + 5 * n - i * 2.5, Y - 4, 3, 9, gold);
+          }
+          const sx = photo ? x : X + Math.cos(alpha) * R,
+            sy = photo ? y : Y + Math.sin(alpha) * R;
+          a.shine(sx, sy, 10, '#ffa328', 0.8);
+          star(sx, sy, 5, gold);
+          star(sx, sy, 3, white);
+        });
+      }
+    }
+    function postcard() {
+      const pic = canvas(ui.w, ui.h);
+      scene(draw(pic), 0, true);
+      const output = canvas(ui.w * 3 + 48, ui.h * 3 + 88),
+        { g, rect } = draw(output);
+      rect(0, 0, output.width, output.height, '#fff7df');
+      g.drawImage(pic, 24, 24, ui.w * 3, ui.h * 3);
+      g.fillStyle = ink;
+      g.font = '30px monospace';
+      g.fillText('QUETZAL  /  AURORA FILM', 24, output.height - 21);
+      const link = document.createElement('a');
+      link.href = output.toDataURL('image/png');
+      link.download = 'Quetzal-Aurora.png';
+      link.click();
+    }
+    function paint(a, time) {
+      if (mode === 'ski' || mode === 'ready') slope(a, time);
+      else scene(a, time, mode === 'photo');
+      if (ui.anim && mode !== 'align')
+        for (let i = 0; i < 67; i++) {
+          const x = (i * 117 + time * ((i % 3) + 2)) % ui.w,
+            y = (i * 71 + time * (9 + (i % 7))) % ui.h;
+          a.rect(x, y, i % 9 ? 1 : 2, 1, white);
+        }
+      if (paused) a.rect(0, 0, ui.w, ui.h, '#08153066');
+    }
+    ui.on(ui.canvas, 'pointerdown', (event) => {
+      if (!ui.active() || !event.isPrimary) return;
+      const [x, y] = ui.point(event);
+      ui.canvas.focus({ preventScroll: true });
+      if (mode === 'ski' && !paused) {
+        const target = clamp(Math.round((x / ui.w - 0.5) * 3), -1, 1);
+        move(target - aim);
+      } else if (mode === 'align') {
+        let j = profile.findIndex(([u, v]) => Math.hypot(x - u, y - v) < 46);
+        if (j >= 0) rotate(j);
+      } else if (mode === 'village') {
+        if (Math.hypot(x - grounds.px, y - grounds.py) < 55) bath();
+        else if (Math.hypot(x - grounds.ox, y - grounds.oy + 16) < 49) observe();
+      } else if (mode === 'ready') primary();
+    });
+    function key(e) {
+      if ((e.code === 'Space' || e.code === 'Enter') && !e.repeat) {
+        if (mode === 'ski' && ui.anim) {
+          paused = !paused;
+          panel();
+        } else primary();
+        return true;
+      }
+      if (mode === 'align' && /^[123]$/.test(e.key)) {
+        if (!e.repeat) rotate(Number(e.key) - 1);
+        return true;
+      }
+      if (mode === 'ski') {
+        if (['ArrowLeft', 'KeyA', 'ArrowRight', 'KeyD'].includes(e.code)) {
+          if (!e.repeat) move(e.code === 'ArrowLeft' || e.code === 'KeyA' ? -1 : 1);
+          return true;
+        }
+      }
+      return false;
+    }
+    ui.start({ key, build, paint, tick, resume: panel });
+    panel();
+  });
+})();
+;
+/* game/neon.js */
+// The rainy strip is drawn at one pixel per unit; its reflections come from the actual storefronts.
+(() => {
+  'use strict';
+  const W = 480,
+    H = 206,
+    ink = '#0a102f',
+    navy = '#171542',
+    pink = '#ff5193',
+    gold = '#ffdb6e',
+    aqua = '#66f7fd',
+    paper = '#fff3d3';
+  const palette = [aqua, '#ff9561', '#b79aff', pink, gold];
+  const centers = [52, 151, 232, 314, 426];
+  const widths = [98, 106, 54, 116, 106];
+  const keyNames = ['photo', 'bento', 'soda', 'arcade', 'tram'];
+  const create = (type, cls, text) => {
+    const el = document.createElement(type);
+    if (cls) el.className = cls;
+    if (text !== undefined) el.textContent = text;
+    if (type === 'button') el.type = 'button';
+    return el;
+  };
+  function canvas(w, h) {
+    const c = create('canvas');
+    c.width = w;
+    c.height = h;
+    c.setAttribute('aria-hidden', 'true');
+    return c;
+  }
+  function brush(g) {
+    const rect = (c, x, y, w = 1, h = 1) => {
+      g.fillStyle = c;
+      g.fillRect(Math.round(x), Math.round(y), w, h);
+    };
+    const line = (c, x, y, u, v, r = 1) => {
+      const n = Math.max(1, Math.abs(u - x), Math.abs(v - y));
+      for (let i = 0; i <= n; i++) rect(c, x + ((u - x) * i) / n, y + ((v - y) * i) / n, r, r);
+    };
+    const disc = (c, x, y, r) => {
+      for (let i = -r; i <= r; i++) {
+        const w = Math.floor(Math.sqrt(r * r - i * i));
+        rect(c, x - w, y + i, 2 * w + 1);
+      }
+    };
+    const glow = (c, x, y, r) => {
+      const grad = g.createRadialGradient(x, y, 0, x, y, r);
+      grad.addColorStop(0, c);
+      grad.addColorStop(1, c.slice(0, 7) + '00');
+      rect(grad, x - r, y - r, r * 2, r * 2);
+    };
+    const text = (msg, x, y, size, c, font = 'Jersey') => {
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.font = size + 'px ' + font + ',Fusion,monospace';
+      g.fillStyle = c;
+      g.fillText(msg, x, y);
+    };
+    return { rect, line, disc, glow, text };
+  }
+
+  function panorama() {
+    const c = canvas(W, H),
+      g = c.getContext('2d');
+    const { rect, line, disc, glow, text } = brush(g);
+    let seed = 19293;
+    const rnd = (n) => Math.floor(((seed = (seed * 16807) % 2147483647) / 2147483647) * n);
+    const pick = (a) => a[rnd(a.length)];
+    const grad = g.createLinearGradient(0, 0, 0, 110);
+    grad.addColorStop(0, '#211250');
+    grad.addColorStop(0.46, '#803e99');
+    grad.addColorStop(1, '#ec6386');
+    rect(grad, 0, 0, W, H);
+    for (let i = 0; i < 90; i++) rect('#ffd9ff8a', rnd(W), rnd(58), 1, 1);
+    glow('#ffb7ec95', 235, 24, 44);
+    disc('#fff0c6', 235, 23, 13);
+    for (const [x, y] of [
+      [13, 23],
+      [191, 28],
+      [214, 34],
+      [271, 11],
+      [344, 24],
+    ]) {
+      rect('#733584', x, y, 39, 2);
+      rect('#733584', x + 8, y - 2, 22, 2);
+      rect('#af569b', x + 7, y + 2, 38);
+    }
+    for (let row = 0; row < 3; row++) {
+      for (let x = 0; x < W;) {
+        const w = 9 + rnd(24);
+        const y = Math.max(2, 3 + row * 13 + rnd(26) + (Math.abs(x - 235) < 55 ? 30 : 0));
+        const base = ['#4e387b', '#372768', '#271f54'][row];
+        rect(base, x, y, w, 131 - y);
+        rect('#22225388', x + 1, y + 2, Math.floor(w * 0.32), 126 - y);
+        rect('#120f3522', x, y, w, 2);
+        rect(base, x + 2, y - 5, 4 + rnd(6), 5);
+        rect(base, x + 4, y - 10, 1, 9);
+        rect(pink, x + 4, y - 10);
+        for (let dx = 2; dx < w - 1; dx += 4)
+          for (let dy = y + 4; dy < 112; dy += 5) {
+            rect(
+              pick(['#433984', '#784497', '#80baff99', '#e993c2', '#ffbb90aa', '#120f3588']),
+              x + dx,
+              dy,
+              2,
+              3,
+            );
+          }
+        if (w > 16 && rnd(3) === 0) rect(pick([pink, aqua, gold]), x + w - 3, y + 4, 2, 15 + rnd(24));
+        x += w + 1;
+      }
+    }
+    // Rail viaduct, upper balconies, neon edge strips and wiring.
+    for (let x = 9; x < W; x += 74) {
+      rect(ink, x, 57, 11, 80);
+      rect('#493a79', x + 3, 61, 2, 62);
+      line(ink, x + 8, 82, x + 25, 57, 3);
+      line(ink, x, 82, x - 18, 57, 3);
+    }
+    rect(ink, 0, 53, W, 8);
+    rect('#3f3b77', 0, 53, W);
+    rect('#ac6c9c', 0, 55, W);
+    for (let x = 0; x < W; x += 11) rect('#736294', x, 56, 1, 4);
+    for (const [x, y, w] of [
+      [0, 13, 64],
+      [62, 25, 37],
+      [102, 50, 98],
+      [260, 32, 110],
+      [355, 19, 33],
+      [440, 11, 40],
+    ]) {
+      rect(ink, x, y, w, 96 - y);
+      rect('#262457', x + 3, y + 2, w - 6, 96 - y);
+      for (let u = x + 6; u < x + w - 9; u += 12)
+        for (let v = y + 7; v < 85; v += 16) {
+          rect('#101439', u, v, 10, 11);
+          rect(pick(['#bf5c8b', '#5769b0', '#4f3985', '#ffaa76', '#313766']), u + 1, v + 1, 7, 8);
+          rect(ink, u + 4, v + 1, 1, 10);
+        }
+      for (let p = y + 13; p < 70; p += 16) {
+        rect('#10102c', x - 1, p, w + 3, 3);
+        rect('#484684', x, p, w, 1);
+      }
+      rect('#cd5598', x - 2, y, w + 4);
+      rect('#493d7c', x - 2, y - 4, w + 4, 4);
+    }
+    for (const x of [23, 67, 165, 277, 329, 459]) {
+      const y = x < 100 ? 47 : 61;
+      rect('#11102b', x, y, 18, 10);
+      rect('#625689', x + 1, y + 1, 16, 8);
+      for (let i = 0; i < 3; i++) rect('#231f49', x + 3, y + 3 + i * 2, 7);
+      disc('#262042', x + 13, y + 5, 3);
+      disc('#a597b4', x + 13, y + 5, 1);
+    }
+    function cable(x, y, u, v, sag) {
+      for (let i = 0; i < u - x; i++) {
+        const f = i / (u - x);
+        rect(ink, x + i, y + (v - y) * f + 4 * f * (1 - f) * sag, 1, 1.4);
+      }
+    }
+    for (const x of [96, 363, 451]) {
+      rect(ink, x, 5, 4, 126);
+      rect('#413858', x, 9, 1, 95);
+      rect(ink, x - 9, 11, 24, 3);
+      rect(ink, x - 6, 20, 18, 2);
+      for (let u = 0; u < 3; u++) rect('#151234', x - 7 + u * 8, 7, 3, 6);
+    }
+    for (const offset of [0, 4, 9]) {
+      cable(-4, 0, 96, 12 + offset, 12);
+      cable(96, 9 + offset, 363, 9 + offset, offset === 9 ? 31 : 24);
+      cable(363, 8 + offset, 451, 10 + offset, 10);
+      cable(451, 8 + offset, 485, 2, 4);
+    }
+    function marquee(x, y, w, h, label, color, size) {
+      glow(color + '55', x + w / 2, y + h / 2, w * 0.76);
+      rect(ink, x - 2, y - 2, w + 4, h + 5);
+      rect(color, x, y, w, h);
+      rect('#241743', x + 2, y + 2, w - 4, h - 4);
+      g.shadowBlur = 5;
+      g.shadowColor = color;
+      text(label, x + w / 2, y + h / 2 + 1, size, color);
+      g.shadowBlur = 0;
+      rect('#ffffffbb', x + 2, y, w - 4);
+    }
+    function poleSign(x, y, s, color) {
+      rect(ink, x - 2, y - 1, 19, s.length * 13 + 6);
+      rect(color, x, y, 15, s.length * 13 + 3);
+      rect('#2e1746', x + 1, y + 1, 13, s.length * 13 + 1);
+      [...s].forEach((char, i) => text(char, x + 7, y + 9 + i * 13, 12, color, 'Fusion'));
+    }
+    // Photo studio: strips of test prints and a luminous lens.
+    rect(ink, 0, 69, 102, 78);
+    rect('#174367', 3, 74, 94, 69);
+    for (let i = 0; i < 7; i++) rect('#0f2953', 3, 85 + i * 8, 94, 1);
+    marquee(10, 66, 77, 21, 'FOTO', aqua, 23);
+    rect('#101037', 12, 95, 74, 50);
+    rect('#4679a0', 14, 97, 70, 47);
+    rect('#214671', 16, 98, 41, 44);
+    rect('#122047', 58, 96, 3, 49);
+    rect('#23385c', 63, 99, 18, 43);
+    rect('#427bb1', 65, 101, 14, 25);
+    for (let i = 0; i < 3; i++) {
+      rect('#fff1dd', 18 + i * 12, 101, 9, 12);
+      rect(['#cd64a6', '#f29071', '#6967b4'][i], 19 + i * 12, 102, 7, 7);
+      rect('#df80ca', 20 + i * 12, 104, 3, 3);
+    }
+    rect(ink, 20, 119, 31, 19);
+    rect(aqua, 19, 117, 31, 18);
+    rect('#386686', 22, 119, 24, 13);
+    rect(aqua, 22, 114, 8, 4);
+    disc(ink, 35, 126, 7);
+    disc('#876ddb', 35, 126, 5);
+    disc('#b2ffff', 33, 124, 2);
+    poleSign(84, 49, '写真', aqua);
+    // Night canteen with striped awning, hanging lanterns and an open kitchen.
+    rect('#512041', 102, 65, 102, 81);
+    rect('#d57152', 106, 88, 94, 55);
+    marquee(114, 60, 77, 20, 'BENTO', '#ffd762', 20);
+    rect(ink, 108, 87, 88, 57);
+    rect('#ffab62', 111, 91, 82, 46);
+    for (let i = 0; i < 10; i++) {
+      rect(i % 2 ? '#ff7655' : '#d44951', 102 + 10 * i, 81, 10, 12);
+      rect(i % 2 ? '#ffbc79' : '#f36445', 102 + 10 * i, 89, 10, 5);
+      rect('#762738', 103 + 10 * i, 93, 8, 2);
+    }
+    for (const x of [113, 126, 174, 185]) {
+      rect('#ffeab0', x, 98, 7, 15);
+      for (let y = 100; y < 112; y += 3) rect('#b93838', x + 2, y, 3, 1);
+    }
+    for (const x of [119, 182]) {
+      glow('#ff6531a6', x, 102, 20);
+      rect(ink, x - 3, 92, 6, 23);
+      for (let i = 0; i < 15; i++)
+        rect(
+          i % 3 === 1 ? '#e44442' : '#ff8051',
+          x - (i < 2 || i > 12 ? 4 : 6),
+          95 + i,
+          i < 2 || i > 12 ? 8 : 12,
+        );
+      rect('#ffe0a3', x - 3, 98, 2, 9);
+    }
+    // The raccoon cook.
+    rect('#3c2035', 141, 108, 19, 17);
+    disc('#78433b', 150, 109, 8);
+    rect('#fff6d0', 142, 101, 16, 4);
+    disc(paper, 145, 100, 3);
+    disc(paper, 150, 99, 4);
+    disc(paper, 155, 100, 3);
+    rect('#341c39', 144, 107, 13, 4);
+    rect(paper, 146, 108, 2, 2);
+    rect(paper, 154, 108, 2, 2);
+    rect(paper, 147, 112, 7, 3);
+    rect('#d64941', 144, 115, 14, 8);
+    rect('#321e35', 108, 122, 88, 22);
+    rect('#a74a43', 110, 124, 84, 18);
+    rect('#ffd591', 107, 121, 90, 3);
+    for (let x = 111; x < 194; x += 8) rect('#63233e', x, 125, 2, 16);
+    for (const x of [117, 141, 167, 187]) {
+      rect('#281632', x - 2, 135, 4, 12);
+      rect('#252638', x - 5, 144, 11, 2);
+      rect('#fc7044', x - 6, 132, 13, 4);
+      rect(paper, x - 5, 117, 9, 4);
+      rect('#ff6e40', x - 4, 116, 6, 2);
+    }
+    poleSign(98, 38, '夜食', '#ffc965');
+    // Side alley and a lavender vending machine.
+    rect('#172252', 205, 110, 54, 36);
+    rect('#140f2e', 214, 94, 36, 55);
+    rect('#7349ba', 216, 96, 32, 50);
+    rect('#cc8df1', 217, 96, 30, 3);
+    rect('#9af6ff', 219, 102, 26, 22);
+    for (let r = 0; r < 2; r++)
+      for (let i = 0; i < 5; i++) {
+        rect([pink, '#e89e48', '#5373d9'][i % 3], 220 + i * 5, 104 + r * 10, 3, 6);
+        rect('#fffddd', 220 + i * 5, 106 + r * 10, 3);
+        rect(ink, 220 + i * 5, 111 + r * 10, 3, 2);
+      }
+    rect(ink, 233, 127, 11, 4);
+    rect('#fff075', 234, 128, 7);
+    rect('#1a1148', 220, 134, 22, 7);
+    rect('#453c84', 222, 136, 18, 4);
+    text('POP', 232, 87, 14, '#ebccff');
+    // Arcade. Neon gamepad, luminous door and two cabinets.
+    rect('#111134', 260, 69, 109, 77);
+    rect('#791158', 262, 73, 105, 69);
+    marquee(268, 61, 93, 25, 'ARCADE', pink, 23);
+    rect('#24163f', 266, 88, 97, 57);
+    for (let i = 0; i < 5; i++) {
+      rect(i % 2 ? pink : '#861755', 268, 91 + i * 4, 94, 2);
+      rect(i % 2 ? aqua : '#685ebe', 272 + i * 21, 112, 2, 30);
+    }
+    rect(ink, 296, 88, 37, 57);
+    rect('#4c3278', 298, 90, 33, 54);
+    for (let i = 0; i < 7; i++) rect('#cd76fd', 300 + i * 2, 141 - i * 2, 30 - 4 * i, 1);
+    for (const x of [273, 338]) {
+      rect(ink, x, 106, 18, 37);
+      rect('#4f3a85', x + 2, 108, 14, 32);
+      rect(x === 273 ? pink : aqua, x + 2, 108, 14, 5);
+      rect('#131638', x + 3, 115, 12, 9);
+      rect('#70ffc3', x + 6, 117, 7, 4);
+      rect(pink, x + 3, 126, 10);
+      rect('#8b54af', x + 2, 133, 14, 4);
+    }
+
+    poleSign(355, 51, '遊戯', pink);
+    // Tram shelter, ticket box, route map and striped gate.
+    rect('#121a40', 376, 78, 104, 69);
+    rect('#164275', 379, 92, 100, 52);
+    for (let x = 378; x < 480; x += 14) rect('#2f6594', x, 90, 2, 54);
+    marquee(385, 77, 88, 16, 'TRAM  07', gold, 16);
+    rect(ink, 390, 99, 50, 28);
+    rect('#f5d79e', 392, 101, 46, 24);
+    for (let x = 395; x < 436; x += 6) {
+      rect('#b5415d', x, 106, 4, 2);
+      rect('#5083af', x, 116, 4, 2);
+    }
+    rect('#323153', 385, 134, 48, 5);
+    rect('#f0bf73', 384, 132, 50, 3);
+    for (const x of [389, 422]) rect(ink, x, 137, 4, 10);
+    rect('#1c1332', 447, 108, 21, 37);
+    rect('#d98a40', 449, 109, 16, 34);
+    rect(ink, 451, 114, 12, 8);
+    rect(aqua, 453, 116, 8, 3);
+    rect('#5c2442', 451, 133, 12, 4);
+    rect(gold, 377, 143, 103, 3);
+    // Bright window pools fall onto the pavement.
+    rect('#292654', 0, 146, W, 17);
+    for (let i = 0; i < 100; i++) rect('#392f67', (i * 37) % W, 147 + ((i * 59) % 15), 6 + rnd(8));
+    for (let x = 0; x < W; x += 19) rect('#141637', x, 146, 1, 15);
+    rect('#0d1132', 0, 160, W, 6);
+    rect('#80578a', 0, 160, W);
+    for (let i = 0; i < centers.length; i++) glow(palette[i] + '42', centers[i], 135, 58);
+    rect('#141430', 0, 166, W, 40);
+    for (let i = 0; i < 5; i++) {
+      const x = centers[i],
+        color = palette[i];
+      for (let j = 0; j < 70; j++)
+        rect(color + pick(['33', '55', '18', '28']), x + rnd(79) - 39, 166 + rnd(40), rnd(22) + 1);
+    }
+    for (let x = 0; x < W; x += 57) rect('#908092', x, 194, 24, 2);
+    return c;
+  }
+
+  function street(g, bg, x, dir, walk, time, rain) {
+    const { rect, disc, glow, text } = brush(g);
+    g.drawImage(bg, 0, 0);
+    // A two-car train passes through the gap between shops.
+    const pos = Math.round((time * 36 + 181) % 530) - 134;
+    g.save();
+    g.beginPath();
+    g.rect(101, 36, 157, 18);
+    g.clip();
+    for (let i = 0; i < 2; i++) {
+      const a = pos + i * 66;
+      rect(ink, a, 39, 65, 14);
+      rect('#d16f9f', a + 1, 40, 63, 11);
+      rect('#ff9c9a', a + 1, 40, 63, 2);
+      rect('#473a82', a + 1, 49, 63, 2);
+      for (let j = 0; j < 7; j++) {
+        rect('#563964', a + 3 + j * 9, 42, 7, 7);
+        rect(j % 3 ? '#ffefa4' : '#9cdffd', a + 4 + j * 9, 43, 5, 5);
+      }
+    }
+    g.restore();
+    for (let i = 0; i < 10; i++) {
+      const phase = (i * 0.47 + time * 0.49) % 1;
+      rect(
+        '#ffe2ba88',
+        116 + (i % 4) * 22 + Math.round(Math.sin(i + phase * 5) * 2),
+        116 - Math.floor(phase * 9),
+        1,
+        3,
+      );
+    }
+    for (let i = 0; i < 34; i++) {
+      const tx = 3 + i * 14,
+        lift = 4 * Math.sin(i + time * 3);
+      const y = 171 + ((i * 17) % 28);
+      g.globalAlpha = 0.33;
+      g.drawImage(bg, tx, 132 - (y - 170), 14, 4, tx + lift, y, 14, 3);
+      g.globalAlpha = 1;
+    }
+    // A stray behind the ticket machine.
+    rect('#2a143d', 399, 139, 11, 8);
+    rect('#fa8d51', 400, 137, 9, 9);
+    rect('#fa8d51', 400, 135, 2, 3);
+    rect('#fa8d51', 407, 135, 2, 3);
+    rect(ink, 402, 139, 1, 2);
+    rect(ink, 406, 139, 1, 2);
+    rect('#ffefad', 403, 142, 3);
+    rect('#fa8d51', 407, 145, 5, 2);
+    rect('#fa8d51', 412, 143 + Math.round(Math.sin(time * 3)), 2, 3);
+
+    const py = 150;
+    rect('#170e4055', x - 8, 156, 18, 3);
+    if (window.Sprites)
+      Sprites.draw(g, 'hero', Math.round(x), py, { t: time, dir: walk ? dir : 'down', walk });
+    else {
+      disc('#0b826c', x, py - 3, 7);
+      rect(gold, x + 2, py - 5, 6, 3);
+    }
+    const cx = Math.round(x),
+      cy = py - 16 + (walk ? Math.round(Math.sin(time * 8)) : 0);
+    rect(ink, cx - 1, cy, 1, 11);
+    for (let i = 0; i < 6; i++) {
+      rect(ink, cx - 6 - i, cy - 5 + i, 13 + i * 2, 2);
+      rect('#fa5981', cx - 5 - i, cy - 5 + i, 11 + i * 2);
+      rect('#ffe4b0', cx - i, cy - 5 + i, 2 + i);
+    }
+    rect(ink, cx - 1, cy - 7, 2, 2);
+    if (rain) {
+      for (let i = 0; i < 135; i++) {
+        const y = (i * 71 + time * (89 + (i % 4) * 20)) % H;
+        const px = (((i * 37 - Math.floor(y / 4)) % W) + W) % W;
+        rect('#a9eaff73', px, y, 1, 3);
+        rect('#a9eaff73', px - 1, y + 3, 1, 2);
+        if (y > 187) rect('#ccf5ff86', px - 3, y, 6);
+      }
+    }
+    for (let i = 0; i < 3; i++) {
+      const px = 106 + i * 46;
+      rect(ink, px, 152, 4, 10);
+      rect('#8068a4', px + 1, 152, 2, 4);
+    }
+    glow('#ff56942e', 310, 75, 14 + 10 * Math.sin(time * 2));
+    const signal = rain ? '#50ffff' : '#ffda84';
+    text('07', 457, 125, 7, signal);
+  }
+
+  function rail(n) {
+    const c = canvas(50, 48),
+      g = c.getContext('2d');
+    const { rect, line, disc } = brush(g);
+    const from = n < 2 ? 12 : 36,
+      to = n % 2 ? 36 : 12;
+    rect('#1f1a4d', 0, 0, 50, 48);
+    for (const y of [12, 36]) {
+      rect('#454578', 0, y, 50);
+      for (let i = 4; i < 50; i += 8) rect('#594c85', i, y - 1, 2, 3);
+    }
+    for (const delta of [-2, 2]) {
+      line(aqua, 0, from + delta, 11, from + delta, 2);
+      line(aqua, 11, from + delta, 37, to + delta, 2);
+      line(aqua, 38, to + delta, 49, to + delta, 2);
+    }
+    disc(gold, 2, from, 3);
+    disc(gold, 47, to, 3);
+    return c;
+  }
+
+  window.IslandTrips.register('neon', ({ d, t, motion, award, has, read, write, go }) => {
+    const names = [
+      t('相馆', 'Foto'),
+      t('夜食', 'Bento'),
+      t('汽水', 'Pop'),
+      t('街机', 'Arcade'),
+      t('电车', 'Tram'),
+    ];
+    const food = [
+      t('饭团', 'Rice'),
+      t('煎蛋', 'Egg'),
+      t('萝卜', 'Radish'),
+      t('鲜虾', 'Shrimp'),
+      t('豆腐', 'Tofu'),
+    ];
+    const orders = [
+      [0, 3, 1],
+      [2, 4, 0],
+      [3, 1, 4],
+      [0, 2, 3],
+      [1, 2, 4],
+    ];
+    const stored = read({}) || {};
+    const state = {
+      frame: [0, 1, 2].includes(stored.frame) ? stored.frame : 0,
+      route:
+        Array.isArray(stored.route) &&
+        stored.route.length === 3 &&
+        stored.route.every((n) => [0, 1, 2, 3].includes(n))
+          ? stored.route
+          : [0, 0, 3],
+      meals: Number.isSafeInteger(stored.meals) && stored.meals >= 0 ? stored.meals : 0,
+      drink: [0, 1, 2].includes(stored.drink) ? stored.drink : 0,
+    };
+    const base = panorama();
+    const root = create('section', 'rn-night');
+    root.lang = t('zh-CN', 'en');
+    const scene = create('div', 'rn-street');
+    const town = canvas(W, H),
+      g = town.getContext('2d');
+    scene.append(town);
+    const nav = create('nav', 'rn-tabs');
+    nav.setAttribute('aria-label', t('雨巷店铺', 'Night shops'));
+    const panel = create('section', 'rn-panel');
+    root.append(scene, nav, panel);
+    d.body.replaceChildren(root);
+    let stopped = false,
+      covered = false,
+      focus = 0,
+      x = centers[0],
+      clock = 0,
+      last = 0,
+      frame = 0;
+    let plated = [],
+      mealDone = false,
+      photoOpen = has('neon-1'),
+      ticket = has('neon-2');
+    const tabs = [],
+      markers = [];
+    const filters = ['none', 'sepia(.68) saturate(1.55)', 'grayscale(1) contrast(1.2)'];
+    const music = (tone) => window.site?.chime?.(tone);
+    const button = (label, kind, fn, cls = '') => {
+      const b = create('button', 'rn-choice ' + cls, label);
+      b.dataset.night = kind;
+      b.onclick = fn;
+      return b;
+    };
+    const mark = (key) => {
+      if (!has(key)) award(key);
+      music('win');
+      syncTabs();
+    };
+    function syncTabs() {
+      for (let i = 0; i < tabs.length; i++) {
+        const done = [has('neon-1'), has('neon-3'), false, false, has('neon-2')][i];
+        tabs[i].textContent = (done ? '★ ' : '') + names[i];
+        tabs[i].setAttribute('aria-pressed', String(i === focus));
+        markers[i].classList.toggle('rn-current', i === focus);
+      }
+    }
+    function paint() {
+      street(
+        g,
+        base,
+        x,
+        centers[focus] > x ? 'right' : 'left',
+        x !== centers[focus],
+        clock,
+        state.drink !== 1,
+      );
+    }
+    function run(now) {
+      frame = 0;
+      if (stopped || covered || document.hidden) return;
+      if (!motion()) {
+        x = centers[focus];
+        clock = 0;
+        paint();
+        return;
+      }
+      if (!last || now - last > 47) {
+        const dt = last ? Math.min(0.1, (now - last) / 1000) : 0;
+        last = now;
+        clock += dt;
+        const delta = centers[focus] - x;
+        x += Math.sign(delta) * Math.min(Math.abs(delta), dt * 152);
+        paint();
+      }
+      frame = requestAnimationFrame(run);
+    }
+    function controls() {
+      const group = create('div', 'rn-options');
+      panel.append(group);
+      return group;
+    }
+    function intro(text) {
+      const msg = create('p', 'rn-line', text);
+      msg.setAttribute('role', 'status');
+      panel.append(msg);
+      return msg;
+    }
+    function photo() {
+      const print = canvas(240, 103);
+      print.className = 'rn-photo';
+      panel.append(print);
+      const p = print.getContext('2d');
+      p.imageSmoothingEnabled = false;
+      const message = intro(
+        photoOpen
+          ? t('你的雨巷底片收好了。要换一卷胶片吗？', 'Your street print is ready. Try another film?')
+          : t(
+              '带一张雨夜的照片回风铃港吧。挑一卷胶片，再按快门。',
+              'Take a picture back to Bellport. Pick a film and press the shutter.',
+            ),
+      );
+      const group = controls(),
+        buttons = [];
+      const preview = () => {
+        const image = canvas(W, H);
+        street(image.getContext('2d'), base, centers[0], 'down', false, clock, state.drink !== 1);
+        p.filter = filters[state.frame];
+        p.drawImage(image, 0, 0, 240, 103);
+        p.filter = 'none';
+        buttons.forEach((b, i) => b.setAttribute('aria-pressed', String(i === state.frame)));
+      };
+      [t('原色', 'Color'), t('暖调', 'Amber'), t('黑白', 'Mono')].forEach((label, i) => {
+        const b = button(label, 'film-' + i, () => {
+          state.frame = i;
+          write(state);
+          preview();
+        });
+        group.append(b);
+        buttons.push(b);
+      });
+      group.append(
+        button(
+          t('按快门', 'Shutter'),
+          'shutter',
+          () => {
+            photoOpen = true;
+            preview();
+            mark('neon-1');
+            if (motion()) print.animate([{ opacity: 0.38 }, { opacity: 1 }], { duration: 260 });
+            message.textContent = t(
+              '咔嚓！雨巷底片已经放进纪念册。',
+              'Click! Rainy Negative is in your album.',
+            );
+          },
+          'rn-gold',
+        ),
+      );
+      preview();
+    }
+    function bento() {
+      const request = orders[state.meals % orders.length];
+      const next = () => {
+        mealDone = false;
+        plated = [];
+        render();
+        panel.querySelector('button').focus({ preventScroll: true });
+      };
+      if (mealDone) {
+        intro(
+          t(
+            '便当正冒着热气。小浣熊递给你第 ' + state.meals + ' 张餐券。',
+            'A warm bento! The cook stamps meal ticket ' + state.meals + '.',
+          ),
+        );
+        controls().append(button(t('再做一份', 'Next order'), 'order', next, 'rn-gold'));
+        return;
+      }
+      intro(t('按顺序装盒  ', 'Pack in order  ') + request.map((i) => food[i]).join(' → '));
+      const row = controls(),
+        feedback = create('span', 'rn-receipt', t('空便当盒', 'Empty tray'));
+      feedback.setAttribute('aria-live', 'polite');
+      const show = () => {
+        feedback.textContent = plated.length
+          ? plated.map((i) => food[i]).join('  +  ')
+          : t('空便当盒', 'Empty tray');
+      };
+      food.forEach((name, i) => {
+        row.append(
+          button(name, 'food-' + i, () => {
+            if (plated.length === 3) plated = [];
+            plated.push(i);
+            show();
+            if (plated.length < 3) return;
+            if (plated.every((n, j) => n === request[j])) {
+              mealDone = true;
+              state.meals++;
+              write(state);
+              mark('neon-3');
+              render();
+              panel.querySelector('button').focus({ preventScroll: true });
+            } else {
+              music('fail');
+              feedback.textContent = t(
+                '顺序不对。再点食材重新装盒。',
+                'Wrong order. Pick the first ingredient again.',
+              );
+            }
+          }),
+        );
+      });
+      row.append(
+        button(t('清空', 'Clear'), 'clear', () => {
+          plated = [];
+          show();
+        }),
+      );
+      panel.append(feedback);
+    }
+    function soda() {
+      const flavors = [
+        t(
+          '蓝莓汽水，瓶盖上写着「给路过的信使」。',
+          'Blueberry fizz, with a cap engraved “To the passing courier.”',
+        ),
+        t('一口柠檬苏打，雨就停了。', 'One sip of lemon soda and the rain lets up.'),
+        t('喝完梅子茶，满街招牌都变成了玫瑰色。', 'Plum tea turns the neon signs rose pink.'),
+      ];
+      const msg = intro(flavors[state.drink]),
+        row = controls();
+      [t('蓝莓汽水', 'Blueberry'), t('柠檬苏打', 'Lemon'), t('梅子茶', 'Plum')].forEach((name, i) => {
+        const b = button(name, 'drink-' + i, () => {
+          state.drink = i;
+          write(state);
+          paint();
+          msg.textContent = flavors[i];
+          scene.classList.toggle('rn-plum', i === 2);
+          Array.from(row.children).forEach((el, j) => el.setAttribute('aria-pressed', String(j === i)));
+          music([523, 659, 784][i]);
+        });
+        b.setAttribute('aria-pressed', String(state.drink === i));
+        row.append(b);
+      });
+    }
+    function tram() {
+      const msg = intro(
+        ticket
+          ? t(
+              '末班车进站了！车票已经夹在你的纪念册里。',
+              'The last tram is here! Your ticket is in the album.',
+            )
+          : t(
+              '点击三段轨道。从左下到右上，把相邻的金色端点接起来。',
+              'Tap the tracks. Join the gold ends from bottom left to top right.',
+            ),
+      );
+      const row = controls();
+      row.classList.add('rn-lines');
+      const parts = [];
+      const refresh = () => {
+        parts.forEach((el, i) => {
+          const n = state.route[i];
+          const pos = (k) => (k ? t('下', 'low') : t('上', 'high'));
+          el.setAttribute(
+            'aria-label',
+            t('轨道 ', 'Track ') + (i + 1) + ' · ' + pos(n >> 1) + ' → ' + pos(n % 2),
+          );
+          el.replaceChildren(rail(n));
+        });
+      };
+      const check = () => {
+        const [a, b, c] = state.route;
+        if (a >> 1 === 1 && a % 2 === b >> 1 && b % 2 === c >> 1 && c % 2 === 0) {
+          ticket = true;
+          mark('neon-2');
+          msg.textContent = t(
+            '叮铃，通车了！请收好末班车票。',
+            'Ding! All connected. Take your last tram ticket.',
+          );
+        } else
+          msg.textContent = t(
+            '点击轨道，金色端点要从左下连到右上。',
+            'Join the gold ends from bottom left to top right.',
+          );
+      };
+      row.append(create('b', 'rn-from', '→'));
+      for (let i = 0; i < 3; i++) {
+        const part = button('', 'rail-' + i, () => {
+          state.route[i] = (state.route[i] + 1) % 4;
+          write(state);
+          refresh();
+          check();
+        });
+        parts.push(part);
+        row.append(part);
+      }
+      row.append(create('b', 'rn-to', '→'));
+      row.append(
+        button(t('重排', 'Reset'), 'reset', () => {
+          state.route = [0, 0, 3];
+          write(state);
+          refresh();
+          check();
+        }),
+      );
+      refresh();
+    }
+    function render() {
+      panel.replaceChildren();
+      panel.dataset.shop = keyNames[focus];
+      if (focus === 0) photo();
+      if (focus === 1) bento();
+      if (focus === 2) soda();
+      if (focus === 3) {
+        intro(t('七台街机还亮着。想来一局吗？', 'Seven machines are still lit. Play a round?'));
+        controls().append(
+          button(t('进入街机厅 ›', 'Enter the arcade ›'), 'enter', () => go('arcade'), 'rn-gold'),
+        );
+      }
+      if (focus === 4) tram();
+    }
+    function select(i) {
+      purr.hidden = true;
+      focus = i;
+      syncTabs();
+      render();
+      if (!motion()) x = centers[i];
+      paint();
+    }
+    for (let i = 0; i < 5; i++) {
+      const target = create('button', 'rn-marker');
+      target.dataset.place = keyNames[i];
+      target.dataset.cursor = 'walk';
+      target.setAttribute('aria-label', names[i]);
+      target.title = names[i];
+      target.style.left = (100 * (centers[i] - widths[i] / 2)) / W + '%';
+      target.style.width = (100 * widths[i]) / W + '%';
+      target.onclick = () => select(i);
+      markers.push(target);
+      scene.append(target);
+      const tab = create('button', 'rn-tab', names[i]);
+      tab.dataset.shop = keyNames[i];
+      tab.style.setProperty('--store', palette[i]);
+      tab.onclick = () => select(i);
+      tabs.push(tab);
+      nav.append(tab);
+    }
+    const purr = create('div', 'rn-purr');
+    purr.hidden = true;
+    purr.setAttribute('role', 'status');
+    const pet = create('button', 'rn-cat');
+    pet.dataset.night = 'cat';
+    pet.setAttribute('aria-label', t('摸摸站台上的橘猫', 'Pet the station cat'));
+    pet.title = pet.getAttribute('aria-label');
+    const tales = [
+      t('喵。最后一班车上，总有个空座留给我。', 'Mew. They save me a seat on the last tram.'),
+      t('浣熊的便当有鲜虾。你吃过吗？', 'The cook puts shrimp in his bento. Have you tried it?'),
+      t('咕噜……等雨停了再走吧。', 'Prrr… stay until the rain lets up.'),
+    ];
+    let tale = 0;
+    pet.onclick = () => {
+      purr.hidden = false;
+      purr.textContent = tales[tale++ % tales.length];
+      music(784);
+    };
+    pet.onblur = () => {
+      purr.hidden = true;
+    };
+    scene.append(pet, purr);
+
+    function keys(e) {
+      if (stopped || covered || document.hidden || e.metaKey || e.altKey || e.ctrlKey || e.isComposing)
+        return;
+      const k = e.key.toLowerCase();
+      if (k === 'arrowleft' || k === 'arrowright' || k === 'a' || k === 'd') {
+        e.preventDefault();
+        if (e.repeat) return;
+        select((focus + (['arrowleft', 'a'].includes(k) ? 4 : 1)) % 5);
+        tabs[focus].focus({ preventScroll: true });
+      } else if (k === 'e') {
+        e.preventDefault();
+        panel.querySelector('button')?.focus();
+      }
+    }
+    document.addEventListener('keydown', keys);
+    scene.classList.toggle('rn-plum', state.drink === 2);
+    function resize() {
+      cancelAnimationFrame(frame);
+      frame = 0;
+      last = 0;
+      if (!covered && !stopped && !document.hidden) run(performance.now());
+    }
+    d.pause = (value) => {
+      covered = value;
+      resize();
+    };
+    d.resume = () => {
+      covered = false;
+      resize();
+    };
+    d.destroy = () => {
+      stopped = true;
+      cancelAnimationFrame(frame);
+      document.removeEventListener('keydown', keys);
+    };
+    select(0);
+    document.fonts.ready.then(() => {
+      if (!stopped) {
+        paint();
+        if (focus === 0) render();
+      }
+    });
+    resize();
+  });
+})();
+;
+/* game/arcade.js */
+// Seven independent machines. Scores and souvenirs use the active local player.
+(() => {
+  'use strict';
+  const W = 320,
+    H = 180;
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const ink = '#110f31',
+    sky = '#5eeaf7',
+    gold = '#ffdd65',
+    rose = '#ff6996',
+    mint = '#64f3b2',
+    cream = '#fff6dc';
+  const hues = [rose, sky, mint, '#ffb754', '#e798ff', '#7cafff', '#85ef9b'];
+  const arrows = ['←', '↑', '↓', '→'];
+  const offsets = [
+    [-1, 0],
+    [0, -1],
+    [0, 1],
+    [1, 0],
+  ];
+  const ids = ['drive', 'bounce', 'snake', 'boxes', 'beat', 'space', 'terminal'];
+  const goals = [12, 12, 5, 1, 10, 8, 1];
+  const box = (g, c, x, y, w = 1, h = 1) => {
+    g.fillStyle = c;
+    g.fillRect(Math.round(x), Math.round(y), w, h);
+  };
+  const txt = (g, text, x, y, size, color = cream, align = 'center') => {
+    g.fillStyle = color;
+    g.font = size + 'px Jersey,Fusion,monospace';
+    g.textAlign = align;
+    g.textBaseline = 'middle';
+    g.fillText(text, x, y);
+  };
+  function jewel(g, x, y, c = sky) {
+    for (let j = -5; j <= 5; j++)
+      box(
+        g,
+        Math.abs(j) < 4 ? c : cream,
+        x - 4 + Math.floor(Math.abs(j) * 0.9),
+        y + j,
+        9 - 2 * Math.floor(Math.abs(j) * 0.9),
+      );
+    box(g, '#ffffff', x - 2, y - 2, 2, 3);
+    box(g, '#ffffff99', x, y - 3, 2);
+    box(g, '#16113155', x - 1, y + 3, 4);
+  }
+  function stars(g, n = 77) {
+    for (let i = 1; i <= n; i++) {
+      const x = (i * i * 37 + i * 81) % W,
+        y = (i * i * 17 + i * 22) % H;
+      box(g, i % 6 ? '#666cb2' : '#fff5ce', x, y, i % 3 ? 1 : 2, 1);
+      if (i % 9 === 0) {
+        box(g, sky, x - 1, y, 3);
+        box(g, sky, x, y - 1, 1, 3);
+      }
+    }
+  }
+  function lives(g, n) {
+    for (let i = 0; i < 3; i++) {
+      const x = 9 + i * 11,
+        c = i < n ? rose : '#5b477b';
+      box(g, c, x, 7, 3, 2);
+      box(g, c, x + 4, 7, 3, 2);
+      box(g, c, x, 9, 7, 2);
+      box(g, c, x + 1, 11, 5);
+      box(g, c, x + 2, 12, 3);
+      box(g, c, x + 3, 13);
+    }
+  }
+  function scene() {
+    const canvas = document.createElement('canvas');
+    canvas.width = W;
+    canvas.height = H;
+    return canvas;
+  }
+
+  // 01 · A three-lane coastal drive. Lane changes are discrete, with generous spacing.
+  function drive(api) {
+    const bg = scene(),
+      b = bg.getContext('2d');
+    for (let i = 0; i < 14; i++)
+      box(
+        b,
+        [
+          '#231c54',
+          '#26235f',
+          '#312b71',
+          '#443284',
+          '#593992',
+          '#714298',
+          '#964899',
+          '#ba5194',
+          '#eb5b87',
+          '#fa806c',
+          '#fea16b',
+          '#ffbf75',
+          '#ffc670',
+          '#ffda82',
+        ][i],
+        0,
+        i * 5,
+        W,
+        5,
+      );
+    for (let y = -25; y <= 25; y++) {
+      const w = Math.round(Math.sqrt(625 - y * y));
+      if (y < 0 || y % 5) box(b, y < 1 ? '#ffe888' : '#ff9760', 160 - w, 38 + y, 2 * w);
+    }
+    for (let x = 0; x < W; x += 6) {
+      if (Math.abs(x - 160) < 35) continue;
+      const y = 26 + ((x * 13) % 24) + (Math.abs(x - 160) < 65 ? 12 : 0);
+      box(b, '#482566', x, y, 7, 69 - y);
+      box(b, '#272357', x + 1, y + 4, 5, 65 - y);
+      for (let v = y + 6; v < 62; v += 5) box(b, (x + v) % 3 ? '#9a629e' : sky, x + 1, v, 2);
+    }
+    box(b, '#303584', 0, 69, W, 111);
+    for (let i = 0; i < 125; i++)
+      box(b, i % 3 ? '#5665b6' : '#fb80ac', (i * 73) % W, 69 + ((i * i) % 108), 2 + (i % 9));
+    for (let y = 66; y < H; y++) {
+      const f = (y - 66) / 114,
+        h = Math.round(14 + 117 * f);
+      box(b, ink, 156 - h, y, h * 2 + 8);
+      box(b, '#4b4080', 160 - h, y, h * 2);
+      box(b, '#2a2450', 163 - h, y, h * 2 - 6);
+      box(b, '#7272ad', 164 - h, y, 1 + f * 2);
+      box(b, '#7272ad', 155 + h, y, 1 + f * 2);
+    }
+    let lane = 1,
+      elapsed = 0,
+      next = 0.65,
+      idx = 0,
+      speed = 0.38,
+      health = 3,
+      blink = 0;
+    const cars = [],
+      lanes = [1, 0, 2, 0, 1, 2, 1, 1, 0, 2, 1, 2];
+    const sx = (column, u) => 160 + (column - 1) * (10 + u * 76);
+    function car(g, x, y, z, c, hero = false) {
+      const w = Math.round(3 + z * 14),
+        h = Math.round(w * 0.88);
+      box(g, '#150e36', x - w - 1, y - h, w * 2 + 2, h + 3);
+      box(g, '#150e36', x - w * 0.65 - 1, y - h - 4, Math.ceil(w * 1.3) + 2, 5);
+      box(g, c, x - w, y - h, w * 2, h);
+      box(g, c, x - w * 0.62, y - h - 3, Math.ceil(w * 1.24), 5);
+      box(g, '#1e3065', x - w * 0.5, y - h - 2, w, Math.max(2, Math.round(h * 0.38)));
+      box(g, '#b5ecff', x - w * 0.4, y - h - 2, Math.ceil(w * 0.54));
+      box(g, '#55345c', x - w, y - 3, w * 2, 3);
+      if (w > 5) {
+        for (const side of [-1, 1]) {
+          box(g, ink, x + side * (w - 2) - 2, y - 2, 4, 5);
+          box(g, '#fff7c2', x + side * (w - 4) - 2, y - 5, 4, 2);
+          if (hero) box(g, '#fa5780', x + side * (w - 4) - 2, y + 3, 3, 4);
+        }
+        box(g, cream, x - 2, y - 3, 4, 2);
+      }
+    }
+    return {
+      controls: [0, 3],
+      act(k) {
+        lane = clamp(lane + (k === 0 ? -1 : 1), 0, 2);
+      },
+      point(x) {
+        lane = clamp(Math.floor((3 * x) / W), 0, 2);
+      },
+      tick(dt) {
+        elapsed += dt;
+        next -= dt;
+        blink -= dt;
+        if (next <= 0) {
+          cars.push({ z: 0, lane: lanes[idx % lanes.length], c: [mint, rose, '#f88444', sky][idx % 4] });
+          idx++;
+          next = Math.max(0.63, 1.06 - idx * 0.013);
+        }
+        speed = Math.min(0.63, 0.38 + idx * 0.004);
+        for (const c of cars) {
+          c.z += dt * speed;
+          if (c.checked || c.z < 0.856) continue;
+          c.checked = true;
+          if (c.lane === lane) {
+            blink = 0.55;
+            api.sfx('fail');
+            if (--health === 0) return api.end(false);
+          } else api.point();
+        }
+        while (cars[0]?.z > 1.11) cars.shift();
+      },
+      draw(g) {
+        g.drawImage(bg, 0, 0);
+        for (let i = 0; i < 10; i++) {
+          const u = ((i / 10 + elapsed * speed) % 1) ** 2,
+            y = 66 + 114 * u;
+          for (const side of [-1, 1]) {
+            box(g, cream, 160 + side * (5 + 39 * u), y, 1 + Math.floor(u * 2), Math.ceil(1 + 8 * u));
+            const x = 160 + side * (16 + 120 * u),
+              h = Math.floor(2 + u * 26);
+            box(g, ink, x, y - h, 1 + Math.floor(2 * u), h);
+            box(g, i % 2 ? rose : sky, x - 1, y - h, 2 + Math.floor(3 * u), 3);
+          }
+        }
+        for (const c of cars) car(g, sx(c.lane, c.z), 66 + c.z * 109, c.z, c.c);
+        car(g, sx(lane, 0.84), 162, 0.99, blink > 0 ? cream : gold, true);
+        lives(g, health);
+      },
+    };
+  }
+
+  // 02 · Fixed substeps keep fast balls from tunneling across a thin brick.
+  function bounce(api) {
+    const bricks = [];
+    for (let row = 0; row < 4; row++)
+      for (let col = 0; col < 9; col++) bricks.push({ x: 16 + 32 * col, y: 23 + 12 * row, row });
+    let paddle = 160,
+      x = 162,
+      y = 143,
+      vx = 64,
+      vy = -104,
+      health = 3;
+    return {
+      controls: [0, 3],
+      act(k) {
+        paddle = clamp(paddle + (k === 0 ? -13 : 13), 35, 285);
+      },
+      point(px) {
+        paddle = clamp(px, 35, 285);
+      },
+      tick(dt, held) {
+        paddle = clamp(paddle + ((held.has(3) ? 1 : 0) - (held.has(0) ? 1 : 0)) * 212 * dt, 35, 285);
+        const n = Math.ceil(dt * 110);
+        for (let step = 0; step < n; step++) {
+          const before = y;
+          x += (vx * dt) / n;
+          y += (vy * dt) / n;
+          if (x <= 8 || x >= 312) {
+            x = clamp(x, 8, 312);
+            vx = -vx;
+          }
+          if (y < 9) {
+            y = 9;
+            vy = Math.abs(vy);
+          }
+          if (y >= 153 && before < 153 && Math.abs(x - paddle) <= 35) {
+            vx = clamp((x - paddle) * 3.8, -116, 116);
+            if (Math.abs(vx) < 22) vx = vx < 0 ? -22 : 22;
+            vy = -Math.sqrt(151 * 151 - vx * vx);
+            y = 152;
+            api.sfx(392);
+          }
+          if (y > 183) {
+            if (--health === 0) return api.end(false);
+            api.sfx('fail');
+            x = paddle;
+            y = 140;
+            vx = paddle > 160 ? -61 : 61;
+            vy = -104;
+          }
+          const hit = bricks.findIndex((r) => x >= r.x - 3 && x <= r.x + 32 && y >= r.y - 3 && y <= r.y + 12);
+          if (hit >= 0) {
+            const r = bricks.splice(hit, 1)[0];
+            if (before < r.y - 3 || before > r.y + 12) vy = -vy;
+            else vx = -vx;
+            api.point();
+            if (!bricks.length) return api.end(true);
+          }
+        }
+      },
+      draw(g) {
+        box(g, '#131541', 0, 0, W, H);
+        stars(g);
+        for (let j = 0; j < 4; j++)
+          box(g, ['#684481', '#492565', '#57266a', '#662972'][j], 0, 135 + j * 12, W, 13);
+        for (let i = 0; i < 18; i++) box(g, '#251744', i * 19, 136 + ((i * 5) % 34), 20, 44);
+        for (const r of bricks) {
+          box(g, hues[r.row], r.x, r.y, 29, 8);
+          box(g, '#fffa', r.x + 1, r.y + 1, 27);
+          box(g, '#31175388', r.x, r.y + 7, 29, 2);
+          box(g, '#fff8', r.x + 3, r.y + 2, 2, 4);
+        }
+        for (const left of [3, 314]) box(g, '#a186e7', left, 3, 2, 175);
+        box(g, '#efffff', x - 3, y - 3, 6, 6);
+        box(g, '#92e1ff', x - 2, y + 2, 4, 2);
+        box(g, sky, paddle - 32, 157, 64, 6);
+        box(g, cream, paddle - 29, 157, 58, 2);
+        box(g, rose, paddle - 31, 157, 6, 6);
+        box(g, rose, paddle + 25, 157, 6, 6);
+        lives(g, health);
+      },
+    };
+  }
+
+  function snake(api) {
+    const cols = 22,
+      rows = 12,
+      body = [
+        [6, 6],
+        [5, 6],
+        [4, 6],
+        [3, 6],
+      ];
+    let apple = [12, 6],
+      dir = 3,
+      time = 0,
+      fruit = 0;
+    const turns = [];
+    const contains = (x, y) => body.some(([a, b]) => x === a && y === b);
+    function change(k) {
+      const d = turns.at(-1) ?? dir;
+      if (turns.length < 2 && k !== d && k + d !== 3) turns.push(k);
+    }
+    return {
+      controls: [0, 1, 2, 3],
+      act: change,
+      point(x, y) {
+        const dx = x - 13 - body[0][0] * 14,
+          dy = y - 13 - body[0][1] * 14;
+        change(Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 3 : 0) : dy > 0 ? 2 : 1);
+      },
+      tick(dt) {
+        time += dt;
+        const step = Math.max(0.084, 0.184 - fruit * 0.006);
+        if (time < step) return;
+        time -= step;
+        dir = turns.shift() ?? dir;
+        const x = (body[0][0] + offsets[dir][0] + cols) % cols,
+          y = (body[0][1] + offsets[dir][1] + rows) % rows;
+        if (x === apple[0] && y === apple[1]) {
+          fruit++;
+          api.point();
+          if (body.length + 1 === cols * rows) return api.end(true);
+          for (let i = 0; i < cols * rows; i++) {
+            const p = (fruit * 121 + 89 + i) % (cols * rows);
+            const a = p % cols,
+              b = Math.floor(p / cols);
+            if (!contains(a, b)) {
+              apple = [a, b];
+              break;
+            }
+          }
+        } else body.pop();
+        if (contains(x, y)) return api.end(false);
+        body.unshift([x, y]);
+      },
+      draw(g) {
+        box(g, '#0e2834', 0, 0, W, H);
+        for (let row = 0; row < rows; row++)
+          for (let col = 0; col < cols; col++)
+            box(g, (col + row) % 2 ? '#153b44' : '#16454a', 6 + col * 14, 6 + row * 14, 14, 14);
+        for (let i = 0; i < body.length; i++) {
+          const x = 7 + body[i][0] * 14,
+            y = 7 + body[i][1] * 14;
+          box(g, i ? (i % 2 ? mint : '#4ec775') : '#c3ff5f', x, y, 12, 12);
+          box(g, '#fff9', x + 2, y + 1, 7, 2);
+          if (!i)
+            for (let j of [2, 8]) {
+              box(
+                g,
+                ink,
+                x + (dir === 0 ? 1 : dir === 3 ? 8 : j),
+                y + (dir === 1 ? 1 : dir === 2 ? 8 : j),
+                3,
+                3,
+              );
+            }
+        }
+        const ax = 13 + apple[0] * 14,
+          ay = 13 + apple[1] * 14;
+        jewel(g, ax, ay, '#ff5260');
+        box(g, '#b7ee4a', ax + 1, ay - 7, 4, 3);
+      },
+    };
+  }
+
+  // 04 · Boxes can always be rewound, even after pushing into a corner.
+  function boxes(api) {
+    const rooms = [
+      [
+        '###########',
+        '#         #',
+        '#   .     #',
+        '#   $     #',
+        '# * @ $ . #',
+        '#         #',
+        '###########',
+      ],
+      [
+        '###########',
+        '#    #    #',
+        '# .  #  . #',
+        '# $     $ #',
+        '#  ## ##  #',
+        '#    @    #',
+        '###########',
+      ],
+      [
+        '###########',
+        '#     #   #',
+        '# @  $# . #',
+        '#  #  #   #',
+        '# .#  $   #',
+        '#         #',
+        '###########',
+      ],
+    ];
+    let stage = 0,
+      room,
+      player,
+      crates,
+      goals,
+      history;
+    function load() {
+      room = rooms[stage].join('');
+      player = room.indexOf('@');
+      history = [];
+      crates = [];
+      goals = [];
+      for (let i = 0; i < room.length; i++) {
+        if ('$*'.includes(room[i])) crates.push(i);
+        if ('.*'.includes(room[i])) goals.push(i);
+      }
+    }
+    load();
+    return {
+      controls: [0, 1, 2, 3, 4],
+      point(x, y) {
+        const dx = x - (50 + (player % 11) * 22),
+          dy = y - (24 + Math.floor(player / 11) * 22);
+        if (Math.max(Math.abs(dx), Math.abs(dy)) > 10)
+          this.act(Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 3 : 0) : dy > 0 ? 2 : 1);
+      },
+      act(k) {
+        if (k === 4) {
+          if (history.length) [player, crates] = history.pop();
+          return;
+        }
+        const d = [-1, -11, 11, 1][k],
+          next = player + d,
+          ci = crates.indexOf(next);
+        if (room[next] === '#' || (ci >= 0 && (room[next + d] === '#' || crates.includes(next + d)))) return;
+        if (history.length === 500) history.shift();
+        history.push([player, crates.slice()]);
+        if (ci >= 0) crates[ci] = next + d;
+        player = next;
+        if (goals.every((i) => crates.includes(i))) {
+          api.point();
+          stage++;
+          if (stage === rooms.length) api.end(true);
+          else load();
+        }
+      },
+      draw(g) {
+        box(g, '#231639', 0, 0, W, H);
+        stars(g, 45);
+        const px = (i) => 39 + (i % 11) * 22,
+          py = (i) => 13 + Math.floor(i / 11) * 22;
+        for (let i = 0; i < room.length; i++) {
+          const x = px(i),
+            y = py(i);
+          if (room[i] === '#') {
+            box(g, '#5a618b', x, y, 21, 20);
+            box(g, '#a0b7c4', x, y, 21, 4);
+            box(g, '#373e63', x, y + 17, 21, 4);
+            box(g, '#171c39', x + 9, y + 4, 2, 6);
+            box(g, '#171c39', x, y + 10, 21);
+          } else {
+            box(g, '#845943', x, y, 22, 22);
+            box(g, '#996c48', x + 1, y + 1, 20, 20);
+            if (goals.includes(i)) {
+              box(g, '#274a48', x + 2, y + 2, 18, 18);
+              jewel(g, x + 11, y + 11, mint);
+            }
+          }
+        }
+        for (const i of crates) {
+          const x = px(i),
+            y = py(i),
+            color = goals.includes(i) ? mint : '#ffb34a';
+          box(g, ink, x + 1, y, 20, 21);
+          box(g, color, x + 2, y + 1, 18, 18);
+          box(g, '#8b4a38', x + 4, y + 3, 14, 14);
+          for (let j = 0; j < 13; j++) {
+            box(g, color, x + 4 + j, y + 3 + j, 2, 2);
+            box(g, color, x + 16 - j, y + 3 + j, 2, 2);
+          }
+        }
+        const x = px(player),
+          y = py(player);
+        box(g, '#182343', x + 4, y + 4, 15, 16);
+        box(g, '#65ccdc', x + 5, y + 3, 13, 14);
+        box(g, ink, x + 6, y + 6, 11, 7);
+        box(g, cream, x + 7, y + 7, 3, 3);
+        box(g, cream, x + 14, y + 7, 2, 3);
+        box(g, gold, x + 7, y + 1, 9, 3);
+        box(g, rose, x + 9, y + 14, 7, 3);
+        txt(g, String(Math.min(3, stage + 1)) + '/3', 18, 21, 15, gold);
+      },
+    };
+  }
+
+  function beat(api) {
+    const score = [0, 3, 1, 2, 0, 1, 3, 2, 2, 0, 3, 1, 0, 2, 1, 3, 3, 0, 2, 1, 0, 3, 1, 2];
+    const notes = score.map((k, i) => ({ k, at: 1.85 + i * 0.6 }));
+    let time = 0,
+      last = -1,
+      pressed = -1,
+      streak = 0;
+    function hit(k) {
+      pressed = k;
+      last = time;
+      const n = notes.find((o) => !o.done && o.k === k && Math.abs(o.at - time) < 0.225);
+      if (n) {
+        n.done = true;
+        streak++;
+        api.point([261.63, 329.63, 392, 523.25][k]);
+      } else streak = 0;
+    }
+    return {
+      controls: [0, 1, 2, 3],
+      act: hit,
+      point(x) {
+        hit(clamp(Math.floor((x - 56) / 52), 0, 3));
+      },
+      tick(dt) {
+        time += dt;
+        for (const n of notes)
+          if (!n.done && time > n.at + 0.23) {
+            n.done = true;
+            streak = 0;
+          }
+        if (time > notes.at(-1).at + 0.4) api.end(api.points() >= 10);
+      },
+      draw(g) {
+        box(g, '#151035', 0, 0, W, H);
+        stars(g);
+        for (let i = 0; i < 4; i++) {
+          const x = 56 + 52 * i;
+          box(g, ['#4a244a', '#183258', '#204851', '#4e3c3b'][i], x, 0, 50, H);
+          box(g, hues[i], x, 0, 1, H);
+          box(g, pressed === i && time - last < 0.15 ? cream : ink, x + 3, 130, 44, 20);
+          box(g, hues[i], x + 4, 138, 42, 3);
+          txt(g, 'DFJK'[i], x + 24, 164, 20, hues[i]);
+        }
+        for (const n of notes) {
+          if (n.done) continue;
+          const y = 140 - (n.at - time) * 88,
+            x = 61 + 52 * n.k;
+          if (y < -12) continue;
+          box(g, hues[n.k], x, y - 5, 40, 11);
+          box(g, '#fffd', x + 2, y - 4, 36, 2);
+          box(g, ink, x + 15, y - 1, 10, 3);
+        }
+        txt(g, '×' + streak, 28, 64, 20, gold);
+        txt(g, api.slow() ? '66' : '100', 292, 65, 18, rose);
+        txt(g, 'BPM', 292, 80, 13, rose);
+      },
+    };
+  }
+
+  function space(api) {
+    let x = 160,
+      y = 93,
+      angle = 0,
+      goal = null,
+      time = 45;
+    const targets = [
+      [221, 53],
+      [267, 139],
+      [74, 132],
+      [37, 51],
+      [156, 36],
+      [249, 87],
+      [110, 83],
+      [170, 139],
+    ];
+    let target = 0;
+    return {
+      controls: [0, 1, 2, 3],
+      act(k) {
+        goal = null;
+        x = clamp(x + 9 * offsets[k][0], 8, 312);
+        y = clamp(y + 9 * offsets[k][1], 8, 172);
+      },
+      point(px, py) {
+        goal = [px, py];
+      },
+      tick(dt, held) {
+        time -= dt;
+        if (time <= 0) return api.end(false);
+        const dx = goal ? goal[0] - x : Number(held.has(3)) - Number(held.has(0));
+        const dy = goal ? goal[1] - y : Number(held.has(2)) - Number(held.has(1));
+        const dist = Math.hypot(dx, dy);
+        if (dist > 0) {
+          angle = Math.atan2(dy, dx);
+          const speed = goal ? Math.min(dist, dt * 102) : dt * 102;
+          x = clamp(x + (dx / dist) * speed, 8, 312);
+          y = clamp(y + (dy / dist) * speed, 8, 172);
+          if (goal && dist <= speed + 0.01) goal = null;
+        }
+        if (Math.hypot(x - targets[target][0], y - targets[target][1]) < 14) {
+          api.point();
+          target++;
+          if (target === targets.length) {
+            target = 0;
+            api.end(true);
+          }
+        }
+      },
+      draw(g) {
+        box(g, '#161539', 0, 0, W, H);
+        stars(g, 141);
+        for (let i = 0; i < 50; i++) {
+          const half = Math.round(Math.sqrt(625 - (25 - i) ** 2));
+          box(
+            g,
+            ['#525eac', '#544999', '#925ca1', '#785ca2'][Math.floor(i / 9) % 4],
+            69 - half,
+            55 + i,
+            half * 2,
+          );
+        }
+        for (let i = 0; i < 100; i++) {
+          const a = i * 0.061;
+          if (Math.sin(a) > 0 || Math.abs(Math.cos(a)) > 0.64)
+            box(g, '#d89ccc', 68 + 38 * Math.cos(a), 80 + 12 * Math.sin(a) - 10 * Math.cos(a), 2, 2);
+        }
+        g.save();
+        g.translate(Math.round(x), Math.round(y));
+        g.rotate(angle);
+        box(g, '#ff785a', -10, -2, 6, 4);
+        box(g, sky, -6, -7, 5, 14);
+        box(g, cream, -6, -4, 11, 8);
+        box(g, cream, 5, -2, 4, 4);
+        box(g, '#2887b8', 1, -2, 3, 4);
+        g.restore();
+        const [a, b] = targets[target];
+        jewel(g, a, b, gold);
+        for (const side of [-1, 1]) {
+          box(g, mint, a + side * 10 - 1, b, 3);
+          box(g, mint, a, b + side * 10 - 1, 1, 3);
+        }
+        txt(g, Math.ceil(time) + ' s', 290, 15, 18, mint);
+      },
+    };
+  }
+
+  // 07 · An offline puzzle terminal. Symbols are data, never interpreted as code.
+  function terminal(api) {
+    const boot = [
+        [1, 3, 2, 0],
+        [0, 2, 3, 1, 2],
+        [2, 0, 1, 3, 1, 0],
+      ],
+      cw = [1, 3, 0, 2];
+    let level = 0,
+      typed = [],
+      error = false;
+    function glyph(g, k, x, y, c) {
+      const [a, b] = offsets[k];
+      for (let i = -7; i <= 7; i++) box(g, c, x + i * a - 1, y + i * b - 1, 3, 3);
+      for (let i = 0; i < 7; i++)
+        for (const s of [-1, 1])
+          box(g, c, x + (7 - i) * a + s * b * i - 1, y + (7 - i) * b + s * a * i - 1, 3, 3);
+    }
+    return {
+      controls: [0, 1, 2, 3, 4],
+      act(k) {
+        if (k === 4) {
+          typed.pop();
+          error = false;
+          return;
+        }
+        if (error) {
+          error = false;
+          typed = [];
+        }
+        const code = boot[level];
+        typed.push(k);
+        if (typed.length < code.length) return;
+        if (
+          typed.every((key, i) => {
+            let answer = code[i];
+            for (let j = 0; j < level + 1; j++) answer = cw[answer];
+            return key === answer;
+          })
+        ) {
+          api.point();
+          typed = [];
+          level++;
+          if (level === boot.length) {
+            level = 0;
+            api.end(true);
+          }
+        } else {
+          error = true;
+          api.sfx('fail');
+        }
+      },
+      draw(g) {
+        box(g, '#252442', 0, 0, W, H);
+        box(g, '#3c4261', 5, 5, 310, 170);
+        box(g, '#06272a', 12, 12, 296, 146);
+        box(g, '#064133', 20, 19, 280, 130);
+        for (let i = 21; i < 150; i += 3) box(g, '#164936', 20, i, 280);
+        txt(g, 'SYS ' + (level + 1) + '/3  >  CW ' + (level + 1) * 90 + '°', 30, 35, 17, mint, 'left');
+        for (let i = 0; i < boot[level].length; i++) {
+          const x = 160 + (i - (boot[level].length - 1) / 2) * 37;
+          glyph(g, boot[level][i], x, 64, cream);
+          box(g, mint, x - 12, 115, 25, 2);
+          if (typed[i] != null) glyph(g, typed[i], x, 100, error ? rose : mint);
+        }
+        txt(g, error ? '! RETRY' : '_ INPUT', 30, 135, 15, error ? rose : mint, 'left');
+        box(g, mint, 283, 164, 9, 4);
+        box(g, '#151631', 25, 164, 42, 4);
+      },
+    };
+  }
+
+  function drawTitle(ctx, id) {
+    // Seven original cartridge covers, drawn on a 128 × 72 pixel grid.
+    const k = '#110f31',
+      p = '#ff6996',
+      y = '#ffdd65',
+      c = '#5eeaf7',
+      w = '#fffde5',
+      m = '#9d70ff',
+      v = '#5037a4',
+      s = '#493b76',
+      g = '#61f495';
+    let seed = 5843 + id;
+    const rng = (n) => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) >>> 8) % n;
+    function r(color, x, z, width = 1, height = 1) {
+      ctx.fillStyle = color;
+      ctx.fillRect(Math.round(x), Math.round(z), Math.round(width), Math.round(height));
+    }
+    function line(color, x, z, a, b, size = 1) {
+      const steps = Math.max(1, Math.abs(a - x), Math.abs(b - z));
+      for (let i = 0; i <= steps; i++)
+        r(color, x + ((a - x) * i) / steps, z + ((b - z) * i) / steps, size, size);
+    }
+    function oval(color, x, z, width, height = width) {
+      for (let i = -height; i <= height; i++) {
+        const d = Math.floor((width + 0.4) * Math.sqrt(1 - (i / (height + 0.3)) ** 2));
+        r(color, x - d, z + i, d * 2 + 1);
+      }
+    }
+    function bevel(color, x, z, width, height, t = 2) {
+      r(color, x + t, z, width - t * 2, height);
+      r(color, x, z + t, width, height - t * 2);
+    }
+    function glitter(x, z, color = w, a = 3) {
+      r(color, x - a, z, 2 * a + 1);
+      r(color, x, z - a, 1, 2 * a + 1);
+      if (a >= 3) {
+        r(color, x - 1, z - 1, 3, 3);
+        r(w, x, z);
+      }
+    }
+    function sky(colors, height = 72) {
+      colors.forEach((a, i) => r(a, 0, (i * height) / colors.length, 128, Math.ceil(height / colors.length)));
+    }
+    function stars(n = 60) {
+      for (let i = 0; i < n; i++) r([v, m, c, w][rng(4)], rng(128), rng(72));
+    }
+    function city(z, color) {
+      for (let x = 0; x < 130;) {
+        const h = 3 + rng(14),
+          a = 4 + rng(7);
+        r(color, x, z - h, a, h);
+        r(color, x + 2, z - h - 3, 1, 4);
+        for (let j = 1; j < a - 1; j += 3)
+          for (let i = 2; i < h; i += 4) if (rng(2)) r([p, y, m, c][rng(4)], x + j, z - i, 1 + rng(2), 1);
+        x += a + 1;
+      }
+    }
+    ctx.save();
+    r(k, 0, 0, 128, 72);
+    if (id === 0) {
+      sky(['#422780', '#7034a2', '#ae489c', '#f4658c', '#ff877c', '#ffb870'], 35);
+      oval(y, 68, 20, 16);
+      oval('#fff6a1', 68, 17, 13, 12);
+      for (let i = 0; i < 5; i++)
+        r(['#f86c83', '#ff8972', '#ff7077', p, '#ff828c'][i], 50, 18 + i * 4, 36, 1 + Math.floor(i / 2));
+      city(41, '#462873');
+      r('#4d46a7', 0, 35, 128, 37);
+      for (let i = 0; i < 80; i++) r([m, p, '#696aff', c][rng(4)], rng(128), 35 + rng(37), 2 + rng(10));
+      // Fan palms on the quay.
+      for (const [x, z, a] of [
+        [12, 13, 8],
+        [25, 21, 6],
+        [114, 13, 8],
+        [102, 21, 6],
+      ]) {
+        r(k, x, z, 2, 37 - z);
+        for (const d of [-1, 1])
+          for (let h = 0; h < 3; h++) {
+            line(k, x, z, x + d * (a - 2 * h), z + h * 4 - 5, 2);
+            line(k, x + d * (a - 2 * h), z + h * 4 - 5, x + d * (a - 2 * h + 3), z + h * 4 - 2, 2);
+          }
+      }
+      for (let z = 0; z < 40; z++) {
+        const b = 7 + z * 1.93;
+        r('#201c45', 68 - b, 34 + z, b * 2);
+        for (const d of [-1, 1]) {
+          r(z % 9 < 5 ? p : w, 68 + d * b, 34 + z, 3);
+          if (z % 15 < 8) r('#c59bdc', 68 + d * b * 0.4, 34 + z, 2);
+        }
+      }
+      function race(x, z, t, main, light, low) {
+        const q = (color, a, b, h, l = 1) => r(color, x + t * a, z + t * b, h * t, l * t);
+        q(k, -2, 10, 33, 3);
+        q(k, 0, 8, 5, 6);
+        q(k, 22, 8, 5, 6);
+        q(k, 5, 0, 17, 7);
+        q(k, 3, 2, 21, 6);
+        q(k, 1, 4, 25, 7);
+        q(k, 0, 6, 27, 6);
+        q(main, 5, 1, 17, 4);
+        q(light, 6, 1, 15);
+        q(main, 3, 3, 21, 6);
+        q(main, 1, 5, 25, 6);
+        q(k, 6, 2, 15, 3);
+        q(k, 5, 4, 17);
+        q('#5767af', 8, 2, 11);
+        q(c, 7, 3, 4);
+        q(c, 6, 4, 3);
+        q(w, 11, 2, 3);
+        q(light, 1, 5, 25);
+        q(low, 1, 8, 25, 3);
+        q(k, 1, 7, 25, 3);
+        q('#ed4e60', 2, 7, 6, 2);
+        q('#ed4e60', 19, 7, 6, 2);
+        q(w, 2, 7, 4);
+        q(w, 19, 7, 4);
+        q(y, 11, 8, 5, 2);
+        q(light, 3, 10, 4);
+        q(light, 20, 10, 4);
+        q('#8174a7', 6, 11, 3);
+        q('#8174a7', 18, 11, 3);
+      }
+      race(74, 35, 1, y, '#fffba1', '#ca7245');
+      race(20, 39, 2, '#ed3c5c', '#ff9782', '#a61b52');
+      line(y, 3, 68, 27, 63, 2);
+      line(p, 7, 71, 30, 65);
+      line(c, 89, 67, 124, 70, 2);
+      glitter(28, 50, w);
+      glitter(49, 11);
+      glitter(93, 5, c, 2);
+    } else if (id === 1) {
+      sky([k, '#1b1445', '#251858', '#39217a', '#502693']);
+      stars();
+      const colors = [p, y, c, m];
+      for (let row = 0; row < 4; row++)
+        for (let j = 0; j < 6; j++) {
+          const x = 5 + j * 20,
+            z = 5 + row * 9;
+          if ((row === 3 && j > 0 && j < 5) || (row === 2 && (j === 3 || j === 4))) continue;
+          bevel(k, x, z, 19, 9, 1);
+          r(colors[row], x + 1, z + 1, 17, 6);
+          r(w, x + 2, z + 1, 13);
+          r('#ffffff88', x + 1, z + 2, 3, 4);
+          r('#27246166', x + 5, z + 5, 13, 2);
+        }
+      for (let i = 0; i < 23; i++) {
+        const x = 73 + rng(34) - 17,
+          z = 27 + rng(20) - 10,
+          a = 1 + rng(4);
+        r(k, x, z, a + 1, a + 1);
+        r([p, c, w, y][rng(4)], x, z, a, a);
+      }
+      for (let i = 0; i < 32; i++)
+        oval(i < 14 ? '#622ccd' : i < 22 ? m : c, 34 + i, 56 - i * 0.69, Math.floor(i / 5));
+      oval(k, 67, 33, 9);
+      oval(c, 67, 33, 8);
+      oval(w, 66, 32, 6);
+      oval('#bdffee', 68, 35, 3);
+      glitter(74, 27, w, 5);
+      glitter(56, 34, y);
+      glitter(89, 43, c);
+      glitter(20, 51, m);
+      glitter(104, 59, w, 2);
+      bevel(k, 21, 55, 64, 14, 3);
+      bevel(p, 23, 57, 60, 9);
+      r('#b43a84', 25, 63, 56, 3);
+      r(w, 26, 57, 14, 2);
+      r(w, 70, 57, 9, 2);
+      r(k, 35, 56, 34, 10);
+      r('#5081eb', 37, 57, 30, 8);
+      r(c, 37, 57, 30, 5);
+      r(w, 39, 57, 26, 2);
+      line(w, 50, 61, 54, 57, 2);
+    } else if (id === 2) {
+      sky(['#10304f', '#145165', '#13767a', '#12665e', '#0e4a5a']);
+      for (let i = 0; i < 128; i += 8)
+        for (let j = 0; j < 72; j += 8) if ((i + j) % 16) r('#73f8ca13', i, j, 8, 8);
+      for (let i = 0; i < 33; i++) {
+        const x = rng(128),
+          z = rng(2) ? rng(6) : 70 - rng(7);
+        oval('#0e3541', x, z, 5, 7);
+        oval('#08775f', x - 1, z, 3, 5);
+        line('#2dba72', x - 3, z - 3, x, z, 2);
+      }
+      const trail = [
+        [13, 33],
+        [15, 36],
+        [18, 38],
+        [22, 39],
+        [26, 38],
+        [29, 35],
+        [32, 30],
+        [35, 28],
+        [39, 28],
+        [43, 30],
+        [45, 34],
+        [46, 38],
+        [47, 42],
+        [49, 46],
+        [52, 49],
+        [56, 51],
+        [60, 51],
+        [64, 50],
+        [67, 47],
+        [69, 44],
+        [70, 40],
+        [70, 36],
+        [70, 33],
+      ];
+      const fat = (i) => Math.min(9, 2 + Math.floor(i * 0.68));
+      trail.forEach(([x, z], i) => oval(k, x, z, fat(i) + 2));
+      trail.forEach(([x, z], i) => oval('#049a61', x, z, fat(i)));
+      trail.forEach(([x, z], i) => oval(g, x, z - 2, fat(i) - 1));
+      for (let i = 4; i < 21; i += 3) {
+        const [x, z] = trail[i];
+        oval('#169f67', x, z - 3, 2);
+      }
+      r('#d8ffb9', 35, 22, 6, 2);
+      r('#d8ffb9', 64, 44, 3, 2);
+      bevel(k, 50, 10, 39, 29, 5);
+      bevel('#0cab61', 52, 12, 35, 25, 4);
+      bevel(g, 53, 12, 32, 19, 3);
+      r('#affc89', 56, 13, 24, 2);
+      bevel('#fff19e', 58, 30, 27, 7, 2);
+      for (const x of [59, 77]) {
+        bevel(k, x, 19, 6, 8, 1);
+        r(w, x + 1, 20, 2, 3);
+      }
+      r('#fd9890', 54, 26, 6, 3);
+      r('#fd9890', 79, 27, 5, 2);
+      r(k, 70, 30, 14, 2);
+      r(k, 68, 28, 2, 3);
+      r(p, 76, 32, 19, 2);
+      r(p, 94, 30, 3, 2);
+      r(p, 94, 34, 3, 2);
+      oval(k, 108, 32, 11, 12);
+      oval('#d72c58', 108, 32, 9, 10);
+      oval('#ff4857', 106, 30, 7, 8);
+      r('#ff99ab', 101, 27, 4, 6);
+      r(w, 102, 27, 3, 3);
+      r(k, 106, 17, 2, 6);
+      oval(k, 111, 16, 5, 3);
+      oval('#98ee59', 111, 16, 4, 2);
+      glitter(97, 14, y);
+      glitter(116, 45, w);
+      glitter(40, 19, c);
+      glitter(82, 54, y);
+    } else if (id === 3) {
+      sky([k, '#243761', '#264f80', '#37618a', '#a26ea3']);
+      for (let x = 0; x < 130; x += 20) {
+        r('#22456c', x, 0, 3, 44);
+        r('#172646', x + 3, 0, 2, 44);
+        r('#a8cff1', x + 4, 0, 1, 41);
+        r('#3b3b71', x + 2, 4, 3, 1);
+      }
+      for (let x = -8; x < 133; x += 12) line(x % 24 === 4 ? y : '#ffab5e', x, 0, x + 5, 6, 5);
+      r(k, 0, 8, 128, 2);
+      for (let z = 44; z < 72; z += 9) {
+        r('#373764', 0, z, 128, 2);
+        r('#cb87a5', 0, z + 2, 128);
+        for (let x = 0; x < 130; x += 25) r('#403564', x - (z % 2) * 12, z + 1, 2, 9);
+      }
+      function crate(x, z, b) {
+        r('#311f44', x, z, b, b);
+        r('#d7794e', x + 2, z + 2, b - 4, b - 4);
+        r('#874047', x + 5, z + 5, b - 10, b - 10);
+        line('#672e44', x + 4, z + 4, x + b - 8, z + b - 8, 4);
+        for (let d of [1, -1])
+          line('#ffb45c', x + (d === 1 ? 3 : b - 7), z + 3, x + (d === 1 ? b - 7 : 3), z + b - 7, 4);
+        r(y, x + 2, z + 2, b - 4, 2);
+        r('#ffcf73', x + 2, z + 2, 2, b - 4);
+        for (let a of [3, b - 5]) for (let h of [3, b - 5]) r('#61334b', x + a, z + h, 2, 2);
+      }
+      crate(108, 11, 20);
+      crate(108, 30, 20);
+      crate(-4, 24, 25);
+      r(k, 25, 57, 42, 5);
+      r(k, 67, 57, 45, 5);
+      crate(70, 23, 38);
+      // Spring-loaded sorting robot and its two orange grippers.
+      for (let x of [28, 45]) {
+        oval(k, x + 4, 54, 7);
+        oval('#53769b', x + 4, 54, 4);
+        oval(c, x + 4, 54, 2);
+      }
+      bevel(k, 27, 36, 29, 17);
+      r('#8c92ca', 30, 38, 23, 12);
+      r(y, 34, 41, 16, 6);
+      r(k, 35, 41, 3, 6);
+      r(k, 41, 41, 3, 6);
+      r(k, 35, 13, 2, 7);
+      oval(k, 36, 13, 4);
+      oval(p, 36, 13, 3);
+      r(w, 35, 11, 2, 2);
+      bevel(k, 20, 17, 41, 24, 4);
+      bevel('#92cbea', 22, 19, 37, 20, 3);
+      bevel(w, 24, 19, 31, 17);
+      bevel('#131332', 30, 23, 28, 13);
+      r(c, 37, 26, 4, 7);
+      r(c, 49, 26, 4, 7);
+      r(w, 37, 26, 3, 2);
+      r(w, 49, 26, 3, 2);
+      r('#e65766', 21, 28, 6, 7);
+      r(p, 21, 28, 6, 2);
+      bevel(k, 44, 39, 28, 10);
+      r('#4d81b0', 46, 41, 18, 6);
+      r(w, 46, 41, 16, 2);
+      r(k, 60, 38, 9, 13);
+      r(y, 62, 40, 5, 9);
+      line(c, 8, 56, 19, 56, 2);
+      line(w, 13, 51, 21, 51);
+      glitter(63, 23, y);
+      glitter(73, 16, w, 2);
+      glitter(103, 47, w);
+    } else if (id === 4) {
+      sky(['#191044', '#402590', '#7644c2', '#b459c8', '#fa699f'], 48);
+      stars(34);
+      oval('#ffcaa5', 24, 17, 11);
+      oval('#914cbc', 19, 13, 10);
+      city(48, '#21174d');
+      r('#201834', 0, 48, 128, 25);
+      const colors = [p, c, m, y];
+      for (let i = 0; i < 4; i++) {
+        for (let z = 0; z < 60; z++) {
+          const a = 5 + z * 0.31,
+            x = 78 - z * 0.22 + (i - 2) * a;
+          r(k, x, 13 + z, a + 1);
+          r(colors[i] + '44', x + 1, 13 + z, a - 1);
+          if (z % 11 === 0) r('#eee6ff55', x, 13 + z, a);
+        }
+        const a = 4 + i * 27;
+        bevel(k, a, 55, 26, 15);
+        bevel(colors[i], a + 2, 57, 22, 11);
+        r(w, a + 4, 57, 18, 2);
+        r(k, a + 5, 62, 16, 3);
+        for (let z of [9 + i * 2, [28, 21, 35, 15][i]]) {
+          const b = 5 + z * 0.31,
+            x = 78 - z * 0.22 + (i - 2) * b;
+          line(colors[i] + '66', x + b * 0.45 - 1, 4 + z, x + b * 0.5 - 1, 13 + z, 3);
+          bevel(colors[i], x + 1, 13 + z, b - 1, 5, 1);
+          r(w, x + 2, 13 + z, b - 3, 2);
+        }
+      }
+      for (const [x, z, col] of [
+        [32, 20, p],
+        [101, 22, c],
+        [46, 33, y],
+      ]) {
+        r(k, x, z - 11, 4, 16);
+        r(col, x + 1, z - 10, 2, 13);
+        oval(k, x - 2, z + 2, 5, 4);
+        oval(col, x - 2, z + 2, 4, 3);
+        r(col, x + 2, z - 10, 7, 3);
+        r(w, x - 4, z, 3, 2);
+      }
+      glitter(112, 10, y);
+      glitter(55, 59, w, 5);
+      glitter(17, 44, c);
+    } else if (id === 5) {
+      stars(100);
+      for (let i = 0; i < 10; i++) {
+        const x = rng(140),
+          z = rng(78);
+        line(v, x, z, x + 15, z - 7);
+      }
+      // A candy-striped gas giant beyond the crystal belt.
+      oval('#513091', 99, 21, 17);
+      oval('#a254d8', 98, 19, 15);
+      for (let i = -13; i < 15; i++) {
+        const a = Math.round(Math.sqrt(225 - i * i));
+        if ((i + 15) % 8 < 4) r(i < 1 ? '#e580ec' : '#7c39b4', 98 - a, 19 + i, 2 * a);
+      }
+      line(y, 70, 35, 104, 26, 2);
+      line(y, 104, 26, 124, 15, 2);
+      line(p, 70, 37, 99, 30);
+      function gem(x, z, b, col) {
+        for (let i = -b; i <= b; i++) {
+          const a = Math.round((b - Math.abs(i)) * 0.7);
+          r(k, x - a - 1, z + i, 2 * a + 3);
+          r(col, x - a, z + i, a * 2 + 1);
+          r('#fff8dd', x - a, z + i, Math.max(1, a * 0.65));
+          r('#50257666', x + 1, z + i, a);
+        }
+        glitter(x, z - b, w, 2);
+      }
+      gem(110, 53, 9, c);
+      gem(79, 9, 7, y);
+      gem(22, 18, 6, m);
+      gem(86, 44, 6, p);
+      for (const [x, z] of [
+        [26, 45],
+        [36, 54],
+      ]) {
+        line('#a72f99', x - 23, z + 12, x, z, 6);
+        line(p, x - 19, z + 11, x, z, 5);
+        line(y, x - 14, z + 9, x, z, 3);
+        line(w, x - 9, z + 6, x, z, 2);
+      }
+      // Each flat-colored polygon is rasterized on integer scanlines.
+      function panel(color, ...pairs) {
+        for (let z = 0; z < 72; z++) {
+          const x = [];
+          for (let i = 0, j = pairs.length - 2; i < pairs.length; j = i, i += 2) {
+            if (z >= pairs[i + 1] !== z >= pairs[j + 1])
+              x.push(
+                Math.round(
+                  pairs[i] + ((z - pairs[i + 1]) * (pairs[j] - pairs[i])) / (pairs[j + 1] - pairs[i + 1]),
+                ),
+              );
+          }
+          x.sort((u, v) => u - v);
+          for (let i = 0; i < x.length; i += 2) r(color, x[i], z, x[i + 1] - x[i] + 1);
+        }
+      }
+      panel('#758eda', 17, 20, 50, 28, 35, 44, 27, 43);
+      panel(w, 17, 20, 50, 28, 37, 34, 21, 27);
+      panel('#ff457a', 17, 20, 26, 22, 30, 30, 21, 27);
+      panel('#6270b3', 38, 45, 61, 30, 53, 57, 39, 64);
+      panel(w, 39, 47, 60, 31, 54, 52, 39, 64);
+      panel('#ff457a', 39, 58, 54, 47, 53, 57, 39, 64);
+      panel('#8876c4', 19, 41, 58, 24, 76, 21, 66, 32, 29, 56);
+      panel('#bed4f7', 19, 41, 58, 24, 76, 21, 65, 30, 28, 53);
+      panel(w, 19, 41, 58, 24, 76, 21, 29, 48);
+      panel('#ff5277', 62, 23, 76, 21, 68, 29);
+      panel('#104474', 39, 33, 48, 25, 55, 25, 59, 29, 44, 37);
+      panel(c, 42, 32, 48, 26, 55, 26, 56, 29, 45, 35);
+      r(w, 46, 29, 4, 2);
+      r(w, 49, 27, 4, 2);
+      line(p, 26, 42, 35, 38, 2);
+      line('#404a88', 35, 46, 45, 41, 2);
+      line(c, 34, 19, 43, 15, 2);
+      glitter(82, 59, w, 3);
+      glitter(15, 41, c, 2);
+      glitter(66, 19, w);
+    } else {
+      sky(['#131336', '#23214c', '#32355d', '#414473']);
+      stars(24);
+      r('#453363', 0, 55, 128, 19);
+      r('#b077a9', 0, 55, 128, 2);
+      r('#241e4a', 0, 66, 128, 8);
+      bevel(k, 20, 6, 79, 50, 4);
+      bevel('#9d75ab', 22, 8, 75, 46, 3);
+      bevel('#f4d9b8', 22, 8, 68, 46, 3);
+      r(w, 26, 8, 61, 2);
+      r('#cea18d', 23, 49, 66, 4);
+      for (let i = 0; i < 4; i++) r('#633f75', 91, 17 + i * 3, 5);
+      bevel('#865f72', 26, 12, 49, 35, 3);
+      bevel('#163141', 28, 14, 45, 31, 3);
+      bevel('#166157', 30, 16, 41, 26);
+      for (let i = 17; i < 43; i += 3) r('#0f524d', 31, i, 39);
+      line(g, 34, 21, 41, 27, 3);
+      line(g, 41, 27, 34, 33, 3);
+      r(g, 46, 33, 12, 3);
+      r('#a7ffc7', 46, 33, 12);
+      r('#24425d', 78, 19, 9, 4);
+      r(k, 78, 26, 9, 4);
+      r(g, 81, 35, 3, 3);
+      bevel(k, 30, 53, 52, 8);
+      r('#895874', 33, 55, 46, 3);
+      bevel(k, 10, 57, 64, 13);
+      r('#c197a0', 12, 59, 60, 9);
+      for (let j = 0; j < 2; j++)
+        for (let i = 0; i < 11; i++) r(i === 10 ? p : w, 14 + i * 5 - j, 60 + j * 4, 4, 3);
+      bevel(k, 79, 31, 33, 36, 2);
+      r('#4857ae', 81, 33, 29, 32);
+      r('#8199f5', 81, 33, 29, 2);
+      r('#182042', 85, 33, 20, 12);
+      r('#c4deed', 89, 33, 14, 10);
+      r('#273b69', 96, 34, 4, 8);
+      r('#fff3cf', 85, 49, 21, 16);
+      r(p, 85, 49, 21, 4);
+      for (let i = 0; i < 3; i++) r('#a68793', 87, 55 + i * 3, 16);
+      glitter(111, 17, c, 4);
+      glitter(10, 40, g);
+      glitter(117, 28, y, 2);
+    }
+    ctx.restore();
+  }
+  const games = [drive, bounce, snake, boxes, beat, space, terminal];
+  function tag(name, cls, label) {
+    const el = document.createElement(name);
+    if (cls) el.className = cls;
+    if (label !== undefined) el.textContent = label;
+    if (name === 'button') el.type = 'button';
+    return el;
+  }
+
+  window.IslandTrips.register('arcade', ({ d, t, motion, award, has, read, write, go }) => {
+    const labels = [
+      t('沿湾飞驰', 'Coast Rush'),
+      t('星灯弹珠', 'Star Bounce'),
+      t('青柠小蛇', 'Lime Snake'),
+      t('码头仓库', 'Dock Boxes'),
+      t('夜车节拍', 'Night Beat'),
+      t('月尘巡航', 'Moon Drift'),
+      t('老式终端', 'Retro PC'),
+    ];
+    const tips = [
+      t(
+        '左右换道，超越 12 辆车。三颗心用完前，看看你能开多远。',
+        'Switch lanes to pass 12 cars. How far can you go with three hearts?',
+      ),
+      t(
+        '左右移动滑板，弹碎 12 块砖。用板的两端改变球路。',
+        'Break 12 bricks. Slide the paddle, aiming with its edges.',
+      ),
+      t(
+        '吃 5 颗红果，别碰到尾巴。从边缘出去会从另一边回来。',
+        'Eat 5 red fruits. Cross an edge to wrap around. Avoid your tail.',
+      ),
+      t(
+        '把木箱推到绿色菱形上，不可拉回。解开第一间即得卡，共有三间。',
+        'Push boxes onto every green diamond. Clear one room for the card, then try two more.',
+      ),
+      t(
+        '色块落在横线时按对应键，命中 10 拍。可用 D F J K。',
+        'Hit 10 notes at the line. Use D F J K or tap each lane.',
+      ),
+      t(
+        '在 45 秒内收集 8 枚晶体。点星空自动飞行，也可按住方向键。',
+        'Collect 8 crystals in 45 seconds. Tap to fly, or hold the arrow keys.',
+      ),
+      t(
+        '按顺序输入屏幕上每个箭头顺时针旋转后的方向。第一轮转 90°，然后 180°、270°。',
+        'Rotate each arrow clockwise and enter them in order. Turn 90° in round one, then 180° and 270°.',
+      ),
+    ];
+    const descriptions = [
+      t('超车', 'Passed'),
+      t('碎砖', 'Bricks'),
+      t('红果', 'Fruit'),
+      t('房间', 'Rooms'),
+      t('节拍', 'Hits'),
+      t('晶体', 'Crystals'),
+      t('口令', 'Passwords'),
+    ];
+    const card = (i) => 'arcade-' + (i + 1);
+    const saved = read({});
+    const best = games.map((_, i) =>
+      Number.isSafeInteger(saved?.best?.[i]) ? Math.max(0, saved.best[i]) : 0,
+    );
+    let slow = typeof saved?.slow === 'boolean' ? saved.slow : !motion();
+    const persist = () => write({ best: [...best], slow });
+    const root = tag('section', 'px-arcade');
+    root.lang = t('zh-CN', 'en');
+    d.body.replaceChildren(root);
+    let active = -1,
+      hidden = false,
+      destroyed = false,
+      raf = 0,
+      last = 0,
+      game,
+      canvas,
+      g,
+      points,
+      state;
+    let controls, scoreLabel, bestLabel, button, veil, slowButton;
+    const held = new Set();
+    const sfx = (type) => window.site?.chime?.(type);
+    const live = () => !destroyed && !hidden && !document.hidden;
+    const stop = () => {
+      cancelAnimationFrame(raf);
+      raf = 0;
+      held.clear();
+    };
+    function action(text, cls, fn) {
+      const el = tag('button', 'px-btn ' + cls, text);
+      el.onclick = fn;
+      return el;
+    }
+    function lobby(focus = -1) {
+      stop();
+      active = -1;
+      state = 'lobby';
+      game = null;
+      root.dataset.machine = 'hall';
+      root.replaceChildren();
+      const head = tag('div', 'px-bunting');
+      head.append(
+        tag('b', '', '★  PIXEL  ARCADE  ★'),
+        tag('span', '', t('纪念卡', 'Cards') + '  ' + games.filter((_, i) => has(card(i))).length + ' / 7'),
+      );
+      const cabinets = tag('div', 'px-row');
+      for (let i = 0; i < 7; i++) {
+        const machine = tag('button', 'px-cab');
+        machine.dataset.cabinet = ids[i];
+        machine.style.setProperty('--phosphor', hues[i]);
+        const img = document.createElement('canvas');
+        img.width = 128;
+        img.height = 72;
+        img.setAttribute('aria-hidden', 'true');
+        drawTitle(img.getContext('2d'), i);
+        const monitor = tag('span', 'px-monitor');
+        monitor.append(img);
+        const pad = tag('span', 'px-pad');
+        pad.setAttribute('aria-hidden', 'true');
+        pad.append(tag('i', ''), tag('i', ''), tag('i', ''));
+        const title = tag('span', 'px-legend');
+        title.append(tag('span', '', String(i + 1).padStart(2, '0')), tag('strong', '', labels[i]));
+        const record = tag(
+          'span',
+          'px-record',
+          has(card(i)) ? t('★ 已收藏', '★ Collected') : t('目标 ', 'Goal ') + goals[i],
+        );
+        record.append(tag('b', '', 'HI ' + String(best[i]).padStart(2, '0')));
+        machine.append(title, monitor, pad, record);
+        machine.onclick = () => openGame(i);
+        cabinets.append(machine);
+      }
+      const exit = tag('button', 'px-exit');
+      exit.dataset.arcade = 'neon';
+      exit.append(tag('b', '', '↗'), tag('span', '', t('逛霓虹雨巷', 'Neon district')));
+      exit.onclick = () => go('neon');
+      cabinets.append(exit);
+      root.append(head, cabinets);
+      d.body.scrollTop = 0;
+      if (focus >= 0) cabinets.children[focus].focus();
+    }
+
+    function paint() {
+      if (!game) return;
+      g.imageSmoothingEnabled = false;
+      game.draw(g);
+      canvas.dataset.score = String(points);
+    }
+    function meter() {
+      const done = has(card(active));
+      scoreLabel.textContent = descriptions[active] + '  ' + points + ' / ' + goals[active];
+      bestLabel.textContent = (done ? '★ ' : '') + 'HI ' + String(best[active]).padStart(2, '0');
+      bestLabel.classList.toggle('px-clear', done);
+    }
+    function updateButtons() {
+      const running = state === 'run';
+      const paused = state === 'pause';
+      button.textContent = running
+        ? t('暂停', 'Pause')
+        : state === 'ready'
+          ? t('开始', 'Start')
+          : paused
+            ? t('继续', 'Resume')
+            : t('再来一局', 'Play again');
+      veil.hidden = ['ready', 'run'].includes(state);
+      if (!veil.hidden)
+        veil.textContent = paused
+          ? t('已暂停', 'Paused')
+          : state === 'win'
+            ? t('挑战成功', 'Stage clear')
+            : t('本局结束', 'Game over');
+      root.dataset.run = state;
+    }
+    function point(freq = 659) {
+      points++;
+      if (points > best[active]) {
+        best[active] = points;
+        persist();
+      }
+      if (points === goals[active] && !has(card(active))) award(card(active));
+      sfx(freq);
+      meter();
+    }
+    function end(won) {
+      stop();
+      state = won || points >= goals[active] ? 'win' : 'over';
+      updateButtons();
+      paint();
+      sfx(state === 'win' ? 'win' : 'fail');
+    }
+    function tick(now) {
+      raf = 0;
+      if (!live() || state !== 'run') return;
+      const dt = last ? Math.max(0, Math.min(0.05, (now - last) / 1000)) : 0;
+      last = now;
+      game.tick?.(dt * (slow ? 0.66 : 1), held);
+      paint();
+      if (state === 'run' && game.tick) raf = requestAnimationFrame(tick);
+    }
+    function begin() {
+      if (!live()) return;
+      if (state === 'over' || state === 'win') reset();
+      if (state === 'run') return;
+      state = 'run';
+      last = 0;
+      updateButtons();
+      if (game.tick && !raf) raf = requestAnimationFrame(tick);
+    }
+    function pause() {
+      if (state !== 'run') return;
+      stop();
+      state = 'pause';
+      updateButtons();
+    }
+    function reset() {
+      stop();
+      points = 0;
+      state = 'ready';
+      game = games[active]({ point, end, sfx, points: () => points, slow: () => slow });
+      updateButtons();
+      meter();
+      paint();
+    }
+    function command(k) {
+      if (!live() || active < 0 || !game.controls.includes(k) || state === 'over' || state === 'win') return;
+      if (state !== 'run') begin();
+      game.act(k);
+      paint();
+    }
+    function openGame(index) {
+      stop();
+      active = index;
+      root.dataset.machine = ids[index];
+      root.style.setProperty('--phosphor', hues[index]);
+      const back = action(t('‹ 大厅', '‹ Lobby'), 'px-back', () => lobby(index));
+      back.dataset.arcade = 'lobby';
+      const title = tag('header', 'px-head');
+      scoreLabel = tag('span', 'px-score');
+      scoreLabel.setAttribute('aria-live', 'polite');
+      bestLabel = tag('span', 'px-best');
+      title.append(back, tag('h3', '', labels[index]), scoreLabel, bestLabel);
+      const stage = tag('div', 'px-stage');
+      canvas = scene();
+      g = canvas.getContext('2d');
+      canvas.tabIndex = 0;
+      canvas.setAttribute('aria-label', labels[index] + ' · ' + tips[index]);
+      veil = tag('div', 'px-veil');
+      veil.setAttribute('role', 'status');
+      stage.append(canvas, veil);
+      const menu = tag('div', 'px-panel');
+      const info = tag('p', 'px-tips', tips[index]);
+      const nav = tag('div', 'px-keys');
+      button = action('', 'px-start', () => (state === 'run' ? pause() : begin()));
+      button.dataset.arcade = 'start';
+      const replay = action(t('重置', 'Reset'), 'px-reset', () => reset());
+      replay.dataset.arcade = 'reset';
+      slowButton = action(t('慢速', 'Slow'), 'px-slow', () => {
+        slow = !slow;
+        persist();
+        slowButton.setAttribute('aria-pressed', String(slow));
+        paint();
+      });
+      slowButton.setAttribute('aria-pressed', String(slow));
+      nav.append(button, replay);
+      if (![3, 6].includes(index)) nav.append(slowButton);
+      controls = tag('div', 'px-controls');
+      menu.append(info, controls, nav);
+      const screen = tag('div', 'px-screen');
+      screen.append(stage, menu);
+      root.replaceChildren(title, screen);
+      reset();
+      for (const k of game.controls) {
+        const legend = index === 4 ? 'DFJK'[k] : k === 4 ? '↶' : arrows[k];
+        const el = tag('button', 'px-key', legend);
+        el.dataset.pad = String(k);
+        el.style.setProperty('--key', hues[k]);
+        const names = [t('左', 'Left'), t('上', 'Up'), t('下', 'Down'), t('右', 'Right'), t('撤销', 'Undo')];
+        el.setAttribute('aria-label', index === 4 ? legend : names[k]);
+        el.onpointerdown = (e) => {
+          if (e.button !== 0) return;
+          e.preventDefault();
+          el.setPointerCapture(e.pointerId);
+          held.add(k);
+          command(k);
+        };
+        el.onlostpointercapture = () => held.delete(k);
+        el.onclick = (e) => {
+          if (!e.detail) command(k);
+        };
+        controls.append(el);
+      }
+      const aim = (e) => {
+        if (!game.point || !live() || state === 'over' || state === 'win') return;
+        if (e.type === 'pointerdown') {
+          if (e.button !== 0) return;
+          canvas.setPointerCapture(e.pointerId);
+          begin();
+        } else if (!canvas.hasPointerCapture(e.pointerId) || ![1, 5].includes(index)) return;
+        const r = canvas.getBoundingClientRect();
+        game.point(((e.clientX - r.left) / r.width) * W, ((e.clientY - r.top) / r.height) * H);
+        paint();
+      };
+      if (game.point) {
+        canvas.onpointerdown = aim;
+        canvas.onpointermove = aim;
+        canvas.dataset.cursor = 'hand';
+      }
+      d.body.scrollTop = 0;
+      canvas.focus({ preventScroll: true });
+    }
+
+    function key(e) {
+      if (!live() || e.altKey || e.metaKey || e.ctrlKey || e.isComposing) return;
+      if (active < 0) {
+        if (e.type === 'keydown' && !e.repeat && /^[1-7]$/.test(e.key)) {
+          e.preventDefault();
+          openGame(Number(e.key) - 1);
+        }
+        return;
+      }
+      if (e.key === 'Escape' && e.type === 'keydown') {
+        cancel(e);
+        return;
+      }
+      const k = e.key.toLowerCase();
+      if (e.type === 'keydown' && !e.repeat && k === 'p') {
+        e.preventDefault();
+        state === 'run' ? pause() : begin();
+        return;
+      }
+      if (k === ' ' || k === 'enter') {
+        if (e.type === 'keydown' && !e.repeat && e.target === canvas) {
+          e.preventDefault();
+          state === 'run' ? pause() : begin();
+        }
+        return;
+      }
+      const index = active === 4 ? 'dfjk'.indexOf(k) : -1;
+      const direction =
+        index >= 0
+          ? index
+          : {
+              arrowleft: 0,
+              a: 0,
+              arrowup: 1,
+              w: 1,
+              arrowdown: 2,
+              s: 2,
+              arrowright: 3,
+              d: 3,
+              z: 4,
+              backspace: 4,
+            }[k];
+      if (direction === undefined || !game.controls.includes(direction)) return;
+      e.preventDefault();
+      if (e.type === 'keyup') {
+        held.delete(direction);
+        return;
+      }
+      if (e.repeat) return;
+      held.add(direction);
+      command(direction);
+    }
+    function cancel(e) {
+      if (active < 0) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      lobby(active);
+    }
+    document.addEventListener('keydown', key);
+    document.addEventListener('keyup', key);
+    window.addEventListener('blur', pause);
+    d.el.addEventListener('cancel', cancel, true);
+    d.pause = (value) => {
+      hidden = value;
+      if (value) pause();
+    };
+    d.resume = () => {
+      hidden = false;
+    };
+    d.destroy = () => {
+      destroyed = true;
+      stop();
+      document.removeEventListener('keydown', key);
+      document.removeEventListener('keyup', key);
+      window.removeEventListener('blur', pause);
+      d.el.removeEventListener('cancel', cancel, true);
+    };
+    lobby();
+  });
+})();
+;
+/* game/records.js */
+// Bellport's hi-fi room. Every album jacket and the turntable are drawn at native pixel scale.
+(() => {
+  'use strict';
+  const { round, floor, min, max, cos, sin, abs } = Math;
+  const ink = '#1b1830',
+    cream = '#fff2cf';
+  const themes = [
+    ['#087fca', '#53dbf5', '#fff4b9', '#0c76ad', '#77edda'],
+    ['#a04177', '#ff8d67', '#fff195', '#652855', '#fd9159'],
+    ['#171457', '#565cc4', '#ffde94', '#17285a', '#888aff'],
+    ['#449b9c', '#a3dcaf', '#ffe587', '#166069', '#71b284'],
+    ['#562989', '#dd67bc', '#ffbb77', '#3b2860', '#ff84c9'],
+  ];
+  const B = (g, c, x, y, w = 1, h = 1) => {
+    g.fillStyle = c;
+    g.fillRect(round(x), round(y), w, h);
+  };
+  function oval(g, c, x, y, rx, ry = rx) {
+    for (let i = -ry; i <= ry; i++) {
+      const w = round(rx * Math.sqrt(1 - (i / (ry + 0.24)) ** 2));
+      B(g, c, x - w, y + i, w * 2 + 1);
+    }
+  }
+  function line(g, c, x, y, a, b, r = 1) {
+    const n = max(1, round(max(abs(a - x), abs(b - y))));
+    for (let i = 0; i <= n; i++) B(g, c, x + ((a - x) * i) / n, y + ((b - y) * i) / n, r, r);
+  }
+  function layer(w, h) {
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const g = canvas.getContext('2d');
+    g.imageSmoothingEnabled = false;
+    return g;
+  }
+  function jacket(i) {
+    const g = layer(32, 32),
+      [sky, haze, sun, sea, wave] = themes[i];
+    for (let y = 0; y < 32; y++) B(g, y < 10 ? sky : y < 20 ? haze : sea, 0, y, 32);
+    oval(g, sun, i === 2 ? 10 : 22, 12, i === 2 ? 4 : 6);
+    if (i === 2) oval(g, sky, 12, 10, 3);
+    for (let x = 0; x < 32; x++) {
+      const h = i > 2 ? 2 + ((x * x + 3 * x + i) % 12) : 2 + round(2 * sin(i + x * 0.34));
+      B(g, sea, x, 20 - h, 1, h);
+      if (i > 2 && x % 3 === 1) B(g, x % 2 ? sun : wave, x, 21 - h, 1, 2);
+      if (x % 3 === 1) B(g, wave, x, 22 + ((x * 23) % 10), 5);
+      if (x % 5 === 1) B(g, cream, x, 1 + ((x * 13) % 11));
+    }
+    if (!i) {
+      B(g, ink, 13, 10, 1, 16);
+      for (let y = 1; y < 13; y++) {
+        B(g, cream, 13 - floor(y * 0.6), 11 + y, floor(y * 0.6));
+        B(g, '#baeff7', 14, 11 + y, round(y * 0.46));
+      }
+      B(g, '#f55434', 5, 25, 17, 2);
+      B(g, '#a82a33', 7, 27, 13);
+    }
+    if (i === 1) {
+      B(g, '#633354', 5, 13, 3, 11);
+      for (const d of [-1, 1])
+        for (let j = 0; j < 9; j++) B(g, '#54315b', 6 + j * d, 12 + round(j * j * 0.07), 1, 3);
+    }
+    if (i === 2)
+      for (let j = 0; j < 6; j++) line(g, '#ffeda4', 20 + j * 3, 7 - j * 2, 15 + j * 3, 11 - j * 2);
+    B(g, cream, 2, 2, 9, 2);
+    B(g, cream, 2, 5, 5);
+    return g.canvas;
+  }
+  const covers = themes.map((_, i) => jacket(i));
+
+  function studio(index) {
+    const g = layer(320, 174),
+      [sky, haze, sun, sea, wave] = themes[index];
+    const rect = (...args) => B(g, ...args);
+    // Window, miniature lighthouse, glints on the water.
+    rect(ink, 0, 0, 320, 174);
+    const grad = g.createLinearGradient(0, 0, 0, 57);
+    grad.addColorStop(0, sky);
+    grad.addColorStop(1, haze);
+    rect(grad, 15, 0, 290, 69);
+    oval(g, sun, 222, 30, 13);
+    if (index === 2) oval(g, sky, 226, 27, 10);
+    for (const [x, y] of [
+      [38, 23],
+      [123, 11],
+      [174, 29],
+      [261, 14],
+    ]) {
+      for (let i = 0; i < 7; i++)
+        oval(g, index === 2 ? '#8283ce88' : '#fff9e9c7', x + i * 5, y, 7, 2 + floor((i * 7) % 8));
+      rect(index === 2 ? '#8789ce' : '#fff8ea', x - 12, y + 3, 55, 2);
+    }
+    for (let x = 14; x < 306; x++) {
+      const h = round(4 + 2 * sin(x * 0.24) + 3 * cos(x * 0.07));
+      rect(sea, x, 54 - h, 1, h + 18);
+      if (x % 3 === 0) rect(wave, x, 55 + ((x * 17) % 14), 5);
+      if (index === 2 && x % 7 === 1) rect(sun, x, 5 + ((x * 3) % 40));
+    }
+    for (let i = 0; i < 24; i++) rect(sun, 209 + ((i * 13) % 25), 54 + ((i * 11) % 16), 5);
+    rect('#814635', 64, 50, 34, 5);
+    rect('#6eac54', 66, 49, 30, 3);
+    rect(cream, 76, 27, 9, 23);
+    rect('#eb4e36', 76, 34, 9, 7);
+    rect(ink, 74, 25, 13, 3);
+    rect(ink, 76, 19, 9, 6);
+    rect(sun, 77, 20, 7, 4);
+    for (let i = 0; i < 6; i++) rect('#df4933', 80 - i, 13 + i, i * 2 + 1);
+    for (const x of [12, 105, 259, 300]) {
+      rect('#6a3442', x, 0, 9, 71);
+      rect('#f3af64', x + 6, 0, 2, 71);
+    }
+    for (let x = 0; x < 320; x++) rect(ink, x, 5 + sin(x * 0.057) * 4, 1, 2);
+    for (let x = 8; x < 320; x += 20) {
+      const y = round(6 + sin(x * 0.057) * 4);
+      oval(g, '#ffd76944', x, y + 4, 6);
+      rect('#704047', x - 1, y, 3, 3);
+      oval(g, '#ffcf55', x, y + 4, 2, 3);
+      rect(cream, x - 1, y + 3, 2, 3);
+    }
+    rect('#8a4040', 0, 68, 320, 14);
+    rect('#f8c276', 0, 69, 320, 4);
+    for (let y = 80; y < 174; y += 11) {
+      rect('#9d5043', 0, y, 320, 11);
+      rect('#d87a4b', 0, y + 1, 320, 9);
+      rect('#f8ad5e', 0, y + 1, 320);
+      for (let k = 0; k < 17; k++)
+        rect(k % 2 ? '#ec9050' : '#b96248', (k * 47 + y * 5) % 318, y + 3 + ((k * 19) % 6), 6 + (k % 7));
+    }
+    // Two walnut speakers and a stack of records.
+    for (const x of [0, 269]) {
+      rect(ink, x, 29, 51, 87);
+      rect('#72353a', x + 2, 31, 47, 82);
+      rect('#dd8750', x + 2, 31, 47, 3);
+      rect('#c35e3d', x + 2, 32, 4, 80);
+      rect('#241d33', x + 6, 35, 39, 74);
+      for (const [cy, r] of [
+        [51, 12],
+        [88, 18],
+      ]) {
+        for (const [dr, c] of [
+          [0, '#cc8850'],
+          [1, ink],
+          [3, '#4f4657'],
+          [5, '#29253d'],
+          [8, '#514659'],
+        ])
+          oval(g, c, x + 25, cy, r - dr);
+        oval(g, '#c6844e', x + 25, cy, floor(r / 3));
+        rect('#ffd894', x + 22, cy - 3, 4);
+      }
+    }
+    for (let k = 0; k < 4; k++) {
+      const x = 5 + k * 6,
+        y = 86 - k * 2;
+      rect(ink, x, y, 51, 53);
+      rect(['#ffc951', '#d64847', '#53bcaa', '#f8dea7'][k], x + 2, y + 2, 47, 49);
+      if (k === 3) g.drawImage(covers[index], x + 4, y + 4, 43, 44);
+    }
+    for (let k = 0; k < 5; k++) {
+      rect(ink, 7 + k * 2, 134 + k * 6, 60, 7);
+      rect([sun, '#fc8171', wave, '#7f83b7', '#ffca5d'][k], 9 + k * 2, 136 + k * 6, 55, 4);
+      rect('#402439', 19 + k * 4, 137 + k * 6, 12, 2);
+    }
+    // Potted vines spill over the edge of the sill.
+    for (let x of [8, 302]) {
+      rect('#883944', x - 4, 13, 19, 16);
+      rect('#c75d38', x - 3, 15, 14, 13);
+      rect('#ffaf54', x - 6, 13, 22, 4);
+      for (let j = -4; j <= 4; j++)
+        for (let i = 0; i < 3; i++) {
+          const u = x + 3 + j * 4,
+            v = 14 - i * 6 + j * j;
+          oval(g, '#144857', u, v, 4, 5);
+          oval(g, '#218366', u, v - 2, 4);
+          rect('#91d54c', u - 2, v - 4, 4, 2);
+        }
+    }
+    // Turntable plinth and tape amplifier.
+    rect(ink, 77, 67, 173, 99);
+    rect('#733747', 79, 69, 169, 95);
+    rect('#e9a04e', 79, 70, 169, 81);
+    rect('#ffda80', 79, 70, 169, 3);
+    rect(ink, 83, 74, 161, 74);
+    rect('#506174', 85, 76, 157, 69);
+    rect('#8da0a2', 86, 77, 154, 65);
+    rect('#c2d2c5', 86, 77, 154, 3);
+    rect('#3c2a3a', 81, 152, 165, 10);
+    for (let x = 88; x < 240; x += 9) rect('#715053', x, 155, 6, 2);
+    rect(ink, 195, 113, 42, 23);
+    rect('#325568', 197, 115, 38, 19);
+    rect('#221c31', 254, 116, 60, 43);
+    rect('#62415a', 256, 118, 56, 39);
+    rect('#38263a', 259, 122, 50, 23);
+    rect('#eeac64', 260, 123, 48, 20);
+    rect('#5f3243', 264, 128, 40, 10);
+    for (const x of [272, 296]) {
+      oval(g, cream, x, 133, 5);
+      oval(g, ink, x, 133, 3);
+    }
+    rect('#fccd76', 262, 149, 27, 4);
+    rect('#ec6959', 297, 149, 8, 4);
+    return g.canvas;
+  }
+
+  function deck(g, room, theme, angle, needle, levels, on) {
+    g.drawImage(room, 0, 0);
+    const x = 140,
+      y = 109;
+    for (let i = 48; i > 0; i--) {
+      const tone = i > 45 ? '#202133' : i > 43 ? '#d5c798' : i % 3 ? '#151726' : '#29293f';
+      oval(g, tone, x, y, i, round(i * 0.71));
+    }
+    for (let i = 16; i < 43; i++)
+      for (const a of [angle, angle + Math.PI]) {
+        const r = a + sin(i * 0.07) * 0.07;
+        B(g, i % 3 ? '#42425b' : '#5a5677', x + cos(r) * i, y + sin(r) * i * 0.71, 3);
+        B(g, '#474057', x + cos(r + 0.18) * i, y + sin(r + 0.18) * i * 0.71, 2);
+      }
+    oval(g, cream, x, y, 16, 11);
+    oval(g, themes[theme][1], x, y, 14, 10);
+    oval(g, themes[theme][3], x + 7 * cos(angle), y + 4 * sin(angle), 4, 3);
+    oval(g, ink, x, y, 3, 2);
+    B(g, cream, x - 1, y - 1, 2);
+    const ux = 220,
+      uy = 89,
+      tipX = 217 - 46 * needle,
+      tipY = 130 - 17 * needle;
+    oval(g, ink, ux, uy, 11, 9);
+    oval(g, '#5e535d', ux, uy, 8, 6);
+    line(g, '#342b41', ux, uy, tipX, tipY, 5);
+    line(g, '#edd6ac', ux, uy, tipX, tipY, 3);
+    line(g, '#fff9db', ux, uy, tipX, tipY);
+    oval(g, cream, ux + 1, uy, 4, 3);
+    B(g, ink, tipX - 4, tipY - 2, 10, 8);
+    B(g, '#ed493b', tipX - 3, tipY - 1, 8, 5);
+    for (let i = 0; i < 10; i++) {
+      const level = round(levels[i + 1] / 30);
+      for (let j = 0; j < level; j++)
+        B(g, j > 6 ? '#ff715a' : j > 4 ? '#ffde66' : '#77fbb3', 198 + i * 4, 132 - j * 2, 3);
+    }
+    B(g, on ? '#a6fe83' : '#f97860', 88, 131, 6, 4);
+  }
+  // A native Bilibili frame stays attached until the listener stops it.
+  // Modern browsers can move the live frame without reloading it. Older
+  // browsers keep it in one dedicated dialog and toggle that dialog instead.
+  let remote;
+  const videoLink = (item) => 'https://www.bilibili.com/video/' + item.bvid + '/';
+  function watchMV(index, room) {
+    const audio = window.airwaves,
+      item = audio.records[index],
+      t = site.t;
+    if (!item?.bvid) return;
+    if (remote && audio.video === item) {
+      remote.show(room);
+      return;
+    }
+    if (navigator.onLine === false) {
+      room.message(t('目前离线，可用「＋ 本机」选择音频。', 'Offline. Pick a local track with ＋ Files.'));
+      return;
+    }
+    if (audio.video) audio.stop(true);
+    const nativeMove = typeof Element.prototype.moveBefore === 'function';
+    const holder = document.createElement(nativeMove ? 'div' : 'dialog');
+    holder.className = nativeMove ? 'rc-park' : 'window rc-pop';
+    if (nativeMove) holder.hidden = true;
+    const frame = document.createElement('iframe');
+    frame.title = item.artist + ' · ' + item.title + ' · Bilibili';
+    frame.className = 'rc-video';
+    frame.allow = 'autoplay; fullscreen; picture-in-picture';
+    frame.allowFullscreen = true;
+    frame.referrerPolicy = 'strict-origin-when-cross-origin';
+    const url = new URL('https://player.bilibili.com/player.html');
+    url.search = new URLSearchParams({
+      bvid: item.bvid,
+      autoplay: '1',
+      muted: '0',
+      danmaku: '0',
+      playsinline: '1',
+    });
+    const bar = document.createElement('div');
+    bar.className = 'rc-remote';
+    const button = (handler) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.onclick = handler;
+      return b;
+    };
+    const restore = button(() => window.IslandTrips.go('music'));
+    const stop = button(() => audio.stop(true));
+    bar.append(restore, stop);
+    const update = () => {
+      const dialog = site.top()?.el;
+      if (dialog?.contains(frame) || holder.open) {
+        bar.remove();
+        return;
+      }
+      const container = dialog || document.querySelector('.island-page > .dock') || document.body;
+      restore.textContent = item.artist + ' · ' + t('展开 MV', 'Show MV');
+      restore.title = frame.title;
+      stop.textContent = t('停止', 'Stop');
+      if (bar.parentElement !== container) {
+        if (dialog) dialog.insertBefore(bar, dialog.querySelector(':scope > .win-body'));
+        else container.append(bar);
+      }
+    };
+    const observer = new MutationObserver(update);
+    document.body.append(holder);
+    const controller = new AbortController();
+    const signal = controller.signal;
+    const leave = () => {
+      if (holder.open) holder.close();
+      const top = site.top();
+      if (top?.el.classList.contains('trip-music')) top.close();
+      update();
+    };
+    if (!nativeMove) {
+      const heading = document.createElement('div');
+      heading.className = 'win-head';
+      const name = document.createElement('strong');
+      name.textContent = item.artist + ' · ' + item.title;
+      const minimize = button(leave);
+      minimize.textContent = t('收起', 'Hide');
+      const end = button(() => audio.stop(true));
+      end.textContent = t('停止', 'Stop');
+      const other = document.createElement('a');
+      other.href = videoLink(item);
+      other.target = '_blank';
+      other.rel = 'noopener noreferrer';
+      other.textContent = t('去 B 站 ↗', 'Bilibili ↗');
+      other.onclick = () => audio.stop(true);
+      const local = button(() => {
+        const current = site.top()?.el.querySelector('.rc-mv-tools button:last-child');
+        if (current) current.click();
+      });
+      local.textContent = t('本机音频', 'Local file');
+      const links = document.createElement('div');
+      links.className = 'rc-popup-links';
+      links.append(other, local);
+      heading.append(name, minimize, end);
+      holder.setAttribute('aria-label', frame.title);
+      holder.append(heading, links);
+      holder.addEventListener(
+        'cancel',
+        (event) => {
+          event.preventDefault();
+          leave();
+        },
+        { signal },
+      );
+    }
+    function show(owner) {
+      if (!nativeMove) {
+        if (!holder.open) holder.showModal();
+      } else if (frame.parentElement !== owner.slot) {
+        owner.slot.moveBefore(frame, null);
+      }
+      update();
+    }
+    function park(slot) {
+      if (nativeMove && slot.contains(frame)) holder.moveBefore(frame, null);
+      if (holder.open) holder.close();
+    }
+    function release() {
+      observer.disconnect();
+      controller.abort();
+      bar.remove();
+      frame.remove();
+      if (holder.open) holder.close();
+      holder.remove();
+      remote = null;
+    }
+    remote = { show, park };
+    audio.openVideo(index, release);
+    frame.src = url.href;
+    (nativeMove ? room.slot : holder).append(frame);
+    show(room);
+    observer.observe(document.body, { childList: true });
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] });
+    window.addEventListener(
+      'offline',
+      () => {
+        site.toast(
+          t('网络中断。可使用本机音频或海岛原声。', 'Offline. Local files and island scores are available.'),
+        );
+      },
+      { signal },
+    );
+  }
+  window.IslandTrips.register('music', ({ d, t, motion, award, has, read, write }) => {
+    const audio = window.airwaves;
+    const library = audio.records;
+    const saved = read({}) || {};
+    const favorites = new Set(
+      library
+        .filter((r) => !r.temporary && Array.isArray(saved.favorites) && saved.favorites.includes(r.id))
+        .map((r) => r.id),
+    );
+    let mask = Number.isInteger(saved.mask) && saved.mask >= 0 && saved.mask <= 7 ? saved.mask : 0;
+    const controller = new AbortController();
+    const node = (tag, cls, text) => {
+      const el = document.createElement(tag);
+      if (cls) el.className = cls;
+      if (text) el.textContent = text;
+      return el;
+    };
+    const button = (cls, label, action) => {
+      const btn = node('button', cls, label);
+      btn.type = 'button';
+      btn.onclick = action;
+      return btn;
+    };
+    const root = node('section', 'records');
+    const consoleBox = node('div', 'rc-left');
+    const toggle = () => (audio.video || audio.active ? audio.stop() : audio.play());
+    const art = button('rc-art', '', toggle);
+    const canvas = node('canvas');
+    canvas.width = 320;
+    canvas.height = 174;
+    canvas.setAttribute('aria-hidden', 'true');
+    const g = canvas.getContext('2d', { alpha: false });
+    g.imageSmoothingEnabled = false;
+    art.append(canvas);
+    const lcd = node('div', 'rc-lcd');
+    const title = node('strong'),
+      state = node('span'),
+      clock = node('time');
+    state.setAttribute('role', 'status');
+    lcd.append(state, title, clock);
+    const controls = node('div', 'rc-transport');
+    const prev = button('mini rc-skip', '◀◀', () => audio.next(-1));
+    const play = button('mini gold rc-play', '', toggle);
+    const next = button('mini rc-skip', '▶▶', () => audio.next());
+    prev.setAttribute('aria-label', t('上一首', 'Previous track'));
+    next.setAttribute('aria-label', t('下一首', 'Next track'));
+    prev.setAttribute('aria-keyshortcuts', 'ArrowLeft');
+    next.setAttribute('aria-keyshortcuts', 'ArrowRight');
+    prev.title = t('上一首 · ←', 'Previous · ←');
+    next.title = t('下一首 · →', 'Next · →');
+    const volume = node('input');
+    volume.type = 'range';
+    volume.min = 0;
+    volume.max = 100;
+    volume.value = round(audio.volume * 100);
+    const level = node('label', 'rc-volume', t('音量', 'Vol'));
+    level.append(volume);
+    volume.oninput = () => {
+      audio.volume = Number(volume.value) / 100;
+    };
+    controls.append(prev, play, next, level);
+    const slot = node('div', 'rc-slot');
+    const mvTools = node('div', 'rc-mv-tools');
+    const fold = button('mini gold rc-minimize', t('收起 MV', 'Hide MV'), () => d.close());
+    const stopMV = button('mini rc-stop-mv', t('停止', 'Stop'), () => audio.stop(true));
+    const original = node('a', 'mini rc-source', t('去 B 站 ↗', 'Bilibili ↗'));
+    original.target = '_blank';
+    original.rel = 'noopener noreferrer';
+    original.onclick = () => audio.stop(true);
+    const file = button('mini', t('本机音频', 'Local file'), () => {
+      const i = library.indexOf(audio.video);
+      if (library[i]?.local) audio.play(i);
+      else choose(i);
+    });
+    mvTools.append(fold, stopMV, original, file);
+    const instruction = node(
+      'p',
+      'rc-help',
+      t(
+        '播放和音量请在视频内控制。收起后能否续播取决于浏览器和 B 站。加载受限时，可去 B 站或选择本机音频。',
+        'Use the video controls. Background playback depends on your browser and Bilibili. If blocked, open Bilibili or choose a file.',
+      ),
+    );
+    consoleBox.append(art, slot, lcd, controls, mvTools, instruction);
+
+    const shelf = node('div', 'rc-shelf'),
+      tabs = node('div', 'rc-tabs'),
+      list = node('div', 'rc-list');
+    const note = node('p', 'rc-note');
+    const room = {
+      slot,
+      message: (text) => {
+        note.textContent = text;
+      },
+    };
+    const picker = node('input');
+    picker.type = 'file';
+    picker.accept = 'audio/*,.mp3,.wav,.m4a,.flac,.ogg,.aac,.opus';
+    picker.hidden = true;
+    let target = -1,
+      filtered = false,
+      closed = false,
+      paused = false;
+    const persist = () =>
+      write({
+        mask,
+        favorites: [...favorites].filter((id) => library.some((r) => r.id === id && !r.temporary)),
+      });
+    const all = button('', '', () => {
+      filtered = false;
+      rebuild();
+    });
+    const stars = button('', '', () => {
+      filtered = true;
+      rebuild();
+    });
+    const choose = (index = -1) => {
+      target = index;
+      picker.multiple = index < 0;
+      picker.value = '';
+      picker.click();
+    };
+    const add = button('mini rc-add', t('＋ 本机', '＋ Files'), () => choose());
+    add.setAttribute('aria-label', t('添加本机音频', 'Add local audio files'));
+    const tip = t(
+      '点 MV 才连接 B 站。本机音频不上传，刷新后移除。',
+      'Only a tap on an MV loads Bilibili. Files stay on this page until reload.',
+    );
+    note.textContent = tip;
+    note.setAttribute('aria-live', 'polite');
+    picker.onchange = () => {
+      if (closed) return;
+      const files = Array.from(picker.files);
+      if (!files.length) return;
+      let count = 0;
+      for (const file of files) if (audio.add(file, target)) count++;
+      if (count && target >= 0 && library[target]?.local) audio.play(target);
+      filtered = false;
+      rebuild();
+      note.textContent = count
+        ? t('已加入 ' + count + ' 首。', 'Added ' + count + '. ') + tip
+        : t('请选择音频文件。', 'Select an audio file.');
+      picker.value = '';
+    };
+    tabs.append(all, stars, add);
+    shelf.append(tabs, list, note, picker);
+    root.append(consoleBox, shelf);
+    d.body.replaceChildren(root);
+    function rebuild() {
+      const focus = document.activeElement?.dataset?.rcFocus;
+      all.textContent = t('唱片', 'All') + ' ' + library.length;
+      stars.textContent = t('收藏', 'Stars') + ' ' + favorites.size;
+      all.setAttribute('aria-pressed', String(!filtered));
+      stars.setAttribute('aria-pressed', String(filtered));
+      list.replaceChildren();
+      for (const [i, record] of library.entries()) {
+        const liked = favorites.has(record.id);
+        if (filtered && !liked) continue;
+        const ready = audio.available(record);
+        const row = node('div', 'rc-row');
+        row.dataset.record = record.id;
+        const chooseTrack = button('rc-track', '', () => {
+          if (record.bvid && !ready) watchMV(i, room);
+          else if (!ready) choose(i);
+          else if (i === audio.index && !audio.video) toggle();
+          else audio.play(i);
+        });
+        chooseTrack.dataset.rcFocus = record.id + '-play';
+        const cover = node('canvas');
+        cover.width = cover.height = 32;
+        cover.getContext('2d').drawImage(covers[i % covers.length], 0, 0);
+        cover.setAttribute('aria-hidden', 'true');
+        const details = node('span');
+        const subtitle = record.bvid
+          ? record.artist + ' · ' + (record.local ? t('本机', 'File') : t('B 站 MV', 'Bilibili MV'))
+          : record.local
+            ? t('本页音频', 'Session file')
+            : Number.isInteger(record.score)
+              ? t('海岛原声', 'Island score')
+              : ready
+                ? record.artist || t('收藏曲目', 'Recording')
+                : t('＋ 选择本机音频', '＋ Choose local file');
+        details.append(node('strong', '', record.title), node('small', '', subtitle));
+        chooseTrack.append(cover, details);
+        chooseTrack.title = record.title + ' · ' + subtitle;
+        row.append(chooseTrack);
+        if (record.bvid && record.local) {
+          const mv = button('rc-alt', 'MV', () => watchMV(i, room));
+          mv.title = t('打开 B 站 MV', 'Open Bilibili MV') + ' · ' + record.artist;
+          mv.setAttribute('aria-label', mv.title);
+          row.append(mv);
+        }
+        if (!Number.isInteger(record.score) && !record.temporary) {
+          const link = node('a', 'rc-open', '↗');
+          link.href = record.bvid
+            ? videoLink(record)
+            : /^https:\/\//.test(record.listen)
+              ? record.listen
+              : 'https://music.apple.com/us/search?term=' + encodeURIComponent(record.title);
+          link.title = record.bvid
+            ? t('在 B 站打开', 'Open on Bilibili')
+            : record.listen
+              ? t('前往正版收听', 'Official listening page')
+              : t('在 Apple Music 搜索', 'Search Apple Music');
+          link.onclick = () => audio.stop(true);
+          link.setAttribute('aria-label', link.title + ' · ' + record.title);
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          row.append(link);
+        }
+        if (record.local) {
+          const del = button('rc-remove', '×', () => {
+            if (record.temporary) favorites.delete(record.id);
+            audio.remove(i);
+            rebuild();
+            add.focus({ preventScroll: true });
+          });
+          del.setAttribute('aria-label', t('移除本机音频', 'Remove local audio') + ' · ' + record.title);
+          row.append(del);
+        } else if (record.bvid) {
+          const local = button('rc-bind', '＋', () => choose(i));
+          local.title = t('选择本机音频', 'Choose a local file') + ' · ' + record.title;
+          local.setAttribute('aria-label', local.title);
+          row.append(local);
+        }
+        const favorite = button('rc-fav', liked ? '★' : '☆', () => {
+          if (liked) favorites.delete(record.id);
+          else {
+            favorites.add(record.id);
+            if (!has('music-2')) award('music-2');
+          }
+          persist();
+          rebuild();
+        });
+        favorite.dataset.rcFocus = record.id + '-star';
+        favorite.setAttribute('aria-pressed', String(liked));
+        favorite.setAttribute('aria-label', t('收藏', 'Favorite') + ' · ' + record.title);
+        row.append(favorite);
+        list.append(row);
+      }
+      if (!list.childElementCount)
+        list.append(
+          node('p', 'rc-empty', t('点唱片旁的星号，把喜欢的歌收进来。', 'Star a track to keep it here.')),
+        );
+      if (focus) {
+        const nextFocus = [...list.querySelectorAll('[data-rc-focus]')].find(
+          (el) => el.dataset.rcFocus === focus,
+        );
+        (nextFocus || stars).focus({ preventScroll: true });
+      }
+      sync();
+    }
+
+    const quiet = new Uint8Array(12);
+    let backdrop,
+      theme = -1,
+      angle = 0,
+      needle = 0,
+      frame = 0,
+      last = 0;
+    function sync() {
+      const video = audio.video;
+      const item = video || library[audio.index],
+        on = audio.active,
+        playing = audio.phase === 'playing';
+      const n = audio.index % covers.length;
+      if (n !== theme) {
+        theme = n;
+        backdrop = studio(n);
+      }
+      root.dataset.phase = video ? 'video' : audio.phase;
+      if (video) {
+        original.href = videoLink(video);
+        file.textContent = video.local ? t('播放本机', 'Play file') : t('本机音频', 'Local file');
+      }
+      title.textContent = item.title;
+      title.title = item.title;
+      state.textContent = video
+        ? video.artist + ' · MV'
+        : playing
+          ? t('播放中', 'PLAY')
+          : audio.phase === 'loading'
+            ? t('准备中', 'LOAD')
+            : audio.phase === 'error'
+              ? t('无法播放', 'ERROR')
+              : audio.phase === 'paused'
+                ? t('暂停', 'PAUSE')
+                : t('待机', 'IDLE');
+      play.textContent = on ? t('暂停', 'Pause') : t('播放', 'Play');
+      art.setAttribute('aria-label', play.textContent + ' · ' + item.title);
+      for (const row of list.querySelectorAll('.rc-row')) {
+        row.querySelector('.rc-track').setAttribute('aria-current', String(row.dataset.record === item.id));
+      }
+      if (playing && !paused && !closed) {
+        if (!has('music-1')) award('music-1');
+        if (Number.isInteger(item.score)) {
+          const current = mask;
+          mask |= 1 << item.score;
+          if (current !== mask) persist();
+          if (mask === 7 && !has('music-3')) award('music-3');
+        }
+      }
+      draw(0);
+    }
+    function draw(dt) {
+      const playing = audio.phase === 'playing',
+        animate = motion();
+      if (animate && playing) angle += dt * 2.7;
+      const dest = playing ? 1 : 0;
+      needle = animate ? needle + Math.sign(dest - needle) * min(abs(dest - needle), dt * 3.5) : dest;
+      const seconds = floor(audio.progress().time);
+      clock.textContent = floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+      deck(g, backdrop, theme, angle, needle, animate ? audio.levels() : quiet, playing);
+    }
+    function tick(now) {
+      if (closed || paused) return;
+      if (now - last > (motion() ? 40 : 500)) {
+        if (audio.active || needle > 0) draw(min(0.08, (now - last) / 1000));
+        last = now;
+      }
+      frame = requestAnimationFrame(tick);
+    }
+    rebuild();
+    if (audio.video) remote?.show(room);
+    if (d.el?.querySelector('.win-close') === document.activeElement) play.focus({ preventScroll: true });
+    const off = audio.subscribe(sync);
+    d.pause = (value) => {
+      paused = value;
+      cancelAnimationFrame(frame);
+      if (!paused) {
+        if (audio.video && site.top() === d) remote?.show(room);
+        sync();
+        frame = requestAnimationFrame(tick);
+      }
+    };
+    d.destroy = () => {
+      closed = true;
+      remote?.park(slot);
+      cancelAnimationFrame(frame);
+      controller.abort();
+      off();
+    };
+    window.addEventListener(
+      'keydown',
+      (event) => {
+        if (
+          closed ||
+          paused ||
+          event.repeat ||
+          event.altKey ||
+          event.metaKey ||
+          event.ctrlKey ||
+          event.target.matches?.('input')
+        )
+          return;
+        if (event.code === 'ArrowRight' || event.code === 'ArrowLeft')
+          audio.next(event.code === 'ArrowRight' ? 1 : -1);
+        else if (event.code === 'Space' && !event.target.closest?.('button,a')) toggle();
+        else return;
+        event.preventDefault();
+      },
+      { signal: controller.signal },
+    );
+    frame = requestAnimationFrame(tick);
+  });
+})();
+;
+/* game/forge.js */
+// A wind-up lighthouse for the island workshop. Independent of Moonwake Bay's town repairs.
+(() => {
+  'use strict';
+  const PI = Math.PI,
+    TAU = 2 * PI,
+    DEG = PI / 180;
+  const clamp = (v, a, b) => Math.max(a, Math.min(v, b));
+  const module = 0.11;
+  const gears = [
+    { x: -2.31, n: 12, spokes: 5, color: 0xe57946, name: ['手摇轮', 'Crank'] },
+    { x: -0.66, n: 18, spokes: 6, color: 0x26b3ac, name: ['传动轮', 'Idler'] },
+    { x: 1.65, n: 24, spokes: 8, color: 0xffc34d, name: ['灯塔轮', 'Beacon'] },
+  ];
+  const gold = 0xffbd4f,
+    gilt = 0xffdf80,
+    copper = 0xb66a32,
+    oak = 0x683931,
+    ink = 0x122b40,
+    teal = 0x096266,
+    cream = 0xffedc4,
+    white = 0xfff7e2,
+    red = 0xe24536,
+    mint = 0x7cf3db,
+    blue = 0x2269a0;
+  const color = (c) => '#' + c.toString(16).padStart(6, '0');
+
+  // One common module and a 20° pressure angle. Tooth flanks follow the involute of each base circle.
+  function outline(n) {
+    const r = (module * n) / 2,
+      root = r - module * 1.21,
+      outer = r + module,
+      phi = 20 * DEG,
+      base = r * Math.cos(phi);
+    const inv = (a) => Math.tan(a) - a;
+    const half = (rho) => PI / (2 * n) - 0.007 + inv(phi) - inv(Math.acos(Math.min(1, base / rho)));
+    const path = [];
+    const point = (a, rho) => path.push([Math.cos(a) * rho, Math.sin(a) * rho]);
+    for (let k = 0; k < n; k++) {
+      const center = (k * TAU) / n,
+        side = half(base);
+      point(center - PI / n, root);
+      point(center - side - 0.035, root);
+      point(center - side, root + 0.018);
+      for (let i = 0; i <= 5; i++) {
+        const rho = base + ((outer - base) * i) / 5;
+        point(center - half(rho), rho);
+      }
+      for (let i = 5; i >= 0; i--) {
+        const rho = base + ((outer - base) * i) / 5;
+        point(center + half(rho), rho);
+      }
+      point(center + side, root + 0.018);
+      point(center + side + 0.035, root);
+    }
+    return path;
+  }
+  for (const gear of gears) {
+    gear.r = (module * gear.n) / 2;
+    gear.profile = outline(gear.n);
+    gear.holes = Array.from({ length: gear.spokes }, (_, i) => {
+      const a = (TAU * i) / gear.spokes,
+        rad = gear.r * 0.59;
+      return [rad * Math.cos(a), rad * Math.sin(a), gear.r * 0.184];
+    });
+  }
+  const positions = (state, i) => {
+    // Angles are driven from a single output shaft. The middle wheel starts half a tooth out of phase.
+    const { x, n } = gears[i],
+      gap = state.gap / 100;
+    const installed = !!(state.mask & (1 << i));
+    const a = ((state.angle * 24) / n) * (i === 1 ? -1 : 1) + (i === 1 ? PI / n : 0);
+    const lift = state.lifts?.[i] ?? (installed ? 0 : 1);
+    const y = 0.38 + lift * 0.72 + gap * (0.61 + 0.28 * i);
+    return { x, y, a, cap: y + gap * 0.57 + lift * 0.1, installed };
+  };
+  function bench() {
+    const c = document.createElement('canvas');
+    c.width = 768;
+    c.height = 384;
+    const g = c.getContext('2d');
+    const light = g.createRadialGradient(348, 148, 4, 360, 180, 455);
+    light.addColorStop(0, '#3f8b8e');
+    light.addColorStop(1, '#0d2136');
+    g.fillStyle = light;
+    g.fillRect(0, 0, c.width, c.height);
+    for (let i = 0; i < 98; i++) {
+      g.fillStyle = i % 4 ? '#c5f8ff0a' : '#c5f8ff1c';
+      g.fillRect(0, i * 8, c.width, 1);
+      g.fillRect(i * 8, 0, 1, c.height);
+    }
+    // Faint wheel plans, measurements, and workbench corners.
+    for (const [x, y, n] of [
+      [57, 40, 2],
+      [714, 313, 1],
+      [679, 270, 0],
+    ]) {
+      g.save();
+      g.translate(x, y);
+      g.scale(51, 51);
+      g.lineWidth = 0.016;
+      g.strokeStyle = '#94e3dd54';
+      const gear = gears[n];
+      g.beginPath();
+      for (const [a, b] of gear.profile) g.lineTo(a, b);
+      g.closePath();
+      g.stroke();
+      for (const r of [gear.r * 0.69, gear.r * 0.29, 0.11]) {
+        g.beginPath();
+        g.arc(0, 0, r, 0, TAU);
+        g.stroke();
+      }
+      g.strokeRect(-1.7, 0, 3.4, 0.003);
+      g.strokeRect(0, -1.75, 0.003, 3.5);
+      g.restore();
+    }
+    return c;
+  }
+  // WebGL path. Each moving layer has its own rigid transform, independent of the camera.
+  function engine(surface) {
+    const T = window.THREE;
+    if (!T || navigator.deviceMemory <= 1 || navigator.hardwareConcurrency <= 1) return null;
+    const gl = surface.getContext('webgl2', { alpha: false, antialias: true, powerPreference: 'low-power' });
+    if (!gl) return null;
+    const renderer = new T.WebGLRenderer({ canvas: surface, context: gl, antialias: true });
+    renderer.outputColorSpace = T.SRGBColorSpace;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = T.PCFSoftShadowMap;
+    const scene = new T.Scene(),
+      camera = new T.OrthographicCamera(-4, 4, 3, -3, 0.1, 46);
+    const back = new T.CanvasTexture(bench());
+    back.colorSpace = T.SRGBColorSpace;
+    scene.background = back;
+    const brass = new T.MeshPhongMaterial({ specular: 0xffdeb5, shininess: 28 });
+    const plain = new T.MeshLambertMaterial({ flatShading: true });
+    const shine = new T.MeshBasicMaterial();
+    const primitives = {
+      box: new T.BoxGeometry(),
+      cylinder: new T.CylinderGeometry(0.5, 0.5, 1, 32),
+      sphere: new T.SphereGeometry(0.5, 16, 10),
+      ring: new T.TorusGeometry(0.48, 0.021, 7, 48),
+      cone: new T.ConeGeometry(0.5, 1, 16),
+      stone: new T.DodecahedronGeometry(0.5),
+    };
+    const batches = [];
+    // Group by shape/material and shaft; a dial can have a hundred ticks but only one draw call.
+    function batch(parent, idx = -1) {
+      const groups = new Map(),
+        xform = new T.Object3D();
+      function put(kind, x, y, z, w, h, d, c, ax = 0, ay = 0, az = 0, mat = plain) {
+        const key = kind + mat.id;
+        if (!groups.has(key)) groups.set(key, { kind, mat, list: [] });
+        xform.position.set(x, y, z);
+        xform.rotation.set(ax, ay, az);
+        xform.scale.set(w, h, d);
+        xform.updateMatrix();
+        groups.get(key).list.push([xform.matrix.clone(), c]);
+      }
+      const box = (...a) => put('box', ...a);
+      const disk = (x, y, z, d, h, c, mat = brass) => put('cylinder', x, y, z, d, h, d, c, 0, 0, 0, mat);
+      const ring = (x, y, z, d, h, c) => put('ring', x, y, z, d, d, h, c, PI / 2, 0, 0, brass);
+      const ball = (x, y, z, d, c, mat = brass) => put('sphere', x, y, z, d, d, d, c, 0, 0, 0, mat);
+      const ticks = (x, y, z, r, n, major, c) => {
+        for (let i = 0; i < n; i++) {
+          const a = (TAU * i) / n;
+          box(
+            x + r * Math.sin(a),
+            y,
+            z + r * Math.cos(a),
+            i % major ? 0.012 : 0.026,
+            0.014,
+            i % major ? 0.046 : 0.093,
+            c,
+            0,
+            a,
+            0,
+            brass,
+          );
+        }
+      };
+      const finish = () => {
+        for (const { kind, mat, list } of groups.values()) {
+          const mesh = new T.InstancedMesh(primitives[kind], mat, list.length);
+          mesh.userData.gear = idx;
+          mesh.castShadow = mesh.receiveShadow = mat !== shine;
+          list.forEach(([m, c], i) => {
+            mesh.setMatrixAt(i, m);
+            mesh.setColorAt(i, new T.Color(c));
+          });
+          mesh.computeBoundingSphere();
+          parent.add(mesh);
+          batches.push(mesh);
+        }
+      };
+      return { put, box, disk, ring, ball, ticks, finish };
+    }
+    const base = batch(scene);
+    // Rounded corners are real solids rather than a projected texture.
+    const rounded = (y, w, h, d, c) => {
+      const edge = 0.21;
+      base.box(0, y, 0, w - edge * 2, h, d, c);
+      for (const sign of [-1, 1]) {
+        const x = sign * (w / 2 - edge * 0.5);
+        base.box(x, y, 0, edge, h, d - edge * 2, c);
+        for (const z of [-1, 1])
+          base.disk(sign * (w / 2 - edge), y, z * (d / 2 - edge), edge * 2, h, c, plain);
+      }
+    };
+    rounded(-0.49, 7.09, 0.24, 3.61, oak);
+    rounded(-0.361, 7.173, 0.062, 3.693, copper);
+    rounded(-0.234, 7.1, 0.218, 3.622, 0x194157);
+    rounded(-0.118, 7.13, 0.064, 3.657, gold);
+    rounded(-0.047, 7.03, 0.1, 3.57, 0x09555e);
+    rounded(0.007, 6.866, 0.03, 3.41, ink);
+    for (const sign of [-1, 1]) {
+      for (const s of [-1, 1]) {
+        const x = 3.273 * sign,
+          z = 1.489 * s;
+        base.disk(x, -0.625, z, 0.33, 0.184, oak);
+        base.disk(x, -0.715, z, 0.326, 0.052, gold);
+        base.disk(x, 0.046, z, 0.218, 0.063, copper);
+        base.disk(x, 0.086, z, 0.175, 0.047, gilt);
+        base.box(x, 0.111, z, 0.129, 0.01, 0.028, oak, 0, -0.66 * sign * s);
+      }
+      for (let k = 0; k < 29; k++) {
+        const x = (k - 14) * 0.216;
+        base.box(x, 0.028, 1.632 * sign, 0.023, 0.014, k % 4 ? 0.049 : 0.108, 0xbb925b);
+        if (!(k % 3)) base.put('sphere', x, -0.246, 1.815 * sign, 0.067, 0.067, 0.048, gold, 0, 0, 0, brass);
+      }
+      // Edge trim and brass handles.
+      base.box(3.562 * sign, -0.22, 0, 0.07, 0.14, 1.96, teal);
+      base.box(3.756 * sign, -0.201, 0, 0.105, 0.11, 0.977, gold, 0, 0, 0, brass);
+      for (const s of [-1, 1]) {
+        base.box(3.621 * sign, -0.204, 0.444 * s, 0.26, 0.119, 0.118, gold, 0, 0, 0, brass);
+        base.disk(3.731 * sign, -0.139, 0.445 * s, 0.068, 0.056, gilt);
+      }
+    }
+    // A nameplate with a compass rose on the empty corner.
+    base.disk(-2.426, 0.061, 1.182, 0.644, 0.07, copper);
+    base.disk(-2.426, 0.1, 1.182, 0.552, 0.035, cream);
+    base.ticks(-2.426, 0.128, 1.182, 0.205, 12, 3, oak);
+    base.put('cone', -2.48, 0.15, 1.111, 0.102, 0.206, 0.089, red, -Math.PI * 0.5, 0.61);
+    base.put('cone', -2.371, 0.15, 1.25, 0.105, 0.206, 0.087, blue, Math.PI * 0.5, 0.61);
+    base.ball(-2.426, 0.169, 1.182, 0.066, gold);
+    for (let k = 0; k < 3; k++) {
+      const x = -1.63 + 0.373 * k;
+      base.disk(x, 0.061, 1.332, 0.236, 0.078, gold);
+      base.disk(x, 0.09, 1.332, 0.181, 0.062, 0x083443);
+    }
+    base.finish();
+    const wheels = [],
+      caps = [],
+      indicators = [];
+    for (let j = 0; j < 3; j++) {
+      const { x, n, r, profile, holes, color, spokes } = gears[j];
+      const fixed = batch(scene, j);
+      fixed.disk(x, 0.049, 0, r * 1.97, 0.045, 0x183f52, plain);
+      fixed.ring(x, 0.079, 0, r * 1.89, 0.55, 0x528b84);
+      fixed.ticks(x, 0.079, 0, r * 0.801, n * 2, 4, cream);
+      fixed.disk(x, 0.098, 0, 0.501, 0.13, copper);
+      fixed.disk(x, 0.173, 0, 0.404, 0.049, gold);
+      fixed.disk(x, 0.206, 0, 0.28, 0.064, teal);
+      fixed.finish();
+      const spindle = new T.Mesh(
+        new T.CylinderGeometry(0.106, 0.106, 1, 20),
+        new T.MeshPhongMaterial({ color: gilt, shininess: 55 }),
+      );
+      spindle.userData.gear = j;
+      spindle.position.x = x;
+      spindle.castShadow = true;
+      scene.add(spindle);
+      const wheel = new T.Group(),
+        cap = new T.Group();
+      wheel.position.x = cap.position.x = x;
+      scene.add(wheel, cap);
+      const shape = new T.Shape(profile.map(([px, py]) => new T.Vector2(px, py)));
+      shape.closePath();
+      for (const [a, b, radius] of [...holes, [0, 0, 0.12]]) {
+        const hole = new T.Path();
+        hole.absarc(a, b, radius, 0, TAU, true);
+        shape.holes.push(hole);
+      }
+      const geometry = new T.ExtrudeGeometry(shape, {
+        steps: 1,
+        depth: 0.174,
+        bevelEnabled: true,
+        bevelThickness: 0.012,
+        bevelSize: 0.004,
+        bevelSegments: 1,
+        curveSegments: 11,
+      });
+      const metal = new T.MeshPhongMaterial({ color, shininess: 32, specular: 0xffd7b4 });
+      const body = new T.Mesh(geometry, metal);
+      body.rotation.x = -PI / 2;
+      body.position.y = -0.087;
+      body.castShadow = body.receiveShadow = true;
+      body.userData.gear = j;
+      wheel.add(body);
+      const trim = batch(wheel, j);
+      trim.ring(0, 0.099, 0, r * 1.62, 0.39, j === 1 ? mint : gilt);
+      trim.ring(0, 0.101, 0, r * 0.735, 0.52, j === 2 ? copper : gilt);
+      for (let k = 0; k < spokes; k++) {
+        const a = (TAU * (k + 0.5)) / spokes;
+        const px = Math.cos(a) * r * 0.61,
+          pz = -Math.sin(a) * r * 0.61;
+        trim.disk(px, 0.106, pz, 0.074, 0.025, j === 2 ? copper : gold);
+        trim.box(px, 0.121, pz, 0.045, 0.006, 0.009, oak, 0, a);
+      }
+      trim.finish();
+      const hub = batch(cap, j);
+      hub.disk(0, 0.165, 0, r * 0.445 + 0.088, 0.131, copper);
+      hub.disk(0, 0.245, 0, r * 0.406 + 0.074, 0.062, gilt);
+      hub.disk(0, 0.286, 0, 0.211, 0.059, ink);
+      if (j === 0) {
+        hub.box(0.172, 0.352, 0, 0.51, 0.091, 0.128, gilt, 0, 0, 0, brass);
+        hub.disk(0.383, 0.451, 0, 0.117, 0.224, copper);
+        hub.disk(0.383, 0.622, 0, 0.171, 0.232, 0x8b2e28);
+        hub.ball(0.383, 0.726, 0, 0.175, red);
+        hub.disk(0, 0.423, 0, 0.149, 0.084, teal);
+      }
+      if (j === 1) {
+        hub.disk(0, 0.318, 0, 0.238, 0.095, teal);
+        hub.ring(0, 0.377, 0, 0.229, 0.85, gilt);
+        hub.ball(0, 0.391, 0, 0.149, mint);
+        for (let i = 0; i < 3; i++) {
+          const a = (TAU * i) / 3;
+          hub.box(0.148 * Math.sin(a), 0.289, 0.148 * Math.cos(a), 0.07, 0.024, 0.091, teal, 0, a);
+        }
+      }
+      if (j === 2) {
+        // The last wheel carries a red-roofed lighthouse and a tiny circling sailboat.
+        hub.disk(0, 0.272, 0, 1.113, 0.094, teal);
+        hub.disk(0, 0.321, 0, 1.026, 0.052, 0x62c4b6);
+        hub.disk(0, 0.35, 0, 0.761, 0.058, cream);
+        for (let i = 0; i < 10; i++) {
+          const a = (TAU * i) / 10;
+          hub.put(
+            'stone',
+            Math.sin(a) * 0.297,
+            0.421,
+            Math.cos(a) * 0.297,
+            0.201,
+            0.21,
+            0.222,
+            i % 3 ? 0x47996c : 0xaad854,
+          );
+        }
+        for (let i = 0; i < 4; i++)
+          hub.disk(0, 0.493 + i * 0.175, 0, 0.481 - i * 0.044, 0.177, i % 2 ? red : white, plain);
+        hub.disk(0, 1.14, 0, 0.504, 0.051, ink);
+        hub.disk(0, 1.18, 0, 0.441, 0.052, gilt);
+        hub.disk(0, 1.315, 0, 0.316, 0.23, 0xffde67, shine);
+        for (let i = 0; i < 8; i++) {
+          const a = (i * TAU) / 8;
+          hub.box(Math.cos(a) * 0.157, 1.315, Math.sin(a) * 0.157, 0.021, 0.235, 0.022, ink);
+        }
+        hub.put('cone', 0, 1.518, 0, 0.52, 0.229, 0.52, red);
+        hub.ball(0, 1.667, 0, 0.085, gilt);
+        hub.box(0.41, 0.934, 0, 0.505, 0.076, 0.081, gold, 0, 0, 0, brass);
+        hub.box(0.734, 0.618, 0, 0.059, 0.687, 0.059, copper);
+        hub.put('sphere', 0.769, 0.338, 0, 0.288, 0.162, 0.547, 0xbe262c);
+        hub.put('sphere', 0.769, 0.391, 0, 0.254, 0.116, 0.465, cream);
+        hub.box(0.826, 0.613, 0, 0.026, 0.442, 0.026, oak);
+        hub.put('cone', 0.842, 0.621, 0.081, 0.083, 0.341, 0.242, white);
+        hub.put('cone', 0.842, 0.563, -0.102, 0.052, 0.227, 0.188, cream);
+        hub.box(0.826, 0.814, -0.042, 0.023, 0.053, 0.107, red);
+      }
+      hub.finish();
+      const marker = new T.Mesh(new T.SphereGeometry(0.076, 12, 8), new T.MeshBasicMaterial());
+      marker.position.set(-1.63 + 0.373 * j, 0.134, 1.332);
+      marker.userData.gear = j;
+      scene.add(marker);
+      indicators.push(marker);
+      wheels.push({ wheel, cap, body, spindle });
+      caps.push(cap);
+    }
+    scene.add(new T.HemisphereLight(0xfff7eb, 0xb3d9ee, 1.55));
+    const key = new T.DirectionalLight(0xffdfaf, 2.1);
+    key.position.set(-3, 7, 2);
+    key.castShadow = true;
+    key.shadow.mapSize.set(768, 768);
+    Object.assign(key.shadow.camera, { left: -4.8, right: 4.8, top: 4.3, bottom: -4.3, near: 0.1, far: 18 });
+    key.shadow.normalBias = 0.005;
+    key.shadow.bias = -0.00052;
+    scene.add(key);
+    const rim = new T.DirectionalLight(0xbbeeff, 1.49);
+    rim.position.set(2, 3, -5);
+    scene.add(rim);
+    const lamp = new T.PointLight(0xffc547, 1.62, 2.3, 1.6);
+    lamp.position.set(1.65, 1.9, 0.12);
+    scene.add(lamp);
+    const ray = new T.Raycaster();
+    return {
+      render(state, w, h) {
+        if (surface.width !== w || surface.height !== h) renderer.setSize(w, h, false);
+        for (let i = 0; i < 3; i++) {
+          const { wheel, cap, spindle } = wheels[i],
+            p = positions(state, i);
+          wheel.position.y = p.y;
+          cap.position.y = p.cap;
+          wheel.rotation.y = cap.rotation.y = p.a;
+          spindle.position.y = p.cap * 0.5 + 0.136;
+          spindle.scale.y = p.cap + 0.069;
+          indicators[i].material.color.set(p.installed ? 0x87ffad : 0xd86e42);
+        }
+        lamp.position.y = caps[2].position.y + 1.395;
+        const { yaw, pitch, scale } = state,
+          c = Math.cos(pitch),
+          s = Math.sin(pitch),
+          sx = Math.sin(yaw),
+          sz = Math.cos(yaw);
+        const right = new T.Vector3(sz, 0, -sx),
+          up = new T.Vector3(-s * sx, c, -s * sz);
+        const bounds = new T.Box2();
+        const point = (x, y, z) => {
+          const p = new T.Vector3(x, y, z);
+          bounds.expandByPoint(new T.Vector2(right.dot(p), up.dot(p)));
+        };
+        for (const a of [-1, 1])
+          for (const b of [-1, 1]) {
+            point(3.59 * a, -0.736, 1.86 * b);
+            point(3.59 * a, 0.07, 1.86 * b);
+            point(3.83 * a, -0.25, 0.53 * b);
+          }
+        gears.forEach(({ x, r }, i) => {
+          const pos = positions(state, i);
+          for (let j = 0; j < 12; j++) {
+            const a = (TAU * j) / 12;
+            point(x + (r + 0.115) * Math.cos(a), pos.y + 0.11, (r + 0.115) * Math.sin(a));
+          }
+          point(x, pos.cap + [0.864, 0.521, 1.75][i], 0);
+          if (i !== 1) point(x, pos.cap + 1, 0.57);
+        });
+        const focus = up.multiplyScalar((bounds.max.y + bounds.min.y) / 2);
+        const size =
+          (0.557 * Math.max(bounds.max.y - bounds.min.y, ((bounds.max.x - bounds.min.x) * h) / w)) / scale;
+        camera.position
+          .set(c * sx, s, c * sz)
+          .multiplyScalar(16)
+          .add(focus);
+        camera.lookAt(focus);
+        camera.left = (-size * w) / h;
+        camera.right = -camera.left;
+        camera.bottom = -size;
+        camera.top = size;
+        camera.updateProjectionMatrix();
+        renderer.render(scene, camera);
+      },
+      hit(u, v) {
+        ray.setFromCamera({ x: u * 2 - 1, y: 1 - v * 2 }, camera);
+        const hit = ray.intersectObjects(scene.children, true)[0];
+        return hit?.object.userData.gear ?? -1;
+      },
+      dispose() {
+        for (const mesh of batches) mesh.dispose();
+        for (const geo of Object.values(primitives)) geo.dispose();
+        for (const m of [plain, shine, brass]) m.dispose();
+        for (const { body, spindle } of wheels)
+          for (const m of [body, spindle]) {
+            m.geometry.dispose();
+            m.material.dispose();
+          }
+        for (const m of indicators) {
+          m.geometry.dispose();
+          m.material.dispose();
+        }
+        key.shadow.dispose();
+        back.dispose();
+        scene.clear();
+        renderer.dispose();
+        renderer.forceContextLoss();
+      },
+    };
+  }
+
+  // The same pitch geometry and axial offsets, projected onto a 2D drafting table.
+  function blueprint(surface) {
+    const g = surface.getContext('2d'),
+      paper = bench(),
+      centers = [];
+    const contours = gears.map(({ profile, holes }) => {
+      const path = new Path2D();
+      for (const [x, y] of profile) path.lineTo(x, y);
+      path.closePath();
+      for (const [x, y, r] of holes) {
+        path.moveTo(x + r, y);
+        path.arc(x, y, r, 0, TAU);
+      }
+      return path;
+    });
+    const disc = (x, y, r, c, border) => {
+      g.beginPath();
+      g.arc(x, y, r, 0, TAU);
+      g.fillStyle = color(c);
+      g.fill();
+      if (border) {
+        g.strokeStyle = color(border);
+        g.lineWidth = 0.021;
+        g.stroke();
+      }
+    };
+    return {
+      render(state, w, h) {
+        if (surface.width !== w || surface.height !== h) {
+          surface.width = w;
+          surface.height = h;
+        }
+        g.drawImage(paper, 0, 0, w, h);
+        const c = Math.cos(state.pitch),
+          s = Math.sin(state.pitch),
+          a = Math.cos(state.yaw),
+          b = Math.sin(state.yaw);
+        const depth = (state.gap / 100) * 1.8 + (state.mask === 7 ? 0 : 0.72);
+        const dx = 7.33 * Math.abs(a) + 3.75 * Math.abs(b);
+        const dy = (7.33 * Math.abs(b) + 3.75 * Math.abs(a)) * s + (2.25 + depth) * c;
+        const scale = 0.874 * Math.min(w / dx, h / dy) * state.scale;
+        const mx = w / 2,
+          my = h / 2 + (0.46 + depth * 0.45) * c * scale;
+        const p = (x, y, z = 0) => [mx + scale * (a * x - b * z), my + scale * (s * (b * x + a * z) - c * y)];
+        const floor = (x, y, z, angle = 0) => {
+          g.save();
+          g.translate(...p(x, y, z));
+          g.scale(scale, scale * s);
+          g.rotate(state.yaw - angle);
+        };
+        for (const [y, shade] of [
+          [-0.59, oak],
+          [-0.456, copper],
+          [-0.37, teal],
+          [-0.113, gold],
+          [0, ink],
+        ]) {
+          floor(0, y, 0);
+          g.fillStyle = color(shade);
+          g.beginPath();
+          g.roundRect(-3.55, -1.8, 7.1, 3.6, 0.21);
+          g.fill();
+          g.strokeStyle = color(gilt);
+          g.lineWidth = 0.031;
+          g.stroke();
+          g.restore();
+        }
+        floor(0, 0.015, 0);
+        for (const side of [-1, 1])
+          for (const z of [-1, 1]) {
+            disc(3.26 * side, 1.48 * z, 0.119, gold, copper);
+            g.fillStyle = color(ink);
+            g.fillRect(3.2 * side - 0.064, 1.48 * z - 0.018, 0.128, 0.036);
+          }
+        for (let i = 0; i < 3; i++) {
+          const gear = gears[i];
+          disc(gear.x, 0, gear.r * 0.85, teal, blue);
+          disc(-1.66 + i * 0.379, 1.381, 0.082, state.mask & (1 << i) ? mint : red, gold);
+        }
+        g.restore();
+        for (const i of b < 0 ? [2, 1, 0] : [0, 1, 2]) {
+          const { x, y, a: angle, cap } = positions(state, i);
+          const tooth = gears[i];
+          const line = (start, end, width, c) => {
+            g.beginPath();
+            g.moveTo(...start);
+            g.lineTo(...end);
+            g.lineWidth = width * scale;
+            g.strokeStyle = color(c);
+            g.stroke();
+          };
+          line(p(x, 0), p(x, cap + 0.15), 0.195, copper);
+          line(p(x - 0.032, 0), p(x - 0.032, cap + 0.15), 0.066, gilt);
+          for (const layer of [-0.1, 0, 0.1]) {
+            floor(x, y + layer, 0, angle);
+            g.fillStyle = color(layer === 0.1 ? tooth.color : oak);
+            g.strokeStyle = color(layer === 0.1 ? gilt : ink);
+            g.lineWidth = 0.013;
+            g.fill(contours[i], 'evenodd');
+            g.stroke(contours[i]);
+            if (layer === 0.1) {
+              g.beginPath();
+              g.arc(0, 0, tooth.r * 0.792, 0, TAU);
+              g.stroke();
+              for (let k = 0; k < tooth.spokes; k++) {
+                const an = (TAU * (k + 0.5)) / tooth.spokes;
+                disc(tooth.r * 0.615 * Math.cos(an), tooth.r * 0.615 * Math.sin(an), 0.044, cream, oak);
+              }
+            }
+            g.restore();
+          }
+          floor(x, cap + 0.21, 0, angle);
+          disc(0, 0, tooth.r * 0.27 + 0.069, gilt, copper);
+          disc(0, 0, 0.091, teal, ink);
+          if (i === 0) {
+            g.fillStyle = color(gold);
+            g.fillRect(-0.05, -0.083, 0.452, 0.166);
+            disc(0.35, 0, 0.138, red, gilt);
+          }
+          if (i === 2) {
+            disc(0, 0, 0.578, teal, gilt);
+            disc(0, 0, 0.434, mint, teal);
+            disc(0.713, 0, 0.087, white, red);
+          }
+          g.restore();
+          centers[i] = [...p(x, y), scale * (tooth.r + 0.09), s];
+          if (i === 2) {
+            const [left, top] = p(x, cap + 0.27);
+            g.save();
+            g.translate(left, top);
+            g.scale(scale, scale);
+            const h = Math.max(0.53, c * 1.14);
+            for (let k = 0; k < 4; k++) {
+              g.fillStyle = color(k % 2 ? red : white);
+              g.fillRect(-0.211 + k * 0.018, (-h * (k + 1)) / 4, 0.422 - k * 0.036, h / 4 + 0.01);
+            }
+            g.fillStyle = color(ink);
+            g.fillRect(-0.222, -h - 0.211, 0.444, 0.255);
+            g.fillStyle = color(gilt);
+            g.fillRect(-0.134, -h - 0.167, 0.267, 0.136);
+            g.fillStyle = color(red);
+            g.beginPath();
+            g.moveTo(-0.29, -h - 0.208);
+            g.lineTo(0, -h - 0.434);
+            g.lineTo(0.29, -h - 0.208);
+            g.fill();
+            g.restore();
+          }
+        }
+      },
+      hit(u, v) {
+        return centers.findIndex(
+          ([x, y, r, s]) => Math.hypot(x - u * surface.width, (y - v * surface.height) / s) < r,
+        );
+      },
+      dispose() {},
+    };
+  }
+
+  window.IslandTrips.register('forge', ({ d, t, motion, award, has, read, write }) => {
+    const initial = read({}) || {};
+    const speeds = [0.5, 1, 2, 4];
+    const state = {
+      mask: Number.isInteger(initial.mask) ? initial.mask & 7 : 0,
+      angle: Number.isFinite(initial.angle) ? initial.angle % (TAU * 3) : 0,
+      gap: Number.isFinite(initial.gap) ? clamp(initial.gap, 0, 100) : 0,
+      speed: speeds.includes(initial.speed) ? initial.speed : 1,
+      direction: initial.direction === -1 ? -1 : 1,
+      turns: Number.isFinite(initial.turns) ? clamp(initial.turns, 0, TAU) : 0,
+      yaw: 0.196,
+      pitch: 0.926,
+      scale: 1,
+    };
+    const stash = () => {
+      const { mask, angle, gap, speed, direction, turns } = state;
+      write({ mask, angle, gap, speed, direction, turns });
+    };
+    let running = false,
+      paused = false,
+      disposed = false,
+      moving = false,
+      frame = 0,
+      last = 0,
+      drag = null;
+    const events = new AbortController();
+    const node = (kind, cls, label = '') => {
+      const element = document.createElement(kind);
+      element.className = cls;
+      if (label) element.textContent = label;
+      return element;
+    };
+    const on = (el, type, fn) => el.addEventListener(type, fn, { signal: events.signal });
+    const root = node('section', 'forge-clock');
+    const screen = node('div', 'fc-stage');
+    const hint = node('div', 'fc-hint');
+    const caption = node('div', 'fc-corner');
+    const meter = node('span', 'fc-timing');
+    const controls = node('div', 'fc-control');
+    const tools = node('div', 'fc-parts');
+    const info = node('p', 'fc-info');
+    info.setAttribute('role', 'status');
+    const knobs = node('div', 'fc-knobs');
+    const view = node('div', 'fc-camera');
+    root.lang = t('zh-CN', 'en');
+    d.body.replaceChildren(root);
+    root.append(screen, tools, controls, info);
+    const selectNext = () => gears.findIndex((_, i) => !(state.mask & (1 << i)));
+    const name = (i) => t(...gears[i].name);
+    const installed = (i) => Boolean(state.mask & (1 << i));
+    const action = (id, label, fn, aria = label) => {
+      const b = node('button', 'fc-' + id, label);
+      b.type = 'button';
+      b.dataset.forge = id;
+      b.title = aria;
+      b.setAttribute('aria-label', aria);
+      b.addEventListener('click', fn);
+      return b;
+    };
+    const collect = (id) => {
+      if (!has(id)) award(id);
+    };
+    const maskCount = () => gears.filter((_, i) => installed(i)).length;
+    // Keep motion transient. Save only the target assembly, never in-between steps.
+    const pose = { ...state, lifts: gears.map((_, i) => (installed(i) ? 0 : 1)) };
+    let transition = null;
+    function ease() {
+      transition = motion() ? { gap: pose.gap, lifts: [...pose.lifts], since: performance.now() } : null;
+    }
+    function present(now) {
+      const progress = transition && motion() ? clamp((now - transition.since) / 255, 0, 1) : 1;
+      const remainder = (1 - progress) ** 3;
+      Object.assign(pose, state);
+      if (transition) pose.gap += (transition.gap - state.gap) * remainder;
+      for (let i = 0; i < 3; i++) {
+        const target = installed(i) ? 0 : 1;
+        pose.lifts[i] = target + ((transition?.lifts[i] ?? target) - target) * remainder;
+      }
+      if (progress === 1) transition = null;
+      return pose;
+    }
+    const stamp = (i, el) => {
+      const art = node('canvas', 'fc-badge');
+      art.width = art.height = 64;
+      const g = art.getContext('2d'),
+        gear = gears[i];
+      g.translate(32, 32);
+      g.scale(30 / (gear.r + module), 30 / (gear.r + module));
+      g.beginPath();
+      for (const [x, y] of gear.profile) g.lineTo(x, y);
+      g.closePath();
+      for (const [x, y, r] of gear.holes) {
+        g.moveTo(x + r, y);
+        g.arc(x, y, r, 0, TAU);
+      }
+      g.fillStyle = color(gear.color);
+      g.fill('evenodd');
+      g.strokeStyle = color(ink);
+      g.lineWidth = gear.r * 0.064;
+      g.stroke();
+      g.beginPath();
+      g.arc(0, 0, 0.166, 0, TAU);
+      g.fillStyle = color(gilt);
+      g.fill();
+      g.stroke();
+      el.prepend(art);
+    };
+    const tabs = gears.map(({ n }, i) => {
+      const b = action('gear-' + (i + 1), '', () => mount(i), name(i));
+      stamp(i, b);
+      b.append(node('span', '', name(i)), node('b', '', n + 'T'));
+      tools.append(b);
+      return b;
+    });
+    const direction = action('direction', '', () => {
+      state.direction *= -1;
+      refresh();
+    });
+    const play = action('play', '', () => {
+      if (state.mask !== 7) return;
+      if (!motion()) {
+        step();
+        return;
+      }
+      if (state.gap) ease();
+      state.gap = 0;
+      running = !running;
+      last = 0;
+      refresh();
+    });
+    const crank = action('step', t('手摇', 'Crank'), step);
+    const slider = node('input', 'fc-gap');
+    slider.type = 'range';
+    slider.min = '0';
+    slider.max = '100';
+    slider.step = '1';
+    slider.setAttribute('aria-label', t('分层拆解', 'Exploded view'));
+    const split = action('split', '', () => setGap(state.gap === 0 ? 100 : 0));
+    const percent = node('output', 'fc-percent');
+    const levels = node('select', 'fc-speed');
+    levels.setAttribute('aria-label', t('转速', 'Speed'));
+    for (const v of speeds) {
+      const option = node('option', '', v + '×');
+      option.value = v;
+      option.selected = state.speed === v;
+      levels.append(option);
+    }
+    levels.onchange = () => {
+      state.speed = Number(levels.value);
+      refresh();
+    };
+    slider.oninput = () => setGap(+slider.value, false);
+    slider.onchange = stash;
+    const reset = action(
+      'reset',
+      t('重装', 'Rebuild'),
+      () => {
+        ease();
+        state.mask = 0;
+        state.gap = 0;
+        running = false;
+        resetView();
+        refresh();
+      },
+      t('重新装配，保留已获得的纪念卡', 'Rebuild. Keep your collected cards.'),
+    );
+    const slidable = node('div', 'fc-slide');
+    slidable.append(split, slider, percent);
+    knobs.append(play, crank, direction, levels, reset);
+    controls.append(slidable, knobs);
+    view.append(
+      action('minus', '−', () => zoom(-0.12), t('缩小', 'Zoom out')),
+      action('plus', '+', () => zoom(0.12), t('放大', 'Zoom in')),
+      action('center', t('复位', 'Center'), resetView, t('镜头复位', 'Center camera')),
+    );
+    screen.append(caption, meter, hint, view);
+    function zoom(step) {
+      state.scale = clamp(state.scale + step, 0.75, 1.86);
+      requestDraw();
+    }
+    function turn(dx, dy) {
+      state.yaw += dx;
+      state.pitch = clamp(state.pitch + dy, 0.24, 1.531);
+      requestDraw();
+    }
+    function resetView() {
+      state.yaw = 0.196;
+      state.pitch = 0.926;
+      state.scale = 1;
+      requestDraw();
+    }
+    function mount(i) {
+      if (i < 0 || i >= gears.length) return;
+      running = false;
+      ease();
+      state.mask ^= 1 << i;
+      if (state.mask === 7) {
+        collect('forge-1');
+        if (state.gap >= 90) collect('forge-2');
+        window.site?.chime?.('win');
+      }
+      refresh();
+    }
+    function setGap(gap, save = true) {
+      if (save) ease();
+      else transition = null;
+      state.gap = gap;
+      running = false;
+      if (state.mask === 7 && gap >= 90) collect('forge-2');
+      refresh(save);
+    }
+    function step() {
+      if (state.mask !== 7) return;
+      if (state.gap) ease();
+      running = false;
+      state.gap = 0;
+      advance(PI / 4);
+      refresh();
+    }
+    function advance(delta) {
+      state.angle = (state.angle + delta * state.direction) % (TAU * 3);
+      if (state.turns < TAU) {
+        state.turns = Math.min(TAU, state.turns + delta);
+        if (state.turns >= TAU - 1e-6) {
+          state.turns = TAU;
+          collect('forge-3');
+          refresh();
+        }
+      }
+    }
+    function describe(b, caption, tooltip = caption) {
+      b.textContent = caption;
+      b.title = tooltip;
+      b.setAttribute('aria-label', tooltip);
+    }
+    function refresh(save = true) {
+      if (disposed) return;
+      for (let i = 0; i < 3; i++) {
+        const b = tabs[i],
+          seated = installed(i);
+        b.setAttribute('aria-pressed', String(seated));
+        b.classList.toggle('fc-next', i === selectNext());
+        b.title = (seated ? t('取下', 'Remove ') : t('装入', 'Fit ')) + name(i);
+        b.setAttribute('aria-label', b.title + ' · ' + gears[i].n + t(' 齿', ' teeth'));
+      }
+      const ready = state.mask === 7;
+      play.disabled = crank.disabled = !ready;
+      const playing = motion() && running;
+      describe(play, playing ? t('暂停', 'Pause') : motion() ? t('启动', 'Start') : t('转一格', 'Step'));
+      describe(
+        direction,
+        state.direction === 1 ? t('正转', 'Forward') : t('反转', 'Reverse'),
+        t('切换旋转方向', 'Change direction'),
+      );
+      describe(split, state.gap ? t('合拢', 'Join') : t('拆解', 'Explode'));
+      slider.value = state.gap;
+      percent.textContent = state.gap + '%';
+      caption.textContent = t('装配 ', 'Fitted ') + maskCount() + ' / 3';
+      const next = selectNext();
+      info.textContent = !ready
+        ? t('点选齿轮，把它装上铜轴。下一只试试', 'Fit each wheel onto its shaft. Try ') +
+          name(next) +
+          t('。', ' next.')
+        : !has('forge-2')
+          ? t(
+              '三轮合拍！拉开分层滑杆，看看每一枚垫圈。',
+              'All meshed! Pull the slider apart to see the washers.',
+            )
+          : !has('forge-3')
+            ? t(
+                '启动或手摇八次，让一叶小舟绕灯塔一圈。',
+                'Start the clock or crank eight times to send the boat around the lighthouse.',
+              )
+            : t(
+                '小船靠岸了。手摇轮转两圈，灯塔轮正好转一圈。',
+                'Home again. Two turns of the crank for every lap of the boat.',
+              );
+      hint.textContent = t('拖动旋转 · 点齿轮装卸', 'Drag to orbit · Tap wheels to fit');
+      if (save) stash();
+      requestDraw();
+    }
+    let surface, backend;
+    function init(forceFlat = false) {
+      surface = node('canvas', 'fc-model');
+      surface.tabIndex = 0;
+      surface.dataset.cursor = 'push';
+      surface.setAttribute(
+        'aria-label',
+        t(
+          '潮汐钟。方向键旋转，数字键 1 至 3 装卸。',
+          'Tide clock. Arrows orbit. Keys 1 to 3 fit or remove gears.',
+        ),
+      );
+      screen.prepend(surface);
+      if (!forceFlat) {
+        try {
+          backend = engine(surface);
+        } catch {
+          surface.remove();
+          init(true);
+          return;
+        }
+      }
+      if (!backend) backend = blueprint(surface);
+      on(surface, 'webglcontextlost', (e) => {
+        e.preventDefault();
+        if (disposed) return;
+        backend.dispose();
+        backend = null;
+        surface.remove();
+        init(true);
+        requestDraw();
+      });
+      on(surface, 'pointerdown', (e) => {
+        if (e.button !== 0 || !e.isPrimary) return;
+        surface.setPointerCapture(e.pointerId);
+        surface.focus({ preventScroll: true });
+        drag = { id: e.pointerId, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY };
+        moving = false;
+      });
+      on(surface, 'pointermove', (e) => {
+        if (e.pointerId !== drag?.id) return;
+        moving ||= Math.hypot(drag.sx - e.clientX, drag.sy - e.clientY) > 4;
+        if (!moving) return;
+        turn(
+          ((drag.x - e.clientX) * 4) / surface.clientWidth,
+          ((e.clientY - drag.y) * 2) / surface.clientHeight,
+        );
+        drag.x = e.clientX;
+        drag.y = e.clientY;
+      });
+      on(surface, 'pointerup', (e) => {
+        if (e.pointerId !== drag?.id) return;
+        if (!moving) {
+          const r = surface.getBoundingClientRect();
+          mount(backend.hit((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height));
+        }
+        drag = null;
+      });
+      on(surface, 'lostpointercapture', () => {
+        drag = null;
+      });
+      on(surface, 'keydown', (e) => {
+        if (paused || e.altKey || e.ctrlKey || e.metaKey) return;
+        const n = Number(e.key);
+        const delta = {
+          ArrowLeft: [-0.15, 0],
+          ArrowRight: [0.15, 0],
+          ArrowUp: [0, 0.12],
+          ArrowDown: [0, -0.12],
+        }[e.key];
+        if (delta) turn(...delta);
+        else if (e.key === 'Home' || e.key === '0') resetView();
+        else if (e.key === '+' || e.key === '=') zoom(0.11);
+        else if (e.key === '-') zoom(-0.11);
+        else if (n > 0 && n <= 3) {
+          if (!e.repeat) mount(n - 1);
+        } else if (e.key === ' ') {
+          if (!e.repeat) play.click();
+        } else if (e.key === 'Enter') {
+          if (!e.repeat) crank.click();
+        } else return;
+        e.preventDefault();
+        e.stopPropagation();
+      });
+    }
+    function draw(now) {
+      frame = 0;
+      if (paused || disposed || document.hidden) return;
+      const continuous = motion() && running && state.mask === 7 && state.gap === 0;
+      if (continuous && last) advance(((Math.min((now - last) / 1000, 0.1) * TAU) / 4) * state.speed);
+      last = now;
+      const ratio = Math.min(1.75, devicePixelRatio || 1, 1450 / Math.max(1, screen.clientWidth));
+      const w = Math.round(screen.clientWidth * ratio),
+        h = Math.round(screen.clientHeight * ratio);
+      if (w && h) backend.render(present(now), w, h);
+      const caption =
+        (continuous ? (15 * state.speed).toFixed(state.speed === 0.5 ? 1 : 0) : '0') +
+        ' RPM · ' +
+        Math.floor((state.turns / TAU) * 100) +
+        '%';
+      if (meter.textContent !== caption) meter.textContent = caption;
+      if (continuous || transition) requestDraw();
+    }
+    function requestDraw() {
+      if (!frame && !paused && !disposed && !document.hidden) frame = requestAnimationFrame(draw);
+    }
+    init();
+    const size = new ResizeObserver(requestDraw);
+    size.observe(screen);
+    const media = matchMedia('(prefers-reduced-motion: reduce)');
+    on(media, 'change', () => {
+      running = false;
+      refresh(false);
+    });
+    on(document, 'visibilitychange', () => {
+      last = 0;
+      requestDraw();
+    });
+    d.pause = (value) => {
+      paused = value;
+      drag = null;
+      last = 0;
+      if (paused) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+        transition = null;
+        stash();
+      } else requestDraw();
+    };
+    d.resume = () => d.pause(false);
+    d.destroy = () => {
+      disposed = true;
+      events.abort();
+      cancelAnimationFrame(frame);
+      size.disconnect();
+      backend.dispose();
+      stash();
+    };
+    refresh(false);
+  });
+})();
+;
+/* game/reef.js */
+// Moonlit shallows beneath Bellport. The catch log owns discoveries. The reef
+// only remembers which of those fish the player chose to display.
+(() => {
+  'use strict';
+  const kinds = [
+    ['citrus', '橘灯鲷', 'Citrus snapper', 15, 31, '#b53942', '#ff672f', '#ffc24c', '#fff7cb'],
+    ['sail', '纸帆鱼', 'Paper sailfin', 22, 49, '#2747a6', '#2183ee', '#6bdfff', '#f4fff8'],
+    ['chime', '风铃鲀', 'Chime puffer', 7, 18, '#cd6334', '#ffa527', '#ffe560', '#fff9d4'],
+    ['mint', '薄荷鳐', 'Mint ray', 34, 80, '#046070', '#02c1a4', '#70ffd3', '#deffed'],
+    ['ribbon', '晚霞绸', 'Sunset ribbon', 13, 29, '#ae306a', '#f45490', '#ffa492', '#fff1be'],
+    ['star', '星屑灯鱼', 'Starfall angler', 12, 26, '#4a288f', '#8155c9', '#b79bff', '#ffef89'],
+    ['guest', '月光小鲹', 'Moon minnow', 0, 0, '#154899', '#219edd', '#88eeff', '#fff3a6'],
+  ];
+  const { sin, cos, min, max, floor, round, abs, hypot } = Math;
+  const bound = (v, a, b) => max(a, min(v, b));
+  const H = 166,
+    INK = '#102342';
+  function sheet(w, h) {
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    return c.getContext('2d');
+  }
+  function dot(g, c, x, y, w = 1, h = 1) {
+    g.fillStyle = c;
+    g.fillRect(round(x), round(y), round(w), round(h));
+  }
+  function oval(g, c, x, y, r, h = r) {
+    for (let i = -h; i <= h; i++) {
+      const a = floor((r + 0.45) * Math.sqrt(1 - (i / (h + 0.2)) ** 2));
+      dot(g, c, x - a, y + i, 2 * a + 1);
+    }
+  }
+  function glint(g, x, y, c, b = 2) {
+    dot(g, c, x - b, y, b * 2 + 1);
+    dot(g, c, x, y - b, 1, b * 2 + 1);
+    dot(g, '#fffdea', x, y);
+  }
+  function glow(g, color, x, y, r) {
+    const grad = g.createRadialGradient(x, y, 0, x, y, r);
+    grad.addColorStop(0, color + '9c');
+    grad.addColorStop(1, color + '00');
+    dot(g, grad, x - r, y - r, 2 * r, 2 * r);
+  }
+
+  // Body profiles, flashing scales and caudal fins are drawn once per beat.
+  function fishFrame(i, beat, hidden = false) {
+    const g = sheet(40, 26),
+      [, , , , , dark, mid, light, white] = kinds[i];
+    const eye = [10, 10, 11, 10, 9, 10, 11][i];
+    const mask = [];
+    for (let x = 2; x < 38; x++)
+      for (let y = 2; y < 24; y++) {
+        const z = y - 13;
+        const body = (a, b, c, d) => ((x - a) / c) ** 2 + ((z - b) / d) ** 2 <= 1;
+        const swing = z - (x - 24) * beat * 0.21;
+        const tail = x > 22 && abs(swing) < (x - 21) * 0.65 && x < 31 + abs(swing) * 0.6;
+        let col;
+        if (i === 0) {
+          if (tail || (x > 10 && x < 24 && abs(z) <= 9 && (x + y) % 4)) col = swing > 0 ? dark : mid;
+          if (body(16, 0, 12, 7))
+            col = z > 3 ? white : (x + floor(y / 3)) % 7 < 2 ? dark : z < -2 ? light : mid;
+        } else if (i === 1) {
+          if (tail || (x >= 10 && x < 27 && y > max(2, 11 - (x - 10) * 1.4 + beat) && z < 1))
+            col = x % 4 ? mid : dark;
+          if (body(16, 1, 12, 4.7) || (z === 1 && x <= 9)) col = z > 2 ? white : z === 0 ? light : mid;
+          if (x >= 14 && x <= 21 && y > 17 && y < 21 && x + y > 34) col = dark;
+        } else if (i === 2) {
+          if (tail && x < 32) col = mid;
+          if (body(17, 0, 10 + beat * 0.5, 9)) col = z > 1 ? white : (x + 2 * y) % 6 === 0 ? mid : light;
+          if (x % 5 === 1 && abs(z) === 9 && abs(17 - x) < 6) col = mid;
+        } else if (i === 3) {
+          if (x > 17 && abs(swing - 2 * sin(x * 0.45 + beat)) < 1.05) col = light;
+          if (x >= 5 && x < 28 && abs(z) <= 10 - abs(x - 16) * 0.93 + beat) col = x < 14 ? light : mid;
+          if (body(12, 0, 8, 3.4)) col = mid;
+          if (col && x < 20 && (x + 3 * y) % 7 === 0) col = white;
+        } else if (i === 4) {
+          if (x > 12 && abs(swing - 3 * sin(x * 0.37 + beat * 0.6)) < 1.4 + (x - 12) * 0.12)
+            col = z < 0 ? mid : light;
+          if (x > 13 && abs(z - 4 - 3 * sin(x * 0.4 + beat)) < 1.1) col = mid;
+          if (x > 11 && x < 28 && abs(z + 7 + 3 * sin(x * 0.34 + beat * 0.6)) < 1.5) col = dark;
+          if (body(13, 0, 9, 5.1)) col = z > 2 ? white : z < -2 ? light : mid;
+        } else if (i === 5) {
+          if (tail) col = mid;
+          if (body(17, 1, 11, 7.7)) col = z > 4 ? light : z > 0 ? mid : dark;
+          if (col && x > 13 && (x + y * 2) % 9 === 0) col = white;
+          if ((x === 15 && y <= 6) || (y === 3 && x >= 7 && x < 16)) col = light;
+          if (body(6, -9, 2.5, 2.5)) col = white;
+        } else {
+          if (tail) col = white;
+          if (body(16, 0, 11, 5.65))
+            col = z > 2 ? '#eefaff' : z > 0 ? dark : z === 0 ? white : z < -3 ? mid : light;
+        }
+        if (col) mask.push([x, y, col]);
+      }
+    for (const [x, y] of mask) {
+      dot(g, hidden ? '#78949a' : INK, x - 1, y, 3);
+      dot(g, hidden ? '#78949a' : INK, x, y - 1, 1, 3);
+    }
+    if (!hidden) {
+      for (const [x, y, col] of mask) dot(g, col, x, y);
+      const h = i === 1 || i === 5 ? 13 : 11;
+      dot(g, '#fffcea', eye - 1, h - 1, 4, 4);
+      dot(g, INK, eye - 1, h, 3, 3);
+      dot(g, '#fff', eye, h);
+      if (i !== 3 && i !== 6) {
+        dot(g, dark, eye + 6, h + 3, 5, 2);
+        dot(g, light, eye + 6, h + 3, 4);
+      }
+      if (i === 5) glint(g, 6, 4, white, 2);
+    }
+    return g.canvas;
+  }
+
+  // Static planes contain all rock faces, ridges, fans of coral and sand.
+  // Moving kelp, light caustics, bubbles and the school pass between them.
+  function scenery(W, night) {
+    let seed = 4319;
+    const rand = (n) => floor(((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296) * n);
+    const g = sheet(W, H),
+      front = sheet(W, H),
+      shaft = sheet(W + 24, H);
+    const water = g.createLinearGradient(0, 0, 0, H);
+    const colors = night
+      ? ['#277695', '#314991', '#272d73', '#131d51', '#232247']
+      : ['#80ffe9', '#16bad6', '#057cb8', '#134b90', '#133665'];
+    colors.forEach((color, i) => water.addColorStop([0, 0.19, 0.48, 0.76, 1][i], color));
+    dot(g, water, 0, 0, W, H);
+    for (let i = 0; i < W; i++) {
+      const x = rand(W),
+        z = rand(24);
+      dot(g, rand(2) ? '#d7ffff39' : '#208cc93e', x, z, rand(13) + 1, rand(2) + 1);
+    }
+    for (let i = 0; i < 8; i++) {
+      const x = rand(W + 64),
+        b = rand(24) + 3;
+      for (let z = 0; z < 124; z++) {
+        const a = round(x - z * 0.47);
+        dot(shaft, 'rgba(201,255,254,' + (night ? 0.075 : 0.15) * (1 - z / 124) + ')', a, z, b + z * 0.12);
+      }
+    }
+    // Receding headlands with giant kelp silhouettes.
+    for (let row = 0; row < 3; row++)
+      for (let x = 0; x < W; x++) {
+        const z = round(91 + row * 20 + sin(x * 0.032 + row * 2) * 14 + sin(x * 0.09 - row) * 5 + rand(3));
+        const color = ['#13397a38', '#10356752', '#0d2c5760'][row];
+        dot(g, color, x, z, 1, H - z);
+        if (!rand(12))
+          for (let a = 0, h = rand(17) + 5; a < h; a++) dot(g, color, x + sin(a * 0.25) * 2, z - a, 2);
+      }
+    // Small submerged arch, sunlit on the western edge.
+    const gate = round(W * 0.76);
+    for (const dir of [-1, 1]) {
+      const x = gate + dir * 22;
+      for (let i = 0; i < 6; i++) {
+        const yy = 88 + i * 8;
+        dot(g, '#173468', x - 7, yy, 15, 9);
+        dot(g, '#22649a', x - 6, yy, 11, 7);
+        dot(g, '#4196af', x - 6, yy, 2, 7);
+        for (let j = 0; j < 4; j++) dot(g, '#163e805e', x - 6 + rand(10), yy + rand(7), 2, 2);
+      }
+      dot(g, '#174572', x - 10, 85, 21, 6);
+      dot(g, '#439dbc', x - 10, 85, 21, 2);
+    }
+    for (let x = -29; x <= 29; x++) {
+      const z = round(86 - Math.sqrt(29 ** 2 - x ** 2) * 0.8);
+      const a = round(87 - Math.sqrt(max(0, 17 ** 2 - x ** 2)) * 0.82);
+      dot(g, '#1b4278', x + gate, z, 1, a - z);
+      dot(g, x % 9 === 0 ? '#1d4b83' : '#27679a', x + gate, z, 1, a - z - 3);
+      dot(g, '#4ab0bb', x + gate, z, 1, 2);
+      if (!rand(3)) dot(g, '#16a594', x + gate, z - 2, 2, 3 + rand(7));
+    }
+    dot(g, '#173566', gate - 4, 60, 9, 11);
+    dot(g, '#7adbce', gate - 3, 61, 7, 9);
+    oval(g, '#25799b', gate, 65, 3);
+    glint(g, gate, 65, '#abfff9', 2);
+    if (night) dot(g, '#25154d5a', 0, 60, W, 106);
+
+    for (let x = 0; x < W; x++) {
+      const z = round(136 + sin(x * 0.044) * 3 - 4 * cos(x * 0.014) + rand(2));
+      dot(g, night ? '#3b4787' : '#519fc5', x, z - 10, 1, 19);
+      dot(g, night ? '#8c7ea5' : '#ffe09c', x, z, 1, H - z);
+      dot(g, night ? '#aa93bc' : '#fff4c4', x, z, 1, 3);
+      for (let i = 0; i < 3; i++)
+        dot(g, rand(2) ? '#412e6244' : '#fff8e55e', x, z + 4 + rand(24), rand(4) + 1);
+    }
+    function rock(x, z, r, h) {
+      const cap = night ? '#6176c0' : '#479fc0';
+      for (let a = -r; a < r; a++) {
+        const top = round(h * Math.sqrt(1 - (a * a) / (r * r)) * 0.82) + rand(3);
+        dot(front, '#112b51', x + a, z - top, 1, top + 1);
+        dot(front, '#22497b', x + a, z - top, 1, top * 0.67);
+        dot(front, cap, x + a, z - top, 1, 2 + rand(2));
+        if (!rand(4)) dot(front, '#1a6d92', x + a, z - top + 2, 3, 1 + rand(5));
+      }
+    }
+    function coral(x, z, size, colors) {
+      function branch(x, z, len, bias, depth) {
+        const b = depth;
+        for (let i = 0; i < len; i++) {
+          x += bias + sin(i * 0.45) * 0.36;
+          z -= 1;
+          dot(front, colors[0], x - b, z, 2 * b + 1, 3);
+          dot(front, colors[1], x - b, z, b + 1, 2);
+          if (i === len - 2) dot(front, colors[2], x - b, z, b + 2, 1);
+        }
+        if (depth) for (const d of [-1, 1]) branch(x, z, 3 + rand(5), bias * 0.38 + d * 0.78, depth - 1);
+        else oval(front, colors[2], x, z, 1);
+      }
+      for (const d of [-1, 0, 1]) branch(x, z, size + rand(5), d * 0.9, 2);
+    }
+    const pink = ['#ce3262', '#ff697a', '#ffbd90'];
+    const violet = ['#5d39a4', '#bb6ae5', '#ffd3ff'];
+    const blades = [];
+    for (const dir of [1, -1]) {
+      const side = (offset) => (dir === 1 ? offset : W - 1 - offset);
+      for (let i = 0; i < 5; i++) rock(side(i * 12), 154 - i * 4, rand(10) + 18, rand(16) + 16);
+      for (let j = 0; j < 14; j++) {
+        const x = side(rand(43) + 1),
+          height = rand(47) + 23;
+        blades.push({ x, y: 138 + rand(9), height, phase: rand(33), shade: j % 3 });
+      }
+      coral(side(dir > 0 ? 48 : 37), 142, dir > 0 ? 15 : 6, pink);
+      coral(side(dir > 0 ? 66 : 71), 156, dir > 0 ? 4 : 11, violet);
+      for (let i = 0; i < 6; i++) {
+        const x = side(16 + i * 4),
+          yy = 127 + rand(19);
+        dot(front, '#8556b9', x, yy, 6, 24);
+        dot(front, '#dc80d8', x + 1, yy, 2, 21);
+        oval(front, '#ffd5c5', x + 3, yy, 3, 2);
+        oval(front, '#893e95', x + 3, yy, 2, 1);
+      }
+      for (let i = 0; i < 7; i++) rock(side(i * 13), 174, rand(9) + 15, 17 + rand(15));
+      for (let j = 0; j < 32; j++) {
+        const x = side(rand(77)),
+          z = 154 + rand(19);
+        oval(front, '#064d69', x, z, 4, 2);
+        oval(front, '#04b999', x, z - 2, 4, 2);
+        dot(front, '#8cf68e', x - 2, z - 4, 4);
+      }
+    }
+    for (let i = 0; i < 65; i++) {
+      const x = rand(W),
+        z = 145 + rand(23);
+      oval(front, '#69557c', x, z, rand(3) + 1, 1);
+      dot(front, '#faca96', x - 1, z - 1, 2);
+    }
+    for (const x of [round(W * 0.29), round(W * 0.68)]) {
+      const z = 151 + rand(9);
+      for (let i = 0; i < 5; i++)
+        for (let j = 0; j < 6; j++)
+          oval(
+            front,
+            j > 1 ? '#ff6453' : '#ffac56',
+            x + sin(i * 1.257) * j,
+            z + cos(i * 1.257) * j,
+            j < 2 ? 2 : 1,
+          );
+      dot(front, '#fffdbd', x - 1, z - 1, 2, 2);
+    }
+    // Buried scallop and pearl at the edge of the sandbank.
+    const pearl = round(W * 0.45);
+    oval(front, '#644276', pearl, 155, 15, 3);
+    for (let a = -2; a <= 2; a++) {
+      const x = pearl + a * 4,
+        y = 144 + abs(a) * 2;
+      oval(front, '#6c417e', x, y, 4, 6);
+      oval(front, '#dc7db8', x, y, 3, 5);
+      dot(front, '#ffd7c8', x - 1, y - 4, 2);
+    }
+    glow(front, '#6efffb', pearl, 148, 12);
+    oval(front, '#557dce', pearl, 148, 5);
+    oval(front, '#c7ffff', pearl, 147, 4);
+    dot(front, '#ffffff', pearl - 2, 145, 2, 2);
+    oval(front, '#a44981', pearl, 154, 12, 3);
+    oval(front, '#fe93af', pearl, 153, 12, 2);
+    dot(front, '#ffdfbd', pearl - 10, 152, 20);
+    for (let a = -1; a <= 1; a++) dot(front, '#c16485', pearl + a * 4, 154, 2, 2);
+    return { water: g.canvas, front: front.canvas, light: shaft.canvas, blades };
+  }
+  const el = (tag, cls, text) => {
+    const node = document.createElement(tag);
+    node.className = cls;
+    if (text) node.textContent = text;
+    return node;
+  };
+  function btn(cls, text, action) {
+    const node = el('button', cls, text);
+    node.type = 'button';
+    node.onclick = action;
+    return node;
+  }
+  let sprites;
+  const scales = [1.02, 1.12, 0.95, 1.24, 1.04, 1, 0.66];
+  const alive = (id, kind) => (id === 6 ? 'guest-' + kind : kinds[id][0] + '-' + kind);
+  const fishName = (t, i) => t(kinds[i][1], kinds[i][2]);
+  const records = () => {
+    const local = window.Fishing?.guide?.(),
+      book = site.read('fish.v1', {});
+    return kinds.slice(0, 6).map(([key, , , lo, hi]) => {
+      const f = (Array.isArray(local) && local.find((s) => s.id === key)?.record) || book?.[key];
+      return Number.isSafeInteger(f?.count) &&
+        f.count > 0 &&
+        Number.isInteger(f.best) &&
+        f.best >= lo &&
+        f.best <= hi
+        ? f
+        : null;
+    });
+  };
+
+  window.IslandTrips.register('reef', ({ d, t, motion, award, has, read, write, go }) => {
+    sprites ??= kinds.map((_, i) => [-1, 0, 1].map((beat) => fishFrame(i, beat)));
+    const raw = read({}) || {};
+    let night = raw.night === true,
+      paused = false,
+      covered = false,
+      dead = false,
+      raf = 0,
+      last = 0,
+      clock = 0;
+    let swimmers = [],
+      crumbs = [],
+      effects = [],
+      selected = -1,
+      target = null,
+      caught = [],
+      W = 384,
+      decor;
+    let timeout;
+    const touched = new Set(),
+      counts = {};
+    for (let i = 0; i <= 6; i++)
+      for (let j = 0; j < (i === 6 ? 7 : 3); j++) {
+        const key = alive(i, j);
+        if (Array.isArray(raw.touched) && raw.touched.slice(0, 25).includes(key)) touched.add(key);
+      }
+    function save() {
+      write({ night, counts, touched: [...touched] });
+    }
+    function earn(n) {
+      const key = 'reef-' + n;
+      if (!has(key)) award(key);
+    }
+    const panel = el('div', 'rf-panel');
+    const stage = el('div', 'rf-stage');
+    const tank = el('canvas', 'rf-tank');
+    tank.height = H;
+    tank.tabIndex = 0;
+    tank.dataset.cursor = 'hand';
+    tank.setAttribute('role', 'group');
+    tank.setAttribute(
+      'aria-label',
+      t(
+        '水族馆，方向键选择鱼，回车轻触，空格喂食。',
+        'Aquarium. Arrow keys select fish, Enter touches a fish and Space feeds the school.',
+      ),
+    );
+    tank.title = tank.getAttribute('aria-label');
+    const g = tank.getContext('2d');
+    const meter = el('div', 'rf-meter');
+    const awake = el('div', 'rf-lights');
+    const light = btn('rf-light', '', () => {
+      night = !night;
+      save();
+      decor = scenery(W, night);
+      refresh();
+      paint();
+    });
+    const freeze = btn('rf-pause', '', () => {
+      paused = !paused;
+      refresh();
+      schedule();
+    });
+    awake.append(light, freeze);
+    stage.append(tank, awake, meter);
+
+    const controls = el('div', 'rf-controls');
+    const hint = t('轻触小鱼，或点水面撒食。', 'Touch a fish or tap the water to feed it.');
+    const message = el('span', 'rf-tip', hint);
+    message.role = 'status';
+    const feedBtn = btn('mini gold rf-feed', t('喂食', 'Feed'), () => feed(W * 0.5, 58));
+    const fishBtn = btn('mini rf-fish', t('去钓鱼', 'Fish'), () => go('fish'));
+    controls.append(message, feedBtn, fishBtn);
+    const ledger = el('div', 'rf-book');
+    const top = el('div', 'rf-heading');
+    const ratio = el('span', 'rf-count');
+    top.append(el('h3', '', t('海湾鱼谱', 'Bay collection')), ratio);
+    const slots = el('div', 'rf-slots');
+    slots.role = 'group';
+    slots.setAttribute('aria-label', t('鱼类图鉴', 'Field guide'));
+    const buttons = kinds.slice(0, 6).map(([key], i) => {
+      const b = btn('rf-slot', '', () => {
+        selected = i;
+        target = swimmers.find((f) => f.i === i);
+        refresh();
+        paint();
+      });
+      b.dataset.species = key;
+      const canvas = el('canvas', '');
+      canvas.width = 40;
+      canvas.height = 26;
+      b.append(canvas, el('span', 'rf-pop'));
+      slots.append(b);
+      return b;
+    });
+    const entry = el('div', 'rf-entry'),
+      details = el('div', 'rf-info'),
+      title = el('strong', ''),
+      desc = el('span', '');
+    details.append(title, desc);
+    const stock = el('div', 'rf-stock');
+    const sub = btn('mini rf-minus', '−', () => change(-1));
+    const add = btn('mini gold rf-plus', '＋', () => change(1));
+    sub.setAttribute('aria-label', t('收回一条', 'Remove one from display'));
+    add.setAttribute('aria-label', t('放养一条', 'Display one more'));
+    const num = el('span', 'rf-num');
+    stock.append(sub, num, add);
+    entry.append(details, stock);
+    ledger.append(top, slots, entry);
+    panel.append(stage, controls, ledger);
+    d.body.replaceChildren(panel);
+
+    function sync() {
+      const data = records();
+      if (selected < 0 || (!caught[selected] && data.some(Boolean)))
+        selected = max(0, data.findIndex(Boolean));
+      caught = data;
+      for (const [i, f] of caught.entries()) {
+        const id = kinds[i][0];
+        if (!f) {
+          delete counts[id];
+          continue;
+        }
+        const n = counts[id] ?? raw.counts?.[id];
+        counts[id] = Number.isInteger(n) && n >= 0 ? min(n, 3, f.count) : 1;
+      }
+      repopulate();
+      refresh();
+      paint();
+    }
+    function refresh() {
+      let showing = 0;
+      buttons.forEach((button, i) => {
+        const found = !!caught[i],
+          count = counts[kinds[i][0]] || 0;
+        if (count) showing++;
+        const label = found
+          ? fishName(t, i) + t('，放养 ', ' on display ') + count
+          : t('未发现鱼种 ', 'Undiscovered fish ') + (i + 1);
+        button.title = label;
+        button.setAttribute('aria-label', label);
+        button.setAttribute('aria-pressed', i === selected);
+        const canvas = button.firstChild;
+        if (button.dataset.known !== String(found)) {
+          const ctx = canvas.getContext('2d');
+          ctx.clearRect(0, 0, 40, 26);
+          ctx.drawImage(found ? sprites[i][1] : fishFrame(i, 0, true), 0, 0);
+          button.dataset.known = String(found);
+        }
+        button.lastChild.textContent = count ? '×' + count : found ? '' : '?';
+      });
+      const n = counts[kinds[selected][0]] || 0,
+        f = caught[selected];
+      const number = caught.filter(Boolean).length;
+      ratio.textContent = t('图鉴 ', 'Caught ') + number + '/6 · ' + t('放养 ', 'On view ') + showing + '/6';
+      title.textContent = f ? fishName(t, selected) : t('尚未发现', 'Undiscovered');
+      desc.textContent = f
+        ? t(
+            '钓获 ' + f.count + ' 条 · 最长 ' + f.best + ' cm',
+            'Caught ' + f.count + ' · Best ' + f.best + ' cm',
+          )
+        : t('在码头钓到新鱼，它就会来这里安家。', 'Each new catch at the pier joins the reef.');
+      stock.hidden = !f;
+      if (f) {
+        const limit = min(3, f.count);
+        num.textContent = t('放养 ', 'On view ') + n + '/' + limit;
+        sub.disabled = !n;
+        add.disabled = n === limit;
+      }
+      meter.textContent = t('亲近 ', 'Befriended ') + min(3, touched.size) + '/3';
+      for (const [b, symbol, label] of [
+        [light, night ? 'sun' : 'moon', night ? t('切换日景', 'Daylight') : t('切换夜景', 'Moonlight')],
+        [
+          freeze,
+          paused ? 'play' : 'pause',
+          paused ? t('继续游动', 'Resume swimming') : t('暂停游动', 'Pause swimming'),
+        ],
+      ]) {
+        b.title = label;
+        b.setAttribute('aria-label', label);
+        b.innerHTML = window.icon(symbol);
+      }
+      freeze.hidden = !motion();
+    }
+    function tell(text) {
+      clearTimeout(timeout);
+      message.textContent = text;
+      timeout = setTimeout(() => {
+        if (dead) return;
+        message.textContent = hint;
+        if (!motion() || paused) {
+          crumbs = [];
+          effects = [];
+          if (active()) paint();
+        }
+      }, 2800);
+    }
+    function change(delta) {
+      const key = kinds[selected][0],
+        f = caught[selected];
+      if (!f) return;
+      counts[key] = bound(counts[key] + delta, 0, min(3, f.count));
+      save();
+      repopulate();
+      refresh();
+      target = swimmers.find((s) => s.i === selected);
+      if (target && delta > 0) touchEffect(target);
+      tell(
+        delta > 0
+          ? t('新伙伴入水啦。', 'A new friend dives in.')
+          : t('已收回，鱼谱中的记录仍会保留。', 'Back in the guide. Your catch record is safe.'),
+      );
+      paint();
+      schedule();
+    }
+    function repopulate() {
+      const next = [];
+      for (let i = 0; i < 7; i++)
+        for (let j = 0; j < (i === 6 ? 7 : counts[kinds[i][0]]); j++) {
+          const key = alive(i, j);
+          const prev = swimmers.find((f) => f.key === key);
+          const n = i === 6 ? j : i + j * 6;
+          const [sx, sy] =
+            i === 6
+              ? [
+                  [0.09, 74],
+                  [0.34, 34],
+                  [0.35, 68],
+                  [0.53, 64],
+                  [0.5, 119],
+                  [0.91, 75],
+                  [0.33, 112],
+                ][j]
+              : [
+                  [0.18, 52],
+                  [0.43, 93],
+                  [0.62, 39],
+                  [0.76, 102],
+                  [0.21, 97],
+                  [0.83, 52],
+                ][i];
+          const x = bound(sx + (j && i !== 6 ? (j === 1 ? 0.11 : -0.11) : 0), 0.08, 0.92);
+          const y = sy + (j && i !== 6 ? (sy < 74 ? 15 : -15) : 0);
+          next.push(
+            prev || {
+              i,
+              key,
+              x: W * x,
+              y,
+              phase: n * 2.17 + i,
+              dir: n % 2 ? 1 : -1,
+              vx: n % 2 ? 12 : -12,
+              vy: 0,
+            },
+          );
+        }
+      swimmers = next;
+      if (caught.every((f, i) => f && counts[kinds[i][0]])) earn(3);
+    }
+    function touchEffect(f) {
+      effects.push({ x: f.x, y: f.y - 17, life: 1.1 });
+      if (effects.length > 12) effects.shift();
+    }
+    function touch(f) {
+      target = f;
+      if (f.i !== 6) selected = f.i;
+      touched.add(f.key);
+      save();
+      touchEffect(f);
+      if (touched.size >= 3) earn(2);
+      tell(fishName(t, f.i) + t('轻轻碰了碰你的手心。', ' brushes your palm.'));
+      refresh();
+      paint();
+      schedule();
+    }
+    function feed(x, y) {
+      earn(1);
+      crumbs = Array.from({ length: 12 }, (_, i) => ({
+        x: bound(x + sin(i * 2.4) * 19, 16, W - 16),
+        y: bound(y - 10 + i * 1.3, 18, 108),
+        life: 6,
+      }));
+      tell(t('开饭啦！小鱼们闻到了虾米香。', 'Dinner time! The school smells shrimp.'));
+      paint();
+      schedule();
+    }
+    // Each fish steers towards a moving school center or a chosen morsel.
+    // Nearby neighbors spread out and line up without sharing identical paths.
+    function update(dt) {
+      for (const a of crumbs) {
+        a.y += 4 * dt;
+        a.life -= dt;
+      }
+      for (const [i, f] of swimmers.entries()) {
+        const u = clock * 0.58 + f.phase;
+        const homeX = W * (0.5 + 0.24 * sin(clock * 0.26 + f.phase * 0.45)) + cos(u * 0.62) * W * 0.2;
+        const homeY = 79 + 34 * cos(u * 0.67) + sin(u * 0.75) * 19;
+        const morsel = crumbs.length ? crumbs[i % crumbs.length] : null;
+        const dx = (morsel?.x ?? homeX) - f.x,
+          dy = (morsel?.y ?? homeY) - f.y;
+        const len = max(1, hypot(dx, dy));
+        if (morsel && len < 9) morsel.life = 0;
+        let vx = (dx * (morsel ? 58 : 17)) / max(22, len),
+          vy = (dy * (morsel ? 55 : 14)) / max(22, len) + sin(u) * 3;
+        for (const b of swimmers) {
+          if (b === f) continue;
+          const ax = f.x - b.x,
+            ay = f.y - b.y,
+            dist = ax * ax + ay * ay;
+          const spacing = f.i === 6 && b.i === 6 ? 640 : 1350;
+          if (dist < spacing) {
+            const weight = (1 - dist / spacing) * (morsel ? 0.78 : 2.25);
+            vx += ax * weight;
+            vy += ay * weight;
+          } else if (dist < 3300) {
+            vx += (b.vx - f.vx) * 0.045;
+            vy += (b.vy - f.vy) * 0.04;
+          }
+        }
+        const a = 1 - Math.exp(-dt * 2.8);
+        f.vx += (vx - f.vx) * a;
+        f.vy += (vy - f.vy) * a;
+        f.x = bound(f.x + f.vx * dt, 13, W - 13);
+        f.y = bound(f.y + f.vy * dt, 23, 126);
+        if (abs(f.vx) > 2.5) f.dir = Math.sign(f.vx);
+      }
+      crumbs = crumbs.filter((a) => a.life > 0);
+      for (const a of effects) {
+        a.y -= 16 * dt;
+        a.life -= dt;
+      }
+      effects = effects.filter((a) => a.life > 0);
+    }
+    function paint() {
+      if (!decor || dead) return;
+      g.drawImage(decor.water, 0, 0);
+      const at = clock;
+      g.drawImage(decor.light, round(-12 + sin(at * 0.53) * 9), 0);
+      for (let x = 0; x < W; x += 2) {
+        const rise = sin(x * 0.075 + at) * 2 + sin(x * 0.2 - at) * 1.4;
+        dot(g, '#d9ffffa0', x, 4 + rise, 2, 1);
+        dot(g, '#caffff45', x, 10 - rise * 0.7, 2, 1);
+        for (let k = 0; k < 3; k++) {
+          const wave = sin(0.11 * x + at * 0.77 + k) * 2 + cos(0.028 * x - at * 0.86 + k) * 3;
+          if (Math.sin(x * 0.22 + k * 0.6 - at) > 0.18) dot(g, '#fffdca75', x, 139 + k * 8 + wave, 2, 1);
+        }
+      }
+      for (let j = 0; j < 34; j++) {
+        const x = ((((j * 37 - at * 5) % (W + 40)) + W + 40) % (W + 40)) - 20;
+        const y = 38 + sin(j * 7 + at) * 6 + (j % 7) * 2;
+        dot(g, '#12659a80', x, y, 5, 2);
+        dot(g, '#12659a80', x + 5, y - 1, 1, 4);
+      }
+      const pearlX = round(W * 0.45);
+      for (const f of decor.blades) {
+        const a = at * 0.84 + f.phase;
+        const palette = [
+          ['#165670', '#008c8f', '#59de9a'],
+          ['#155a73', '#0cb591', '#96ed84'],
+          ['#155574', '#138896', '#6ecabb'],
+        ][f.shade];
+        for (let j = 0; j < f.height; j += 2) {
+          const x = round(f.x + sin(j * 0.087 + a) * 5 * (j / f.height) + sin(a * 0.9) * 2);
+          const b = round(1 + sin(j * 0.15 + f.phase) ** 2 * 2.1);
+          dot(g, palette[0], x - 1, f.y - j, b + 3, 2);
+          dot(g, palette[1], x, f.y - j, b + 1, 2);
+          dot(g, palette[2], x, f.y - j, 1, 2);
+          if (j % 12 === 0 && j > 0) {
+            const dir = j % 24 === 0 ? -1 : 1;
+            for (let z = 0; z < 7; z++) {
+              const width = round(2.2 * sin(z * 0.44)) + 1;
+              dot(g, palette[1], x + dir * (z + 1) * 0.75, f.y - j - z, width);
+              dot(g, palette[2], x + dir * (z + 1) * 0.75, f.y - j - z);
+            }
+          }
+        }
+      }
+      for (let i = 0; i < 43; i++) {
+        const x = ((i * 81 + 16) % W) + sin(at + i * 0.8) * 3;
+        const y = 145 - ((i * 47 + at * (3 + (i % 7))) % 144);
+        if (i % 4 === 0) {
+          dot(g, '#cfffff8f', x - 1, y, 3, 3);
+          dot(g, '#268dbb', x, y + 1);
+          dot(g, '#e5ffff', x - 1, y);
+        } else if (i % 5 === 0) glint(g, x, y, '#9afcffac', 1);
+        else dot(g, '#e1ffefba', x, y);
+      }
+      for (const f of swimmers) {
+        const scale = scales[f.i] * (f.i === 6 ? 1 + 0.11 * sin(f.phase) : 1);
+        const frame = sprites[f.i][[0, 1, 2, 1][floor((at * (5 + min(6, abs(f.vx) * 0.13)) + f.phase) % 4)]];
+        if (f.i === 5) glow(g, '#fff357', f.x + f.dir * 12, f.y - 9, 16);
+        g.save();
+        g.translate(round(f.x), round(f.y));
+        g.scale(-f.dir, 1);
+        const length = round(40 * scale),
+          height = round(26 * scale);
+        g.drawImage(frame, -round(length / 2), -round(height / 2), length, height);
+        g.restore();
+        if (f === target) {
+          const x = f.x,
+            y = f.y - 15;
+          dot(g, INK, x - 4, y - 4, 9, 3);
+          dot(g, INK, x - 2, y - 1, 5, 2);
+          dot(g, INK, x, y + 1, 1, 1);
+          dot(g, '#ffda4b', x - 3, y - 3, 7);
+          dot(g, '#ffda4b', x - 2, y - 2, 5);
+          dot(g, '#ffda4b', x - 1, y - 1, 3);
+        }
+      }
+      g.drawImage(decor.front, 0, 0);
+      if (sin(at * 1.4) > 0.68) glint(g, pearlX - 3, 143, '#fffbc6');
+      for (const a of crumbs) {
+        dot(g, INK, a.x - 1, a.y - 1, 4, 4);
+        dot(g, '#ffb74b', a.x, a.y, 2, 2);
+        dot(g, '#fffa9f', a.x, a.y);
+      }
+      for (const a of effects) {
+        for (const [n, mask] of [
+          '0110110',
+          '1111111',
+          '1111111',
+          '0111110',
+          '0011100',
+          '0001000',
+        ].entries()) {
+          for (let i = 0; i < 7; i++) if (mask[i] === '1') dot(g, '#ff527d', a.x - 3 + i, a.y + n - 8);
+        }
+        dot(g, '#fff2be', a.x - 2, a.y - 7);
+      }
+    }
+    function resize() {
+      const old = W;
+      W = bound(round(stage.clientWidth / 2), 218, 440);
+      if (tank.width === W && decor) return;
+      tank.width = W;
+      for (const f of [...swimmers, ...effects, ...crumbs]) f.x *= W / old;
+      g.imageSmoothingEnabled = false;
+      decor = scenery(W, night);
+      paint();
+    }
+    function pick(e) {
+      const box = tank.getBoundingClientRect();
+      const x = ((e.clientX - box.left) * W) / box.width,
+        y = ((e.clientY - box.top) * H) / box.height;
+      let nearest,
+        score = Infinity;
+      for (const f of swimmers) {
+        const dist = hypot(x - f.x, (y - f.y) * 1.3);
+        if (dist < score && dist < max(14, 18 * scales[f.i])) {
+          nearest = f;
+          score = dist;
+        }
+      }
+      if (nearest) touch(nearest);
+      else feed(x, y);
+    }
+    tank.onclick = pick;
+    tank.onkeydown = (e) => {
+      if (e.altKey || e.metaKey || e.ctrlKey || e.isComposing) return;
+      if (e.key.startsWith('Arrow')) {
+        const dir = ['ArrowLeft', 'ArrowUp'].includes(e.key) ? -1 : 1;
+        const index = swimmers.indexOf(target);
+        target = swimmers[index < 0 ? 0 : (index + dir + swimmers.length) % swimmers.length];
+        tell(fishName(t, target.i) + ' · ' + t('回车轻触', 'Enter to touch'));
+        paint();
+      } else if (e.key === 'Enter') touch(target || swimmers[0]);
+      else if (e.key === ' ') feedBtn.click();
+      else return;
+      e.preventDefault();
+    };
+    const active = () => !dead && !covered && !document.hidden;
+    function frame(now) {
+      raf = 0;
+      if (!active() || paused || !motion()) return;
+      if (!last || now - last >= 32) {
+        const dt = min(0.08, (now - (last || now)) / 1000);
+        last = now;
+        clock += dt;
+        update(dt);
+        paint();
+      }
+      raf = requestAnimationFrame(frame);
+    }
+    function schedule() {
+      cancelAnimationFrame(raf);
+      last = 0;
+      if (active() && !paused && motion()) raf = requestAnimationFrame(frame);
+    }
+    const observer = new ResizeObserver(resize);
+    const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+    const recheck = () => {
+      if (active()) {
+        refresh();
+        paint();
+      }
+      schedule();
+    };
+    const reload = () => {
+      if (active()) sync();
+    };
+    const controller = new AbortController();
+    const listen = (node, type, callback) =>
+      node.addEventListener(type, callback, { signal: controller.signal });
+    listen(reduce, 'change', recheck);
+    listen(document, 'visibilitychange', recheck);
+    listen(window, 'storage', (e) => {
+      if (e.key?.endsWith('.fish.v1') || e.key === null) reload();
+    });
+    d.pause = (flag) => {
+      covered = flag;
+      schedule();
+    };
+    d.resume = () => {
+      covered = false;
+      sync();
+      schedule();
+    };
+    d.destroy = () => {
+      dead = true;
+      controller.abort();
+      observer.disconnect();
+      cancelAnimationFrame(raf);
+      clearTimeout(timeout);
+    };
+    resize();
+    sync();
+    observer.observe(stage);
+    schedule();
+  });
+})();
+;
+/* game/train.js */
+// Window seat on the Bellport Line. Landscape strips tile in world space;
+// the cabin, its moving straps and reflections are independent foreground layers.
+(() => {
+  'use strict';
+  const H = 218,
+    L = 624,
+    PI = Math.PI,
+    TAU = 2 * PI;
+  const { sin, cos, round, floor, abs, min, max } = Math;
+  const ink = '#141c37',
+    wine = '#532f45',
+    wood = '#9e5842',
+    gold = '#ffca61',
+    milk = '#fff2c2';
+  const make = (w, h = H) => {
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const g = c.getContext('2d');
+    g.imageSmoothingEnabled = false;
+    return g;
+  };
+  const random = (seed) => (n) =>
+    (((seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) * n) / 4294967296) | 0;
+  const mix = (a, b, q) => {
+    const parse = (v) => Number.parseInt(v.slice(1), 16);
+    const u = parse(a),
+      v = parse(b);
+    const channels = [16, 8, 0].map((s) => round(((u >> s) & 255) * (1 - q) + ((v >> s) & 255) * q));
+    return 'rgb(' + channels.join(',') + ')';
+  };
+  function brush(g) {
+    function r(c, x, y, w = 1, h = 1) {
+      g.fillStyle = c;
+      g.fillRect(round(x), round(y), round(w), round(h));
+    }
+    function ln(c, x, y, X, Y, s = 1) {
+      const n = max(1, abs(X - x), abs(Y - y));
+      for (let j = 0; j <= n; j++) r(c, x + ((X - x) * j) / n, y + ((Y - y) * j) / n, s, s);
+    }
+    function oval(c, x, y, w, h) {
+      for (let j = -h; j <= h; j++) {
+        const dx = round(w * Math.sqrt(max(0, 1 - (j * j) / (h + 0.35) ** 2)));
+        r(c, x - dx, y + j, 2 * dx + 1);
+      }
+    }
+    function glow(c, x, y, s, a = 0.65) {
+      const f = g.createRadialGradient(x, y, 0, x, y, s);
+      f.addColorStop(0, c);
+      f.addColorStop(1, c + '00');
+      g.globalAlpha = a;
+      r(f, x - s, y - s, s * 2, s * 2);
+      g.globalAlpha = 1;
+    }
+    function wash(c, d, y, h, w = L) {
+      for (let i = 0; i < h; i += 2) r(mix(c, d, i / h), 0, y + i, w, 2);
+    }
+    return { g, r, ln, oval, glow, wash };
+  }
+  const daySky = [
+    ['#1a74cf', '#9ae7fa', '#ffe7b7'],
+    ['#2279ae', '#9adcdc', '#ffedb7'],
+    ['#256abe', '#90dbfd', '#ffefca'],
+    ['#6a88ce', '#ffbfd2', '#ffefcf'],
+    ['#342d7e', '#dd69be', '#ffae6c'],
+  ];
+  function scene(w, id, hour) {
+    const night = hour === 2,
+      sunset = hour === 1,
+      neon = id === 4,
+      snow = id === 3,
+      cold = snow || neon;
+    const light = night || neon;
+    const sky = make(w),
+      clouds = make(L),
+      far = make(L),
+      land = make(L),
+      middle = make(L),
+      near = make(L);
+    const [a, b, c] = night
+      ? ['#111333', '#293c7e', '#8a83c1']
+      : sunset
+        ? ['#774493', '#f4879a', '#ffe3a1']
+        : daySky[id];
+    const sun = night ? '#ffeaa7' : '#fffad2';
+    const sx = round(w * 0.29),
+      sy = night ? 62 : sunset ? 91 : 68;
+    const rnd = random(2551 + id * 657);
+    const foliage = night
+      ? ['#172448', '#233969', '#316580', '#65a3ac']
+      : snow
+        ? ['#213960', '#45729a', '#b4d6f1', '#fff8ed']
+        : sunset
+          ? ['#482e59', '#884054', '#d5793c', '#ffd363']
+          : ['#163c55', '#167363', '#56aa50', '#bdd955'];
+    const [deep, pine, leaf, lime] = foliage;
+    const rock = night ? ['#202447', '#404674', '#595b8f'] : ['#4b405a', '#997476', '#e5b281'];
+    {
+      const { r, oval, wash, glow } = brush(sky);
+      wash(a, b, 0, 85, w);
+      wash(b, c, 85, 39, w);
+      r(c, 0, 122, w, 96);
+      if (night || neon) {
+        for (let i = 0; i < 106; i++) r(i % 4 ? '#fffccf' : '#95aafb', rnd(w), 19 + rnd(71), 1, 1);
+      }
+      glow(sun, sx, sy, 37, 0.65);
+      oval(sun, sx, sy, night ? 12 : 14, night ? 12 : 14);
+      if (night) oval(mix(a, b, (sy - 5) / 85), sx - 5, sy - 4, 11, 11);
+      const colors = night
+        ? ['#3b4375', '#224064']
+        : sunset
+          ? ['#d86d74', '#893b69']
+          : neon
+            ? ['#e987ac', '#62407b']
+            : snow
+              ? ['#a4badf', '#526394']
+              : ['#43b3d1', '#1a63a5'];
+      wash(colors[0], colors[1], 120, 85, w);
+      for (let i = 0; i < w * 1.4; i++) {
+        const x = rnd(w),
+          y = 121 + rnd(58),
+          glint = abs(x - sx) < rnd(30) + 4;
+        r(glint ? sun + 'ad' : i % 3 ? '#f1fff53b' : '#26296f35', x, y, 1 + rnd(10));
+      }
+    }
+    {
+      const { oval, r } = brush(clouds);
+      for (let j = 0; j < 12; j++) {
+        const x = 23 + rnd(L - 76),
+          y = 45 + rnd(51);
+        const shade = night ? '#3a4174' : sunset ? '#ab5682' : neon ? '#cc639e' : '#94c9ed';
+        for (let k = 0; k < 11; k++) {
+          const z = x + 5 * k,
+            u = round(sin(k * 0.32) * (6 + rnd(13)));
+          oval(shade, z, y - u / 2, 9, 4 + floor(u / 2));
+          oval(
+            night ? '#666397' : sunset ? '#ffb381' : neon ? '#f498ac' : '#eaf8ff',
+            z - 2,
+            y - 2 - u / 2,
+            8,
+            3 + floor(u / 2),
+          );
+        }
+        r(night ? '#615991' : '#fff8d8', x - 15, y + 5, 28 + rnd(40));
+      }
+    }
+    {
+      const { r, oval } = brush(far);
+      const shades = night
+        ? ['#474873', '#323e6c', '#26355b']
+        : sunset
+          ? ['#c3788d', '#974c75', '#633663']
+          : cold
+            ? ['#aea2c9', '#756db1', '#424486']
+            : ['#7ab4d4', '#4888b4', '#226398'];
+      for (let k = 0; k < 3; k++)
+        for (let x = 0; x < L; x++) {
+          const u = (x * TAU) / L;
+          const crest =
+            sin(u * (2 + k) + k * 1.4) * 0.5 +
+            cos(u * (7 + k) + k) * 0.28 +
+            sin(u * 17) * 0.1 +
+            sin(u * 39) * 0.04;
+          const top = round(102 + k * 8 - (id === 0 ? 10 : id === 1 ? 20 : 37) * (0.65 + crest) - rnd(2));
+          const col = id === 1 ? [shades[0], '#347789', deep][k] : shades[k];
+          r(col, x, top, 1, 128 - top);
+          if ((snow || id === 2) && top < 78 + k * 7)
+            r(
+              night ? '#afaedf' : '#fff3e8',
+              x,
+              top,
+              1,
+              round((78 + k * 7 - top) * 0.56 + 3 * sin(x * 0.21) + rnd(4)),
+            );
+          if (x % 6 === 1) r(night ? '#ffc681' : shades[1], x, 120 + rnd(4), 2);
+        }
+      if (neon)
+        for (let x = 0; x < L; x += 5 + rnd(12)) {
+          const h = 22 + rnd(52);
+          r(night ? '#27264f' : '#533d81', x, 124 - h, 13, h);
+          for (let j = 0; j < h - 4; j += 5)
+            for (let i = 2; i < 11; i += 4)
+              if (rnd(3)) r(j % 2 ? '#ee8ec9' : '#86b8ff', x + i, 126 - h + j, 2, 2);
+          if (h > 55) r('#ff9bcf', x + 6, 110 - h, 1, 14);
+        }
+      if (id === 1) for (let x = 0; x < L; x += 9) oval(pine, x, 116 - rnd(18), 10 + rnd(4), 10 + rnd(8));
+    }
+    function fir(d, x, y, size) {
+      const { r, ln } = d;
+      r(deep, x - 1, y - size, 3, size);
+      for (let i = 0; i < 3; i++) {
+        const y0 = y - size + floor(i * size * 0.18),
+          h = floor(size * 0.45);
+        for (let j = 0; j < h; j++) {
+          const q = round(j * 0.44) + rnd(2);
+          r(deep, x - q, y0 + j, 2 * q + 1);
+          r(pine, x - q + 1, y0 + j, q);
+          if (j % 6 < 3 || snow) r(leaf, x - q, y0 + j, q + 1);
+          if (j % 3 === 1 || snow) r(lime, x - q, y0 + j, 1 + rnd(3));
+          if (snow && j === h - 4) ln('#d5e3ff', x - q + 1, y0 + j, x + q - 1, y0 + j - 2);
+        }
+      }
+    }
+    function house(d, x, y, scale = 1) {
+      const { r, ln } = d;
+      const w = round(29 * scale),
+        h = round(19 * scale);
+      r(ink, x - 1, y - h, w + 2, h + 1);
+      r(night ? '#764f65' : '#ffe7ae', x, y - h + 1, w - 8, h - 1);
+      r(night ? '#493649' : '#cd8463', x + w - 8, y - h + 1, 8, h - 1);
+      r(rock[0], x + w - 7, y - h - 9, 4, 10);
+      r(ink, x + w - 8, y - h - 11, 6, 2);
+      for (let i = 0; i < 10; i++) {
+        r(i === 0 ? ink : i % 3 ? wine : '#d24539', x + i - 4, y - h - i, w + 8 - 2 * i);
+        if (snow && i > 4) r('#fbf9ed', x + i - 4, y - h - i, w + 8 - 2 * i);
+      }
+      ln(snow ? '#fffcec' : gold, x - 3, y - h - 1, x + 5, y - h - 9);
+      for (let i = 3; i < w - 10; i += 8) {
+        r(ink, x + i - 1, y - h + 4, 6, 8);
+        r(light || snow ? '#ffb354' : '#4487a9', x + i, y - h + 5, 4, 6);
+        r(light || snow ? milk : '#9cdde3', x + i, y - h + 5, 1, 5);
+      }
+      r(ink, x + w - 8, y - 11, 5, 11);
+      r(gold, x + w - 7, y - 7);
+    }
+    {
+      const d = brush(land),
+        { r, ln, oval, glow } = d;
+      if (id === 0) {
+        for (const [x, y] of [
+          [75, 129],
+          [122, 142],
+          [487, 131],
+        ]) {
+          r(ink, x, y, 22, 2);
+          r(wood, x + 3, y + 2, 16, 1);
+          r(ink, x + 10, y - 17, 1, 17);
+          for (let j = 1; j < 15; j++) r(sun, x + 9 - j * 0.57, y - 16 + j, max(1, j * 0.62));
+          for (let j = 1; j < 11; j++) r('#ff9a43', x + 11, y - 13 + j, max(1, j * 0.61));
+          r('#ef5745', x + 11, y - 17, 6, 2);
+        }
+        for (let x = 186; x < 403; x++) {
+          const h = round(37 * Math.pow(sin((PI * (x - 186)) / 217), 0.64) + 4 * sin(x / 9)) + rnd(3);
+          const y = 142 - h;
+          r(rock[0], x, y, 1, max(0, h));
+          r(rock[1], x, y, 1, max(0, h / 2 + 4 * sin(x * 0.3)));
+          r(pine, x, y - 5, 1, 10 + rnd(3));
+          r(lime, x, y - 6, 1, 4);
+          if (x % 4) r('#c6fffe', x - rnd(9), 143 + rnd(6), 1 + rnd(6));
+        }
+        for (const x of [240, 250, 254, 282, 324, 337, 352]) fir(d, x, 122, x % 3 ? 37 : 48);
+        house(d, 225, 126, 0.8);
+        house(d, 320, 120, 0.8);
+        house(d, 344, 134, 0.62);
+        const x = 281;
+        for (let j = 0; j < 52; j++) {
+          const h = 8 + floor(j / 12),
+            stripe = (j > 10 && j < 20) || (j >= 35 && j < 44);
+          r(ink, x - h, 58 + j, 2 * h + 1);
+          r(stripe ? '#aa3644' : '#a8aec3', x - h + 1, 58 + j, 2 * h - 1);
+          r(stripe ? '#fa5745' : milk, x - h + 1, 58 + j, h + 4);
+        }
+        for (let j = 0; j < 10; j++) r(j < 3 ? ink : '#f04f32', x - j, 39 + j, 2 * j + 1);
+        r(ink, x - 10, 48, 21, 11);
+        r('#ffca53', x - 7, 49, 15, 8);
+        r(milk, x - 3, 50, 7, 6);
+        for (const k of [-5, 4]) r(wine, x + k, 49, 1, 8);
+        r(ink, x - 13, 57, 27, 2);
+        r(ink, x - 2, 98, 5, 12);
+        r(ink, x - 1, 84, 4, 5);
+        if (light || sunset) glow('#ffb858', x, 53, 34, 0.86);
+      } else if (neon) {
+        const lights = ['#5fffe9', '#fc637f', '#fb8de7', '#ffbf56'];
+        for (let x = 0; x < L;) {
+          const wide = 13 + rnd(26),
+            base = 146,
+            top = 45 + rnd(63),
+            color = lights[rnd(4)];
+          r(ink, x, top, wide, base - top);
+          r('#242952', x + 3, top, wide - 4, base - top);
+          r('#34316b', x + 2, top + 2, wide - 4, 6);
+          r(color, x + 2, top, wide - 3, 2);
+          r(color, x + 2, top + 3, 1, base - top - 4);
+          for (let y = top + 9; y < base - 1; y += 6)
+            for (let j = 6; j < wide - 2; j += 5) if (rnd(4)) r(rnd(4) ? '#516596' : color, x + j, y, 3, 3);
+          if (wide > 22) {
+            r(ink, x + 7, top + 3, 11, 27);
+            r(color, x + 8, top + 4, 9, 25);
+            r(wine, x + 9, top + 5, 7, 23);
+            for (let j = 0; j < 3; j++) {
+              r(color, x + 10, top + 7 + j * 7, 5, 1);
+              r(color, x + 11 + rnd(3), top + 6 + j * 7, 1, 5);
+              r(color, x + 11, top + 10 + j * 7, 4);
+            }
+          }
+          x += wide + 1;
+        }
+        for (const dx of [-1, 1]) {
+          ln('#ff89b9', 278 + dx * 16, 133, 278, 36, 2);
+          ln('#f03d76', 278 + dx * 19, 133, 278, 38);
+        }
+        r('#eb1987', 277, 20, 2, 105);
+        r(milk, 277, 20, 2, 3);
+        for (const y of [48, 67, 91]) {
+          r(ink, 266, y, 24, 9);
+          r('#75f0ff', 267, y + 2, 22, 4);
+          r('#fc5584', 263, y + 7, 30);
+        }
+        glow('#ff71aa', 278, 42, 24, 0.6);
+        r('#121c39', 0, 136, L, 11);
+        r('#f674a8', 0, 137, L, 2);
+      } else {
+        for (let x = 0; x < L; x += 7) if (id !== 2 || x > 390) fir(d, x, 132, 24 + rnd(snow ? 51 : 40));
+        if (id === 1) {
+          for (let x = 0; x < L; x += 22) if (x < 162 || x > 362) fir(d, x, 131, 64 + rnd(31));
+          house(d, 194, 131, 1.1);
+          house(d, 249, 131, 1.45);
+          house(d, 312, 131, 1);
+          r(wood, 137, 136, 245, 2);
+          for (let x = 140; x < 380; x += 17) r('#634149', x, 136, 2, 9);
+        }
+        if (snow) {
+          r('#ccd9f6', 0, 128, L, 30);
+          for (let x = 18; x < L; x += 43) house(d, x, 134, 0.7 + rnd(5) * 0.11);
+          for (let x = 0; x < L; x += 5) oval('#fff8f8', x, 139 + rnd(4), 9, 5);
+          ln(ink, 44, 43, 430, 83);
+          for (const x of [98, 206, 346]) {
+            const y = 43 + ((x - 44) * 40) / 386;
+            r(ink, x, y, 1, 6);
+            r(ink, x - 9, y + 6, 19, 14);
+            r('#ed535a', x - 8, y + 7, 17, 12);
+            r('#c6f0ff', x - 7, y + 8, 15, 6);
+            r(ink, x - 1, y + 7, 2, 7);
+          }
+        }
+        if (id === 2) {
+          for (let x = 0; x < L; x += 48) {
+            r(rock[0], x, 106, 7, 39);
+            r(rock[2], x, 106, 3, 39);
+            r(rock[1], x - 2, 135, 11, 12);
+            for (let j = 0; j < 42; j++) {
+              const h = round(23 - Math.sqrt(441 - (j - 21) ** 2)),
+                y = 108;
+              r(rock[1], x + 7 + j, y, 1, h + 3);
+              r(rock[2], x + 7 + j, y + h, 1, 2);
+            }
+          }
+          r(rock[0], 0, 103, L, 5);
+          r(rock[2], 0, 104, L, 2);
+          for (let x = 2; x < L; x += 4) r(rock[0], x, 99, 1, 6);
+          r(rock[0], 0, 99, L);
+          for (const x of [95, 142, 288]) {
+            const y = x === 142 ? 71 : x === 95 ? 53 : 47;
+            oval(ink, x, y, 10, 13);
+            oval(x === 95 ? '#f05352' : '#ffad3f', x, y, 9, 12);
+            oval(milk, x, y, 4, 12);
+            r(ink, x - 4, y + 11, 9, 3);
+            r(wine, x - 3, y + 15, 7, 4);
+          }
+        }
+      }
+    }
+    {
+      const d = brush(middle),
+        { r, oval, ln } = d;
+      for (let x = 0; x < L; x++) {
+        const h = round(6 + 5 * sin(((x * TAU) / L) * 3) + 3 * cos(x / 7) + rnd(2));
+        const top = 158 - h;
+        r(neon ? ink : deep, x, top, 1, 34);
+        r(neon ? '#533676' : leaf, x, top, 1, 6 + rnd(3));
+        r(neon ? '#f0679d' : lime, x, top, 1, 2);
+      }
+      if (!neon)
+        for (let x = 0; x < L; x += 7) {
+          if ((x < 40 || x > 485) && x % 4 === 0) fir(d, x, 155, 20 + rnd(35));
+          else {
+            const y = 152 - rnd(10);
+            r(pine, x, y, 1, 14);
+            oval([gold, '#fe6466', milk][rnd(3)], x, y, 2, 1);
+          }
+        }
+      if (neon)
+        for (let x = 0; x < L; x += 71) {
+          r(ink, x, 122, 3, 30);
+          r('#d2edfb', x, 121, 15, 3);
+          r('#f2c366', x + 2, 123, 9);
+          ln(ink, x, 123, x + 10, 117, 2);
+        }
+    }
+    {
+      const { r } = brush(near);
+      r('#342e42', 0, 163, L, 28);
+      r('#9c7064', 0, 162, L, 2);
+      r('#f6c479', 0, 163, L);
+      for (let x = 0; x < L; x += 26) {
+        r(ink, x, 149, 5, 18);
+        r(wood, x + 1, 149, 2, 14);
+        r('#f6c479', x, 149, 5, 2);
+        r(ink, x, 153, 26, 3);
+        r('#bd745b', x, 153, 26, 1);
+      }
+    }
+    return { sky, clouds, far, land, middle, near, sx, sy };
+  }
+
+  function carriage(w) {
+    const g = make(w),
+      { r, ln, oval } = brush(g);
+    // Two-tone enamelled window surround; all four corners are stepped.
+    r(ink, 0, 0, w, 24);
+    r('#243455', 0, 2, w, 13);
+    r('#345a69', 0, 14, w, 5);
+    r(wood, 0, 19, w, 2);
+    r(gold, 0, 21, w);
+    for (const x of [0, w - 20]) {
+      r(ink, x, 0, 20, 178);
+      r('#294357', x + 2, 2, 16, 176);
+      r('#41737b', x + 3, 3, 5, 170);
+      r(wood, x + 9, 3, 5, 170);
+      r('#ed9162', x + 10, 4, 1, 169);
+      for (let j = 0; j < 5; j++) r(ink, x === 0 ? 20 : w - 21 - j, 24, j + 1, 6 - j);
+    }
+    for (let i = 22; i < w - 22; i += 16) {
+      r('#405478', i, 6, 12, 2);
+      r('#121e37', i, 8, 12);
+    }
+    r('#0f162d', 19, 168, w - 38, 50);
+    r('#46777c', 20, 168, w - 40, 4);
+    r('#b86542', 18, 172, w - 36, 9);
+    r('#e7a166', 18, 172, w - 36, 2);
+    r('#663844', 15, 178, w - 30, 4);
+    r('#284354', 0, 183, w, 36);
+    for (let i = 30; i < w - 30; i += 9) r('#416168', i, 185, 4, 31);
+    for (const x of [27, w - 68]) {
+      const lines = ['#170f28', '#5a3651', '#9b4140', '#e45f40', '#ff995e'];
+      r(ink, x - 6, 128, 41, 90);
+      for (let i = 0; i < 5; i++) {
+        const xx = x - 10 + i * 2;
+        r(lines[i], xx, 126 + i * 2, 44 - i * 4, 70 - i * 2);
+        r(lines[i], xx + 5, 121 + i * 2, 34 - i * 4, 9);
+      }
+      r('#ffdb96', x, 128, 25, 3);
+      r('#ae3343', x - 5, 142, 36, 3);
+      for (let i = 0; i < 8; i++) r('#fc9064', x - 4 + i * 4, 149, 1, 42);
+    }
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < 30; i++) {
+        const X = side < 0 ? i : w - 1 - i,
+          y = 97 + floor((i * i) / 51);
+        r(i < 2 ? '#77979a' : i > 27 ? ink : '#20344d', X, y, 1, H - y);
+        if (i > 4 && i < 25) {
+          r(i % 6 === 0 ? '#276975' : '#184958', X, y + 11, 1, 120);
+          r('#b7b99e', X, y + 1, 1, 6);
+        }
+      }
+    }
+    // Luggage rack, a leather suitcase and brass clasps.
+    r(ink, w - 103, 0, 89, 13);
+    r('#9c5537', w - 98, 0, 58, 11);
+    for (const x of [w - 91, w - 53]) {
+      r(wine, x, 0, 6, 12);
+      r(gold, x + 1, 3, 4, 5);
+      r(wine, x + 2, 4, 2, 2);
+    }
+    r('#e09a58', w - 106, 12, 97, 2);
+    r('#392038', w - 106, 14, 97, 3);
+    const mid = w >> 1;
+    r(ink, mid - 23, 1, 46, 17);
+    r('#f6bc68', mid - 21, 2, 42, 14);
+    r('#39445c', mid - 20, 3, 40, 12);
+    for (let x = mid - 15; x <= mid + 15; x += 10) oval(gold, x, 9, 2, 2);
+    // Small fold-out wooden table, well-thumbed book and enamel tea cup.
+    r(ink, 52, 205, w - 104, 16);
+    r('#a76145', 54, 202, w - 108, 11);
+    r('#ffbe6d', 54, 202, w - 108, 2);
+    r(wine, 54, 207, w - 108);
+    r('#713940', 54, 211, w - 108, 2);
+    const mx = mid - (w < 320 ? 43 : 16);
+    r(wine, mx - 26, 192, 52, 16);
+    r('#ffd899', mx - 24, 191, 47, 14);
+    r('#e8a46d', mx, 191, 2, 15);
+    for (let j = -2; j < 2; j++) {
+      r('#b37b54', mx - 20, 199 + j * 3, 13 - j * 2);
+      r('#ab7750', mx + 5, 199 + j * 3, 15 + j);
+    }
+    ln('#1c665c', mx + 8, 199, mx + 27, 188, 2);
+    r('#e56953', mx + 27, 187, 2, 2);
+    const cup = mid + (w < 320 ? 6 : 35);
+    oval(ink, cup, 204, 17, 3);
+    oval('#77bbb7', cup, 203, 16, 2);
+    r(ink, cup + 7, 190, 9, 10);
+    r('#ffeabc', cup + 8, 191, 7, 8);
+    r('#52294c', cup + 9, 193, 5, 4);
+    r(ink, cup - 10, 186, 21, 17);
+    r('#77bfba', cup - 9, 187, 19, 14);
+    r(milk, cup - 9, 188, 13, 12);
+    r('#178d8c', cup - 9, 194, 19, 3);
+    r(wood, cup - 7, 188, 14, 2);
+    // A lamp hanging from the left panel.
+    r(ink, 33, 10, 19, 9);
+    r('#ae6844', 35, 12, 15, 4);
+    r(ink, 40, 18, 4, 14);
+    r(gold, 41, 19, 1, 12);
+    for (let j = 0; j < 10; j++) {
+      r(ink, 34 - j, 28 + j, 17 + j * 2, 2);
+      r(j < 8 ? '#a84437' : '#d37338', 35 - j, 29 + j, 15 + j * 2);
+    }
+    r(ink, 23, 39, 39, 3);
+    r(gold, 25, 38, 35, 2);
+    return g;
+  }
+
+  function foreground(g, w, t, lamp, bob, night) {
+    const { r, oval, ln, glow } = brush(g);
+    // The car settles a single pixel on rail joints. The strap lags behind.
+    const x = w - 41 + round(3 * sin(t * 2.65) + bob);
+    ln(ink, w - 41, 9, x, 38, 4);
+    ln('#b79f83', w - 40, 9, x, 39, 2);
+    for (const c of [ink, '#e8ad66']) {
+      const s = c === ink ? 6 : 3;
+      ln(c, x + 2 - s / 2, 37, x - 10 - s / 2, 54, s);
+      ln(c, x + 2 - s / 2, 37, x + 14 - s / 2, 54, s);
+      ln(c, x - 10 - s / 2, 54, x + 14 - s / 2, 54, s);
+    }
+    const cup = (w >> 1) + (w < 320 ? 6 : 35);
+    for (let i = 0; i < 3; i++) {
+      const d = (t * 0.55 + i * 0.33) % 1;
+      for (let j = 0; j < 8; j++)
+        r('#fffce7a9', cup + i * 4 - 5 + 2 * sin(t * 2 + j * 0.6 + i), 186 - d * 14 - j, 2);
+    }
+    // A small curled tabby dozing on the right-hand seat.
+    const cx = w - (w < 320 ? 88 : 92),
+      cy = 186;
+    oval(ink, cx, cy + 14, 29, 5);
+    oval('#72323e', cx, cy + 5, 24, 12);
+    oval('#e78a45', cx, cy + 4, 23, 12);
+    for (let j = 0; j < 4; j++) r('#b65339', cx + j * 5 - 4, cy - 7, 3, 5 + (j % 2) * 3);
+    const dy = round(sin(t * 1.65) * 0.65);
+    oval('#ffbe69', cx - 12, cy + dy, 13, 10);
+    for (const m of [-23, -10]) for (let i = 0; i < 8; i++) r('#f7aa5b', cx + m, cy - 14 + dy + i, i + 1);
+    for (const k of [-18, -9]) r(ink, cx + k, cy + dy, 4, 1);
+    r('#a74541', cx - 13, cy + 3 + dy, 3, 2);
+    oval('#f6c899', cx - 16, cy + 10, 8, 3);
+    oval('#ffcd8e', cx - 5, cy + 10, 7, 3);
+    oval('#b45538', cx + 15, cy + 9, 13, 5);
+    r('#fdb56b', cx + 3, cy + 7, 8, 4);
+    if (night) r('#13164d52', 0, 0, w, H);
+    if (lamp) {
+      glow('#ffc354', 42, 46, 76, 0.65);
+      glow('#ffb83a', 42, 45, 24, 0.8);
+    }
+    oval(ink, 42, 44, 6, 4);
+    oval(lamp ? milk : '#a9b0a3', 42, 43, 5, 3);
+    if (lamp) glow('#fff7b2', 42, 44, 12);
+  }
+
+  const stops = [
+    ['白帆海岸', 'Sail Coast', 'reef', '潜入珊瑚海', 'Visit the reef'],
+    ['青杉林', 'Cedar Wood', 'cloud', '搭乘飞艇', 'Board the airship'],
+    ['回音谷', 'Echo Vale', 'stars', '探访星台', 'Visit the stars'],
+    ['初雪原', 'Snowfields', 'snow', '走进雪原', 'Explore the snow'],
+    ['霓虹港', 'Neon Port', 'neon', '漫游霓虹街', 'Neon walk'],
+  ];
+  const times = [
+    ['白昼', 'Day'],
+    ['落日', 'Dusk'],
+    ['月夜', 'Night'],
+  ];
+  const span = 21;
+  function windowView(g, w, art, interior, id, sec, clock, phase, light, t) {
+    const a = brush(g),
+      { r, ln } = a;
+    const speed = sec < 12 ? 1 : sec < 15 ? (15 - sec) / 3 : sec < 18 ? 0 : (sec - 18) / 3;
+    const distance =
+      sec < 12 ? sec : sec < 15 ? 12 + ((sec - 12) * (1 + speed)) / 2 : 13.5 + ((sec - 18) * speed) / 2;
+    const bob = speed < 0.1 ? 0 : round(sin(distance * 6) * 0.54 + sin(distance * 13) * 0.33);
+    const lay = (layer, offset) => {
+      const shift = ((round(offset) % L) + L) % L;
+      g.drawImage(layer.canvas, -shift, 0);
+      if (shift + w > L) g.drawImage(layer.canvas, L - shift, 0);
+    };
+    g.drawImage(art.sky.canvas, 0, 0);
+    lay(art.clouds, clock * 1.5 + distance * 1.4);
+    lay(art.far, distance * 4);
+    lay(art.land, 281 - w * 0.64 + (distance - 1.5) * 14);
+    for (let k = 0; k < 15; k++) {
+      const x = (k * 71 + w * 3.7 - distance * 18 - clock * 1.8) % w;
+      r(id === 4 ? '#ff679e' : '#fff7c6', x, 126 + ((k * 7) % 18), 2 + (k % 5));
+    }
+    if (id === 2) {
+      for (let j = 0; j < 4; j++) {
+        const x = w + 46 + j * 37 - ((clock * 28 + distance * 20) % (w + 212));
+        r(ink, x, 87, 36, 16);
+        r('#fb5444', x + 1, 88, 34, 13);
+        r(milk, x + 1, 93, 34, 4);
+        for (let i = 0; i < 4; i++) r('#23456c', x + 3 + i * 8, 90, 6, 5);
+        r(ink, x + 3, 102, 5, 2);
+        r(ink, x + 26, 102, 5, 2);
+      }
+    }
+    if (id < 3) {
+      for (let j = 0; j < 4; j++) {
+        const x = round((w * 1.7 + j * 16 - clock * 6 - distance * 10 + w * 4) % w),
+          y = round(54 + sin(j * 3 + clock) * 4);
+        const f = round(sin(clock * 4 + j) * 2);
+        ln(milk, x, y, x - 4, y - 1 + f);
+        ln(milk, x, y, x + 4, y - 1 + f);
+      }
+    }
+    lay(art.middle, distance * 27);
+    lay(art.near, distance * 64);
+    if (id === 3)
+      for (let j = 0; j < 84; j++) {
+        const x = w - ((j * 43 + distance * 36 + clock * 7) % w),
+          y = 19 + ((j * 67 + clock * 19) % 155);
+        r('#fffbe6', x, y, j % 3 === 0 ? 2 : 1);
+      }
+    // Discrete platform placard brakes to rest between 15 and 18 seconds.
+    const x = round(w / 2 + (13.5 - distance) * 92);
+    if (x < w + 58 && x > -58) {
+      for (const s of [-35, 35]) {
+        r(ink, x + s, 101, 4, 69);
+        r('#b4856e', x + s + 1, 101, 1, 68);
+      }
+      r(ink, x - 51, 79, 102, 35);
+      r(milk, x - 49, 81, 98, 31);
+      r('#12606a', x - 49, 104, 98, 5);
+      r(gold, x - 4, 103, 8, 7);
+      g.font = '14px Fusion,monospace';
+      g.textAlign = 'center';
+      g.fillStyle = ink;
+      g.fillText(t(stops[id][0], stops[id][1]), x, 98, 94);
+    }
+    // Tunnel covers the entire view on the frame where the route loops.
+    if (sec < 0.9 || sec > 20.1) {
+      const left = sec < 0.9 ? 0 : round((w * (span - sec)) / 0.9),
+        right = sec < 0.9 ? round(w * (1 - sec / 0.9)) : w;
+      r('#14152e', left, 19, right - left, 156);
+      for (let j = left + 30; j < right - 20; j += 77) r('#f89f54', j, 84, 17, 2);
+    }
+    // Glass bands and reflected glints.
+    for (let i = 0; i < 2; i++)
+      for (let j = 0; j < 142; j++) {
+        r('#ffffff13', w * (i ? 0.85 : 0.2) - j * 0.35, 24 + j, i ? 9 : 4);
+        r('#fffbdc0f', w * (i ? 0.85 : 0.2) - j * 0.35 + 14, 24 + j, i ? 4 : 13);
+      }
+    if (phase === 2) r('#08154532', 0, 20, w, 150);
+    g.save();
+    g.translate(0, bob);
+    g.drawImage(interior.canvas, 0, 0);
+    foreground(g, w, clock, light, bob, phase === 2);
+    g.restore();
+    if (bob === 1) r(ink, 0, 0, w);
+    else if (bob === -1) r(ink, 0, H - 1, w);
+  }
+
+  window.IslandTrips.register('train', ({ d, t, motion, award, has, read, write, go }) => {
+    const old = read({}) || {},
+      n = (a, max) => (Number.isInteger(a) && a >= 0 && a <= max ? a : 0);
+    let id = n(old.station, 4),
+      phase = n(old.phase, 2),
+      lamp = !!old.lamp,
+      punched = n(old.punched, 31);
+    let stopped = false,
+      covered = false,
+      closed = false,
+      raf = 0,
+      last = null,
+      elapsed = 1.5,
+      clock = 0;
+    const root = document.createElement('section');
+    root.className = 'rail';
+    d.body.replaceChildren(root);
+    const create = (tag, parent, cls, text = '') => {
+      const el = document.createElement(tag);
+      el.className = cls;
+      el.textContent = text;
+      parent.append(el);
+      return el;
+    };
+    const controls = (parent, key, fn, cls = '') => {
+      const b = create('button', parent, cls || 'mini');
+      b.type = 'button';
+      b.dataset.train = key;
+      b.onclick = fn;
+      return b;
+    };
+    const view = create('div', root, 'rail-view');
+    const canvas = create('canvas', view, 'rail-canvas');
+    canvas.setAttribute('role', 'img');
+    const g = canvas.getContext('2d');
+    const lampToggle = controls(
+      view,
+      'lamp',
+      () => {
+        lamp = !lamp;
+        settle();
+      },
+      'rail-lamp',
+    );
+    const line = create('div', root, 'rail-route');
+    const stations = stops.map((stop, k) => {
+      const b = controls(line, 'station', () => travel(k), 'rail-stop');
+      b.dataset.station = k;
+      create('b', b, '', '0' + (k + 1));
+      create('span', b, '', t(...stop));
+      return b;
+    });
+    const panel = create('div', root, 'rail-panel');
+    const ticket = create('div', panel, 'rail-ticket');
+    const header = create('div', ticket, 'rail-title');
+    const title = create('h3', header, '');
+    const amount = create('b', header, '');
+    const desc = create('p', ticket, '');
+    const actions = create('div', panel, 'rail-actions');
+    const pause = controls(actions, 'pause', () => {
+      stopped = !stopped;
+      update();
+      schedule();
+    });
+    const time = controls(actions, 'time', () => {
+      phase = (phase + 1) % 3;
+      settle();
+    });
+    const desk = controls(actions, 'light', () => {
+      lamp = !lamp;
+      settle();
+    });
+    const punch = controls(
+      actions,
+      'punch',
+      () => {
+        punched |= 1 << id;
+        writeState();
+        update();
+        if (!has('train-1')) award('train-1');
+        if (punched === 31 && !has('train-3')) award('train-3');
+      },
+      'mini gold',
+    );
+    const trip = controls(actions, 'visit', () => go(stops[id][2]));
+    const save = () => ({ station: id, phase, lamp, punched });
+    function writeState() {
+      write(save());
+    }
+    function settle() {
+      writeState();
+      update();
+      paint();
+      if (phase === 2 && lamp && !has('train-2')) award('train-2');
+    }
+    function travel(k, auto = false) {
+      id = (k + 5) % 5;
+      elapsed = auto ? elapsed % span : 1.5;
+      if (!auto) last = null;
+      writeState();
+      update();
+      paint();
+    }
+    const currentLabel = () => t(...stops[id]);
+    let standing = false;
+    function update() {
+      standing = elapsed >= 15 && elapsed < 18;
+      const done = !!(punched & (1 << id));
+      root.dataset.station = id;
+      root.dataset.time = phase;
+      title.textContent = currentLabel();
+      amount.textContent = punched.toString(2).replace(/0/g, '').length + ' / 5';
+      desc.textContent =
+        (standing ? t('停靠中', 'At platform') : t('下一站', 'Next stop')) +
+        ' · ' +
+        (standing ? currentLabel() : t(...stops[(id + 1) % 5]));
+      canvas.setAttribute(
+        'aria-label',
+        t('透过车窗看', 'Train window · ') + currentLabel() + ' · ' + t(...times[phase]),
+      );
+      stations.forEach((b, k) => {
+        const active = id === k,
+          p = !!(punched & (1 << k));
+        b.setAttribute('aria-pressed', String(active));
+        b.classList.toggle('marked', p);
+        b.querySelector('b').textContent = p ? '✓' : '0' + (k + 1);
+        b.setAttribute('aria-label', t(...stops[k]) + (p ? t('，已打孔', ', punched') : ''));
+      });
+      pause.textContent = stopped ? t('继续', 'Resume') : t('暂停', 'Pause');
+      pause.hidden = !motion();
+      time.textContent = t(...times[phase]) + ' ↻';
+      time.title = t('切换时段 · T', 'Change time · T');
+      desk.textContent = lamp ? t('关灯', 'Lights off') : t('开灯', 'Lights on');
+      lampToggle.title = desk.title = desk.textContent + ' · L';
+      lampToggle.setAttribute('aria-label', desk.textContent);
+      for (const b of [lampToggle, desk]) b.setAttribute('aria-pressed', String(lamp));
+      punch.textContent = done ? t('已打孔', 'Punched') : t('车票打孔', 'Punch ticket');
+      if (done && document.activeElement === punch) stations[id].focus({ preventScroll: true });
+      punch.disabled = done;
+      trip.textContent = t(stops[id][3], stops[id][4]) + ' ↗';
+    }
+    let W = 0,
+      interior,
+      key = '',
+      art;
+    function paint() {
+      if (closed || !W) return;
+      const theme = id + ':' + phase;
+      if (theme !== key) {
+        key = theme;
+        art = scene(W, id, phase);
+      }
+      windowView(g, W, art, interior, id, elapsed, clock, phase, lamp, t);
+    }
+    const size = () => {
+      const w = view.clientWidth < 570 ? 296 : 448;
+      if (w === W || closed) return;
+      W = w;
+      key = '';
+      canvas.width = W;
+      canvas.height = H;
+      g.imageSmoothingEnabled = false;
+      interior = carriage(W);
+      paint();
+    };
+    function frame(ms) {
+      raf = 0;
+      if (covered || closed || stopped || document.hidden || !motion()) {
+        last = null;
+        return;
+      }
+      if (last == null) last = ms;
+      if (ms - last >= 1000 / 30 - 1) {
+        const dt = min(0.09, (ms - last) / 1000);
+        last = ms;
+        elapsed += dt;
+        clock += dt;
+        if (elapsed >= span) travel(id + 1, true);
+        else {
+          if (standing !== (elapsed >= 15 && elapsed < 18)) update();
+          paint();
+        }
+      }
+      raf = requestAnimationFrame(frame);
+    }
+    function schedule() {
+      cancelAnimationFrame(raf);
+      last = null;
+      raf = 0;
+      if (!closed && !covered && !stopped && !document.hidden && motion()) raf = requestAnimationFrame(frame);
+    }
+    const listeners = new AbortController(),
+      options = { signal: listeners.signal };
+    const mq = matchMedia('(prefers-reduced-motion:reduce)');
+    mq.addEventListener(
+      'change',
+      () => {
+        update();
+        schedule();
+        paint();
+      },
+      options,
+    );
+    document.addEventListener('visibilitychange', schedule, options);
+    window.addEventListener(
+      'keydown',
+      (e) => {
+        if (
+          covered ||
+          closed ||
+          e.defaultPrevented ||
+          e.altKey ||
+          e.ctrlKey ||
+          e.metaKey ||
+          e.repeat ||
+          e.isComposing
+        )
+          return;
+        if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+          travel(id + (e.key === 'ArrowRight' ? 1 : -1));
+          stations[id].focus({ preventScroll: true });
+        } else if (e.key.toLowerCase() === 't') time.click();
+        else if (e.key.toLowerCase() === 'l') desk.click();
+        else if (e.key.toLowerCase() === 'p') punch.click();
+        else if (/^[1-5]$/.test(e.key)) travel(Number(e.key) - 1);
+        else return;
+        e.preventDefault();
+        e.stopPropagation();
+      },
+      options,
+    );
+    const observer = new ResizeObserver(size);
+    observer.observe(view);
+    d.pause = (flag) => {
+      covered = flag;
+      schedule();
+    };
+    d.resume = () => {
+      covered = false;
+      update();
+      size();
+      paint();
+      schedule();
+    };
+    d.destroy = () => {
+      closed = true;
+      cancelAnimationFrame(raf);
+      listeners.abort();
+      observer.disconnect();
+    };
+    size();
+    update();
+    schedule();
+  });
+})();
+;
+/* game/ascii.js */
+// Whalesong Sound — a 96 × 36 character seascape. The font is also the tile set.
+(() => {
+  'use strict';
+  const W = 576,
+    H = 324,
+    horizon = 162,
+    TAU = Math.PI * 2;
+  const { sin, cos, hypot, abs, floor, round, max, min } = Math;
+  const clamp = (v, a, b) => max(a, min(b, v));
+  const bits = {
+    '.': [0, 0, 0, 0, 0, 4, 0],
+    ',': [0, 0, 0, 0, 0, 4, 8],
+    ':': [0, 4, 0, 0, 0, 4, 0],
+    '-': [0, 0, 0, 14, 0, 0, 0],
+    _: [0, 0, 0, 0, 0, 0, 31],
+    '~': [0, 0, 9, 22, 0, 0, 0],
+    '=': [0, 0, 31, 0, 31, 0, 0],
+    '+': [0, 4, 4, 31, 4, 4, 0],
+    '*': [0, 21, 14, 31, 14, 21, 0],
+    '>': [0, 16, 8, 4, 8, 16, 0],
+    '<': [0, 1, 2, 4, 2, 1, 0],
+    "'": [4, 4, 8, 0, 0, 0, 0],
+    '|': [4, 4, 4, 4, 4, 4, 4],
+    '/': [1, 1, 2, 4, 8, 16, 16],
+    '\\': [16, 16, 8, 4, 2, 1, 1],
+    '#': [10, 31, 10, 10, 31, 10, 0],
+    '%': [17, 2, 2, 4, 8, 8, 17],
+    '^': [4, 10, 17, 0, 0, 0, 0],
+    '@': [14, 17, 23, 21, 23, 16, 15],
+    o: [0, 0, 14, 17, 17, 14, 0],
+    O: [14, 17, 17, 17, 17, 17, 14],
+    v: [0, 0, 17, 17, 10, 4, 0],
+    i: [4, 0, 12, 4, 4, 4, 14],
+    '!': [4, 4, 4, 4, 4, 0, 4],
+    x: [0, 0, 17, 10, 4, 10, 17],
+    '[': [14, 8, 8, 8, 8, 8, 14],
+    ']': [14, 2, 2, 2, 2, 2, 14],
+  };
+  const pixels = {};
+  for (const [k, rows] of Object.entries(bits)) {
+    const dots = [];
+    rows.forEach((r, y) => {
+      for (let x = 0; x < 5; x++) if (r & (16 >> x)) dots.push(x + y * W);
+    });
+    pixels[k] = dots;
+  }
+  const le = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
+  const rgb = (r, g, b) =>
+    le ? 0xff000000 | (b << 16) | (g << 8) | r : (r << 24) | (g << 16) | (b << 8) | 255;
+  const colors = [
+    '030a19',
+    '0a192c',
+    '11273f',
+    '153853',
+    '1d5271',
+    '237c9d',
+    '35aab8',
+    '68d8d6',
+    'aaefe5',
+    'efffcf',
+    'ffb544',
+    'ff7655',
+    'fff1a0',
+    '6880c8',
+    'acbdf9',
+    'fffcec',
+  ].map((s) => rgb(...s.match(/../g).map((x) => parseInt(x, 16))));
+  const stone = '.:~+=x%#@',
+    wave = ' .,-~=~=#';
+  function rand(x, y) {
+    const q = sin(x * 43.54 + y * 34.13) * 31567.91;
+    return q - floor(q);
+  }
+
+  function scene(g) {
+    const picture = g.createImageData(W, H);
+    const data = new Uint32Array(picture.data.buffer);
+    function put(ch, x, y, p) {
+      const dots = pixels[ch];
+      if (!dots) return;
+      x = round(x);
+      y = round(y);
+      if (x < 0 || x > W - 5 || y < 0 || y > H - 7) return;
+      const offset = x + y * W;
+      for (let i = 0; i < dots.length; i++) data[offset + dots[i]] = colors[p];
+    }
+    const clear = (x, y, w, h) => {
+      x = round(x);
+      y = round(y);
+      for (let j = max(0, y); j < min(H, y + h); j++)
+        data.fill(colors[0], j * W + max(0, x), j * W + min(W, x + w));
+    };
+    function string(s, x, y, col, dark = false) {
+      if (dark) clear(x - 1, y - 1, 6 * s.length + 1, 9);
+      for (let i = 0; i < s.length; i++) put(s[i], x + 6 * i, y, col);
+    }
+    const sky = [],
+      sea = [],
+      lights = [];
+    const moonX = 183,
+      moonY = 56;
+    for (let x = 0; x < W; x += 6) {
+      const flank = abs(x - 288) / 288;
+      const ridge = 128 + sin(x * 0.02) * 13 + cos(x * 0.061) * 4 + cos(x * 0.103) * 2 - flank * flank * 37;
+      const bank = 180 + 20 * sin(x * 0.049) - flank ** 5 * 66;
+      for (let y = 0; y < H; y += 9) {
+        const r = rand(x, y),
+          q = rand(y, x + 3);
+        if (y >= horizon) {
+          sea.push({ x, y, r, q, mirror: abs(x - moonX) });
+        } else if (y >= ridge - 4 * q) {
+          const peak = y > bank;
+          const l = peak ? 1 : clamp(2 + floor((y - ridge) / 12 + r * 2), 0, 8);
+          lights.push({
+            x,
+            y,
+            ch: y < ridge + 4 ? '^' : stone[l],
+            p: peak ? 2 : clamp(4 - floor((y - ridge) / 20 + r), 1, 4),
+          });
+          if (y > 140 && r > 0.59) lights.push({ x, y, ch: r > 0.86 ? 'o' : '.', p: r > 0.94 ? 12 : 10 });
+        } else {
+          const radius = hypot(x - moonX, y - moonY);
+          sky.push({ x, y, r, q, radius, phase: x * 0.035, texture: cos(y * 0.073 + x * 0.035) });
+        }
+      }
+    }
+    // An observation tower, short-wave aerials and the silhouettes of the waterfront.
+    const tower = [
+      '       +       ',
+      '       |       ',
+      '      /^\\      ',
+      '     /===\\     ',
+      '     [*@*]     ',
+      '    _|###|_    ',
+      '    =======    ',
+      '     /x#x\\     ',
+      '     |x%x|     ',
+      '     [#o#]     ',
+      '    /x###x\\    ',
+      '    |%xxx%|    ',
+      '    |#+++%|    ',
+      '   /#x|||x#\\   ',
+    ];
+    const town = [];
+    for (const side of [0, 1]) {
+      const n = side ? 8 : 6;
+      for (let k = 0; k < n; k++) {
+        const x = side ? W - 18 - k * 21 : k * 21 + 1,
+          y = 129 + floor(rand(k, side) * 4) * 7;
+        town.push({ x, y, k });
+      }
+    }
+    function distant(t) {
+      const angle = 0.1 + 0.24 * sin(t * 0.74),
+        extent = cos(t * 0.62);
+      for (const s of sky) {
+        const { x, y, r, q, radius, phase, texture } = s;
+        let ch = '.',
+          p = 0;
+        // The bands change phase independently; only glyph ink, never a blurred wash.
+        const veil = abs(y - 42 - sin(x * 0.013 + t * 0.27) * 25 - cos(phase + t * 0.49) * 10);
+        if (veil < 49 && x > 215) {
+          const u =
+            (1 - veil / 49) * (1 + cos(x * 0.11 + texture + t * 0.42) * 0.28) * min(1, (x - 215) / 50);
+          p = clamp(floor(u * 4 + 0.9 * q), 0, 5);
+          ch = u > 0.8 ? '/' : u > 0.51 ? ':' : '.';
+          if (y > 72 && p > 1) p = 13;
+        }
+        if (radius < 68) {
+          p = max(p, round(5 - radius * 0.072));
+          ch = '.';
+        }
+        if (r > 0.928 && radius > 34) {
+          const intensity = sin(0.9 * t + 23 * q);
+          p = intensity > 0.45 ? 15 : intensity > -0.3 ? 14 : 5;
+          ch = r > 0.992 ? '*' : r > 0.976 ? '+' : '.';
+        }
+        const dx = abs(483 - x),
+          lineY = 75 - dx * angle;
+        if (x < 483 === extent > 0 && dx < 260 * abs(extent) && abs(y - lineY) < 5 + dx * 0.11) {
+          p = max(p, clamp(7 - floor(dx * 0.023), 2, 7));
+          ch = r > 0.61 ? '=' : '-';
+        }
+        if (radius < 32) {
+          const v = sin(x * 0.064 + y * 0.072) + cos(y * 0.135 - x * 0.114) + q;
+          p = v > 0.79 ? 15 : v > 0.2 ? 9 : 14;
+          ch = radius < 29 ? (v > 0.52 ? '#' : v > -0.3 ? '@' : '%') : 'o';
+        }
+        if (p) put(ch, x, y, p);
+      }
+      for (const l of lights) put(l.ch, l.x, l.y, l.p);
+      const drift = (t * 12) % W;
+      for (let i = 0; i < 4; i++) {
+        const x = (drift + i * 73 + 50) % W;
+        const y = 86 + 4 * sin(i + t);
+        string(sin(3 * t + i) > 0 ? '\\v/' : '-v-', x, y, 8);
+      }
+      for (const { x, y, k } of town) {
+        if (k % 2) string('  |', x - 3, y - 13, 5, true);
+        string('/^\\', x, y - 7, k % 3 ? 5 : 11, true);
+        for (let yy = y; yy < 156; yy += 8) string('|o|', x, yy, 3, true);
+        if (k % 3 || sin(t * 1.1 + k) > 0.2) put(k % 2 ? 'o' : '+', x + 6, y, k % 3 === 1 ? 12 : 10);
+      }
+      for (let j = 0; j < tower.length; j++) {
+        const str = tower[j],
+          a = str.search(/\\S/);
+        string(
+          str.trim(),
+          441 + a * 6,
+          39 + 9 * j,
+          j === 4 ? 12 : j === 7 || j === 8 || j === 11 ? 11 : j < 6 ? 7 : 6,
+          true,
+        );
+      }
+      string(extent > 0.5 ? '*@*' : '+o+', 477, 75, 15);
+      string('  | /|   ', 11, 75, 7);
+      string('__|/_|___', 11, 84, 7);
+      string('/%/  |  ', 11, 93, 6);
+      string(' /   |', 11, 102, 5);
+      string('     v', 11, 111, 10);
+      string(' |', 11, 111, 6);
+      const lantern = sin(t * 2.1) > 0.56 ? 12 : 10;
+      for (let i = 0; i < 17; i++) {
+        const y = 130 + sin((i / 16) * Math.PI) * 13;
+        put(i % 3 ? '_' : 'o', 65 + 6 * i, y, i % 3 ? 5 : lantern);
+      }
+      for (let i = 0; i < 2; i++) {
+        const u = (t + 1.2 + i * 2.9) % (i ? 8.2 : 5.3);
+        if (u > 1.1) continue;
+        for (let j = 0; j < 9; j++)
+          put(
+            j === 0 ? '+' : '/',
+            (i ? 375 : 265) - 140 * u + j * 6,
+            -20 + 97 * u - j * 4,
+            j === 0 ? 15 : max(1, 8 - j),
+          );
+      }
+    }
+    function water(t) {
+      for (const s of sea) {
+        const { x, y, r, q, mirror } = s;
+        const f = ((y - horizon) / H) * 2;
+        const crest =
+          sin(x * 0.056 + y * 0.28 + t * 1.6) +
+          cos(x * 0.031 - y * 0.41 - t * 1.18) +
+          sin(x * 0.019 + y * 0.133 + t * 0.52);
+        let a = clamp(floor(2.25 + 1.04 * crest + 1.45 * r - f), 0, 7);
+        let p = clamp(1 + floor(0.77 * a), 1, 6);
+        const shade = mirror - 8 * crest - 5 * r;
+        if (shade < 14 + f * 41) {
+          a = clamp(round(5 + 1.5 * crest + r), 1, 8);
+          p = clamp(a + 1, 2, 9);
+        }
+        if ((x < 128 || x >= 426) && y < 217 && q + 0.22 * crest > 0.62 + f * 0.7) {
+          p = q > 0.86 ? 12 : 10;
+          a = 4 + floor(r * 3);
+        }
+        if (r > 0.987 && sin(q * 22 + t * 1.3) > 0.75) put('+', x, y, 15);
+        else if (a) put(wave[a], x + sin(t + y) * 1.1, y, p);
+      }
+    }
+    function vessel(x, y, t, dir, travel) {
+      const bob = round(1.6 * sin(t * 2.4));
+      y += bob;
+      if (travel)
+        for (let i = 1; i <= 8; i++) {
+          const end = x - dir * (18 + i * 6);
+          const dy = i * 0.8;
+          put(i > 5 ? '.' : '~', end, y - dy + sin(i - t * 7), (8 - i * 0.6) | 0);
+          put(i > 5 ? '-' : '=', end, y + dy + cos(i + t * 6), (8 - i * 0.6) | 0);
+        }
+      string(dir > 0 ? '|>>' : '<<|', x + (dir > 0 ? -3 : -15), y - 31, 11, true);
+      string('/|', x - 9, y - 23, 15, true);
+      string('/#|\\', x - 15, y - 15, 15, true);
+      string('/##|x\\', x - 21, y - 7, 9, true);
+      string('\\======/', x - 24, y + 1, 12, true);
+      string(' ~~~~~~ ', x - 24, y + 9, 7);
+      put('*', x + 15 * dir, y - 5, 10);
+    }
+    function ripple(x, y, age, k = 7) {
+      if (age < 0 || age > 1.45) return;
+      const r = 10 + age * 72;
+      for (let i = 0; i < 32; i++) {
+        const u = (i * TAU) / 32;
+        put(i % 3 ? '.' : '+', x + cos(u) * r, y + sin(u) * r * 0.4, max(2, k - floor(age * 3.5)));
+      }
+    }
+    function whale(age) {
+      if (age < 0 || age > 7.2) return;
+      const u = age / 7.2,
+        x = 89 + u * 387,
+        y = 199 - 106 * sin(u * Math.PI);
+      ripple(125, 219, age - 0.54);
+      ripple(428, 207, age - 5.5);
+      const tilt = cos(u * Math.PI) * 0.59;
+      const fade = min(1, age, 7.2 - age);
+      for (let j = -4; j <= 4; j++)
+        for (let i = -12; i <= 12; i++) {
+          const xx = i * 6,
+            yy = j * 8 + 7 * cos(0.2 * i);
+          const tx = x + xx,
+            ty = y + yy - tilt * xx;
+          const f = clamp((i + 12) / 18, 0, 1);
+          const radius = hypot((i - 3) * 0.115, j * 0.24);
+          const body = radius < 1.04 || (i < 3 && abs(j + sin(i * 0.2 + age * 1.4)) < f * 3 + 0.6);
+          if (!body || fade < 0.05) continue;
+          const tone = fade * (j === 3 || radius > 0.92 ? 9 : j > 0 ? 7 : j === 0 ? 5 : 6);
+          clear(tx - 1, ty - 1, 6, 9);
+          put(
+            j === 3 ? '=' : j > 0 ? '/' : radius > 0.87 ? '#' : rand(i, j) > 0.5 ? 'x' : '%',
+            tx,
+            ty,
+            max(1, round(tone)),
+          );
+          if (i === 8 && j === 0) put('O', tx, ty, 15);
+        }
+      for (let i = 0; i < 6; i++) {
+        const x0 = x - 66 - i * 3,
+          y0 = y + tilt * 66;
+        put('\\', x0, y0 - i * 4, 8);
+        put('/', x0, y0 + i * 4, 7);
+        put('#', x - 4 - i * 4, y + 12 + i * 5, 6);
+      }
+      for (let k = 0; k < 53; k++) {
+        const phase = (k * 0.19 + age * 0.46) % 1;
+        const radius = phase * 68;
+        put(
+          k % 5 === 0 ? '+' : '.',
+          x + 14 + cos(k * 10) * radius,
+          y - 22 - sin(phase * Math.PI) * 70,
+          radius > 49 ? 5 : 8,
+        );
+      }
+    }
+    function squall(t, calm) {
+      // A spiralling current squeezes into a narrow passage when the horn sounds.
+      const width = calm ? 19 : 61;
+      for (let y = horizon; y < H; y += 8) {
+        const swell = sin(y * 0.055 - t * 2.6) * 14;
+        for (let j = -width; j <= width; j += 6) {
+          const x = 282 + j + swell;
+          const crest = cos(j * 0.087 + y * 0.2 - t * 6);
+          clear(x, y, 6, 8);
+          put(
+            crest > 0.7 ? '#' : crest > 0 ? '~' : '/',
+            x,
+            y,
+            crest > 0.84 ? (calm ? 8 : 11) : crest > 0 ? 13 : 3,
+          );
+        }
+      }
+      for (let i = 0; i < 7; i++) {
+        const a = t * 2.2 + (i * TAU) / 7;
+        for (let j = 0; j < 12; j++) {
+          put(
+            j < 3 ? '@' : '~',
+            280 + cos(a + j * 0.16) * (9 + j * 5),
+            226 + sin(a + j * 0.16) * (4 + j * 2),
+            j < 4 ? 8 : 13,
+          );
+        }
+      }
+      for (const dir of [-1, 1]) {
+        for (let j = 0; j < 14; j++) {
+          const x = 97 + dir * (53 + 11 * sin(t * 2 + j * 0.4)),
+            y = 239 - j * 7;
+          clear(x, y, 13, 8);
+          string(j < 8 ? '#o' : j < 12 ? '%o' : '/', x, y, j % 4 ? 13 : 11);
+        }
+        string('xOx', 90 + dir * 18, 190 + sin(t * 3) * 3, 11, true);
+      }
+    }
+    function mist(sim, t) {
+      const gate = sim.stage === 5;
+      const thinning = gate ? 0.78 : sim.fog * 0.11;
+      for (let j = 0; j < 11; j++) {
+        for (let i = 0; i < W; i += 6) {
+          const x = i + ((t * 8) % 6),
+            y = 94 + j * 9;
+          const v =
+            sin(0.05 * y + sin(0.045 * x - t) * 0.9) +
+            cos(0.041 * x + t * 0.8 + j * 0.24) +
+            sin(0.12 * x - 0.8 * t);
+          const l = clamp(round(3 + v - thinning * 4), 0, 6);
+          if (l < 2) continue;
+          clear(x, y, 6, 9);
+          put('..:--=~'[l], x, y, l > 4 ? 14 : 13);
+        }
+      }
+      if (gate) {
+        // A stone portal hangs over the water. Its inside is a different sky.
+        for (let i = -10; i <= 10; i++) {
+          const cap = 106 - round(Math.sqrt(100 - i * i) * 5);
+          const x = 288 + 6 * i;
+          clear(x, cap, 6, 183 - cap);
+          for (let j = cap; j < 181; j += 8) {
+            const m = sin(0.12 * j + i * 0.2 - t * 2);
+            put(
+              j === cap ? '#' : abs(i) > 8 ? '|' : m > 0.5 ? '+' : '.',
+              x,
+              j,
+              j === cap ? 12 : abs(i) > 8 ? 8 : m > 0.95 ? 15 : 5,
+            );
+          }
+          put('=', x, 185 + sin(t * 2 + i * 0.6) * 3, 14);
+        }
+        for (const sign of [-1, 1]) {
+          const x = 287 + sign * 72;
+          for (let j = 0; j < 11; j++) string('|x|', x, 99 + 8 * j, 7, true);
+          string('[#]', x, 90, 9, true);
+          put('*', x + 6, 80, 12);
+        }
+      } else if (sim.fog === 3) {
+        const offset = sin(t * 1.8) * 4;
+        for (let j = -10; j <= 10; j++) {
+          const x = 302 + j * 6,
+            y = 135 + offset - round(Math.sqrt(100 - j * j) * 4);
+          clear(x, y, 6, 152 - y);
+          for (let m = y; m < 153; m += 8)
+            put(m === y ? '@' : m < y + 12 ? '#' : '+', x, m, m === y ? 15 : m < y + 12 ? 14 : 13);
+          if (j % 3 === 0)
+            for (let i = 0; i < 8; i++)
+              put('~', x + 8 * sin(t * 3 + i * 0.83), 149 + i * 6 + offset, i > 5 ? 7 : 14);
+        }
+      }
+    }
+    return (sim, t) => {
+      data.fill(colors[0]);
+      distant(t);
+      water(t);
+      if (sim.stage === 3) {
+        squall(t, sim.calm);
+        whale((t - sim.breach + 2.5) % 12);
+      }
+      if (sim.stage >= 4) mist(sim, t);
+      if (sim.pulse !== null) ripple(sim.pulse.x, sim.pulse.y, t - sim.pulse.t);
+      if (sim.target) {
+        for (let s = 0.1; s < 1; s += 0.14)
+          put('.', sim.x + (sim.target.x - sim.x) * s, sim.y + (sim.target.y - sim.y) * s, 9);
+        if (!sim.target.mark) put('+', sim.target.x, sim.target.y, 12);
+      }
+      vessel(sim.x, sim.y, t, sim.dir, sim.moving);
+      g.putImageData(picture, 0, 0);
+    };
+  }
+
+  const el = (tag, style, text = '') => {
+    const n = document.createElement(tag);
+    n.className = style;
+    n.textContent = text;
+    return n;
+  };
+  const stars = [
+      [85, 206],
+      [285, 278],
+      [477, 221],
+    ],
+    bells = [
+      [108, 270],
+      [275, 202],
+      [435, 275],
+    ],
+    echo = [[411, 213]];
+  const tune = [1, 2, 0];
+  const directions = {
+    a: [-1, 0],
+    d: [1, 0],
+    w: [0, -1],
+    s: [0, 1],
+    arrowleft: [-1, 0],
+    arrowright: [1, 0],
+    arrowup: [0, -1],
+    arrowdown: [0, 1],
+  };
+  window.IslandTrips.register('ascii', ({ d, t, motion, award, has, read, write, go }) => {
+    const saved = read({}) || {};
+    const sim = {
+      x: Number.isFinite(saved.x) ? clamp(saved.x, 25, W - 25) : 236,
+      y: Number.isFinite(saved.y) ? clamp(saved.y, 192, H - 27) : 230,
+      dir: 1,
+      stage: [5, 4, 3, 2, 1].find((n) => has('ascii-' + n)) || 0,
+      fog: Number.isInteger(saved.fog) ? clamp(saved.fog, 0, 3) : 0,
+      taken: Number.isInteger(saved.taken) ? clamp(saved.taken, 0, 6) : 0,
+      score: Number.isInteger(saved.score) ? clamp(saved.score, 0, 2) : 0,
+      moving: false,
+      target: null,
+      breach: 0,
+      pulse: null,
+    };
+    const events = new AbortController(),
+      listen = (target, type, fn) => target.addEventListener(type, fn, { signal: events.signal });
+    const keys = new Set();
+    let battling = false,
+      playing = true,
+      alive = true,
+      frame = 0,
+      clock = 0,
+      previous = null,
+      pad = '',
+      near = -1,
+      moving = false;
+    const chime = (signal) => window.site?.chime?.(signal);
+    const root = el('section', 'ascii-sea');
+    const chart = el('div', 'ascii-chart'),
+      c = el('canvas', 'ascii-field');
+    c.width = W;
+    c.height = H;
+    c.tabIndex = 0;
+    c.dataset.cursor = 'travel';
+    c.setAttribute(
+      'aria-label',
+      t(
+        '夜航图。点海面或用方向键驾驶，E 键鸣笛。',
+        'Night chart. Tap the water or use the arrows to steer. Press E to sound the horn.',
+      ),
+    );
+    const draw = scene(c.getContext('2d', { alpha: false }));
+    const waypoints = el('div', 'ascii-waypoints');
+    chart.append(c, waypoints);
+    const footer = el('div', 'ascii-footer'),
+      controls = el('div', 'ascii-controls'),
+      helm = el('div', 'ascii-helm');
+    const phase = el('strong', 'ascii-phase'),
+      note = el('span', 'ascii-note');
+    const log = el('div', 'ascii-log');
+    log.setAttribute('aria-live', 'polite');
+    log.append(phase, note);
+    const holder = el('div', 'ascii-strip');
+    const legend = el('span', '', t('点击航标或用方向键航行', 'Tap a marker or use arrow keys'));
+    const count = el('span', 'ascii-count');
+    holder.append(legend, count);
+    const horn = el('button', 'mini gold ascii-horn', t('鸣笛 [E]', 'Horn [E]'));
+    const reset = el('button', 'mini ascii-replay', t('再出海', 'Sail again'));
+    const valley = el('button', 'mini gold ascii-valley', t('进入夜谷', 'Night Vale'));
+    valley.onclick = () => {
+      if (has('ascii-5')) go('valley');
+    };
+    controls.append(helm, horn, valley, reset);
+    footer.append(log, controls);
+    root.append(chart, holder, footer);
+    d.body.replaceChildren(root);
+
+    function save() {
+      write({ x: round(sim.x), y: round(sim.y), taken: sim.taken, score: sim.score, fog: sim.fog });
+    }
+    const coords = () =>
+      [
+        stars,
+        bells,
+        echo,
+        [[97, 225]],
+        [
+          [103, 277],
+          [251, 215],
+          [458, 275],
+          [304, 206],
+        ],
+        [],
+      ][sim.stage];
+    function update() {
+      const n = sim.stage;
+      phase.textContent = [
+        t('Ⅰ · 月盐', 'I · Moon Salt'),
+        t('Ⅱ · 雾铃', 'II · Fog Bell'),
+        t('Ⅲ · 鲸歌', 'III · Whale Song'),
+        t('Ⅳ · 黑潮鳞', 'IV · Undertow Scale'),
+        t('Ⅴ · 雾门钥匙', 'V · Mistgate Key'),
+        t('鲸歌夜海 · 雾门', 'Beyond the Mistgate'),
+      ][n];
+      const i = stars.filter((_, j) => sim.taken & (1 << j)).length;
+      count.textContent =
+        n === 0
+          ? '* ' + i + '/3'
+          : n === 1
+            ? '[ ' + tune.map((j, k) => (k < sim.score ? 'ABC'[j] : '_')).join(' ') + ' ]'
+            : n === 2
+              ? '? · 1/1'
+              : n === 3
+                ? '[ ! ]'
+                : n === 4
+                  ? '[ ' + sim.fog + ' / 3 ]'
+                  : '* · 5/5';
+      note.textContent = [
+        t(
+          '三枚星屑落进了潮水。驶近 *，把它们捞起来。',
+          'Three stars fell into the sea. Sail up to each * to catch it.',
+        ),
+        t(
+          '岛上寄来一小节乐谱。按 B → C → A 依次触响浮标。',
+          'A tune drifted in from shore. Ring the buoys in order B → C → A.',
+        ),
+        t(
+          '海底传来一声低鸣。驶到 ? 附近，再鸣笛回应。',
+          'A low call rises from below. Reach the ? and sound your horn.',
+        ),
+        t(
+          '鲸身跃起，黑潮拦住去路。鸣笛破浪，驶向西边的 ! 挑战渊潮巨触。',
+          'The whale leaps. Sound your horn to calm the black tide. Sail to ! and face the Undertow.',
+        ),
+        sim.fog === 3
+          ? t('雾里传来钟响。驶向 ! ，迎战沉钟水母。', 'A bell tolls. Sail to ! and face the Drowned Bell.')
+          : t(
+              '黑潮鳞在发光。依次驶过 1、2、3 三处雾标，找到雾门。',
+              'Your scale glows. Visit fog markers 1, 2 and 3 in order to find the gate.',
+            ),
+        t(
+          '雾门钥匙在掌心一转。鲸的回声在门那边忽然断了。',
+          'The key turns in your palm. Beyond the gate, the whale’s echo suddenly falls silent.',
+        ),
+      ][n];
+      root.dataset.stage = n;
+      reset.hidden = n !== 5;
+      valley.hidden = n !== 5;
+      horn.hidden = n === 5;
+      waypoints.replaceChildren();
+      coords().forEach(([x, y], i) => {
+        if (n === 0 && sim.taken & (1 << i)) return;
+        if (n === 4 && i !== sim.fog) return;
+        const symbol =
+          n === 0 ? '*' : n === 1 ? 'ABC'[i] : n === 2 ? '?' : n === 4 && i < 3 ? String(i + 1) : '!';
+        const b = el('button', 'ascii-mark', symbol);
+        b.dataset.id = i;
+        b.dataset.cursor = 'travel';
+        b.style.left = (x / W) * 100 + '%';
+        b.style.top = (y / H) * 100 + '%';
+        const name = [
+          t('星屑', 'Star') + ' ' + (i + 1),
+          t('浮标', 'Buoy') + ' ' + symbol,
+          t('鲸的回声', 'Whale echo'),
+          t('渊潮巨触', 'The Undertow'),
+          i === 3 ? t('沉钟水母', 'The Drowned Bell') : t('雾标 ', 'Fog buoy ') + (i + 1),
+        ][n];
+        const lit = n === 1 && tune.indexOf(i) < sim.score;
+        b.classList.toggle('ascii-lit', lit);
+        b.setAttribute('aria-label', name + (lit ? t(' · 已触响', ' · Rung') : ''));
+        b.onclick = () => sail(x, y, true);
+        waypoints.append(b);
+      });
+    }
+    function stop() {
+      keys.clear();
+      pad = '';
+      sim.target = null;
+      root.dataset.sailing = 'false';
+    }
+    function sail(x, y, mark = false) {
+      if (!playing) return;
+      sim.target = { x: clamp(x, 25, W - 25), y: clamp(y, 192, H - 27), mark };
+      root.dataset.sailing = 'true';
+      c.focus({ preventScroll: true });
+      request();
+    }
+    function next() {
+      const id = 'ascii-' + ++sim.stage;
+      if (sim.stage === 4) sim.fog = 0;
+      if (!has(id)) award(id);
+      chime('win');
+      near = -1;
+      stop();
+      save();
+      update();
+      c.focus({ preventScroll: true });
+    }
+    function distance(index) {
+      const spot = coords()[index];
+      return spot ? hypot(sim.x - spot[0], sim.y - spot[1]) : Infinity;
+    }
+    function ring() {
+      sim.pulse = { x: sim.x, y: sim.y, t: clock };
+      if (sim.stage === 2 && distance(0) <= 33) {
+        sim.breach = clock;
+        next();
+      } else if (sim.stage >= 3) {
+        chime(246.94);
+        sim.breach = clock;
+        sim.calm = true;
+        update();
+        if (sim.stage === 3)
+          note.textContent = t('潮水让开了一条路。向西驶向 ! 。', 'The current parts. Sail west to !');
+      } else {
+        chime(329.63);
+        if (sim.stage === 2)
+          note.textContent = t(
+            '回声还很远。先驶向问号，再鸣笛。',
+            'The call is too faint. Reach the question mark first.',
+          );
+        else if (sim.stage === 1)
+          note.textContent = t('下一盏浮标是 ', 'Next buoy is ') + 'ABC'[tune[sim.score]] + '。';
+        else
+          note.textContent = t(
+            '听见浪花了吗？点一下海上金色的星号。',
+            'Hear the waves? Tap a golden star on the waves.',
+          );
+      }
+      request();
+    }
+    function fight() {
+      if (battling || !playing) return;
+      const enemy = sim.stage === 3 ? 'undertow' : 'bell';
+      stop();
+      battling = true;
+      window.StarMagic.fight({
+        enemy,
+        win() {
+          if (!alive || !battling) return;
+          battling = false;
+          near = -1;
+          next();
+          request();
+        },
+        flee() {
+          if (!alive || !battling) return;
+          battling = false;
+          near = -1;
+          sim.x = enemy === 'bell' ? 365 : 166;
+          sim.y = 241;
+          stop();
+          save();
+          update();
+          note.textContent = t(
+            '船已退到浅水。准备好后，再驶向 ! 挑战。',
+            'You withdrew to the shallows. Sail to ! to try again.',
+          );
+          request();
+        },
+      });
+    }
+    function check() {
+      const i = coords().findIndex((_, i) => (sim.stage !== 4 || i === sim.fog) && distance(i) < 22);
+      if (i === near) return;
+      near = i;
+      if (i < 0) return;
+      if (sim.stage === 0) {
+        if (sim.taken & (1 << i)) return;
+        sim.taken |= 1 << i;
+        chime(523 + 80 * i);
+        sim.pulse = { x: sim.x, y: sim.y, t: clock };
+        if (sim.taken === 7) {
+          next();
+          return;
+        }
+        save();
+        update();
+      } else if (sim.stage === 1) {
+        const ok = i === tune[sim.score];
+        if (ok) {
+          sim.score++;
+          chime([783.99, 523.25, 659.25][i]);
+          if (sim.score === 3) {
+            next();
+            return;
+          }
+        } else {
+          sim.score = i === tune[0] ? 1 : 0;
+          chime('fail');
+        }
+        sim.pulse = { x: sim.x, y: sim.y, t: clock };
+        save();
+        update();
+        if (!ok)
+          note.textContent = t(
+            '雾里传来另一个音。再试一次，B → C → A。',
+            'A different note in the fog. Try again, B → C → A.',
+          );
+      } else if (sim.stage === 3 || (sim.stage === 4 && sim.fog === 3)) fight();
+      else if (sim.stage === 4) {
+        sim.fog++;
+        near = -1;
+        chime(330 + sim.fog * 110);
+        sim.pulse = { x: sim.x, y: sim.y, t: clock };
+        save();
+        update();
+      } else if (sim.stage === 2)
+        note.textContent = t('回声就在船底。鸣笛吧！', 'The song is right below us. Sound your horn!');
+    }
+    horn.onclick = ring;
+    reset.onclick = () => {
+      stop();
+      Object.assign(sim, { stage: 0, taken: 0, score: 0, fog: 0, calm: false, x: 236, y: 230, pulse: null });
+      near = -1;
+      save();
+      update();
+      c.focus({ preventScroll: true });
+      request();
+    };
+    listen(c, 'click', (e) => {
+      const r = c.getBoundingClientRect();
+      const x = ((e.clientX - r.left) * W) / r.width,
+        y = ((e.clientY - r.top) * H) / r.height;
+      if (y < horizon) {
+        sim.pulse = { x, y, t: clock };
+        chime(659);
+        request();
+        return;
+      }
+      sail(x, y);
+    });
+    for (const [key, glyph, label] of [
+      ['a', '◀', t('左', 'Left')],
+      ['w', '▲', t('上', 'Up')],
+      ['s', '▼', t('下', 'Down')],
+      ['d', '▶', t('右', 'Right')],
+    ]) {
+      const b = el('button', 'mini ascii-dir ascii-' + key, glyph);
+      b.setAttribute('aria-label', label);
+      b.onpointerdown = (e) => {
+        e.preventDefault();
+        b.setPointerCapture(e.pointerId);
+        pad = key;
+        sim.target = null;
+        request();
+      };
+      b.onlostpointercapture = () => {
+        pad = '';
+        request();
+      };
+      b.onclick = (e) => {
+        if (e.detail === 0) {
+          const [dx, dy] = directions[key];
+          sail(sim.x + dx * 28, sim.y + dy * 28);
+        }
+      };
+      helm.append(b);
+    }
+    listen(window, 'keydown', (e) => {
+      if (
+        !playing ||
+        document.hidden ||
+        e.ctrlKey ||
+        e.altKey ||
+        e.metaKey ||
+        e.isComposing ||
+        e.defaultPrevented
+      )
+        return;
+      const key = e.key.toLowerCase();
+      if (Object.hasOwn(directions, key)) {
+        e.preventDefault();
+        keys.add(key);
+        sim.target = null;
+        request();
+      } else if ((key === 'e' || (e.target === c && (key === ' ' || key === 'enter'))) && !e.repeat) {
+        e.preventDefault();
+        ring();
+      }
+    });
+    listen(window, 'keyup', (e) => {
+      keys.delete(e.key.toLowerCase());
+      request();
+    });
+    listen(window, 'blur', () => {
+      stop();
+      save();
+    });
+    function tick(time) {
+      frame = 0;
+      if (!alive || !playing || document.hidden) return;
+      const animated = motion(),
+        dt = previous === null ? 1 / 60 : clamp((time - previous) / 1000, 0, 0.06);
+      previous = time;
+      if (animated) clock += dt;
+      let dx = 0,
+        dy = 0;
+      if (pad) [dx, dy] = directions[pad];
+      else
+        for (const key of keys) {
+          dx += directions[key][0];
+          dy += directions[key][1];
+        }
+      if (sim.target) {
+        dx = sim.target.x - sim.x;
+        dy = sim.target.y - sim.y;
+      }
+      const current = sim.stage === 3 && abs(sim.x - 281) < 61 && !sim.calm;
+      const len = hypot(dx, dy),
+        step = dt * (sim.target ? 235 : 152) * (current ? 0.53 : 1);
+      moving = sim.moving;
+      if (len > 0) {
+        if (abs(dx) > 0.001) sim.dir = Math.sign(dx);
+        const ratio = sim.target ? min(1, step / len) : step / len;
+        sim.x = clamp(sim.x + dx * ratio, 25, W - 25);
+        sim.y = clamp(sim.y + dy * ratio, 192, H - 27);
+      }
+      if (sim.target && len <= step) sim.target = null;
+      sim.moving = !!(sim.target || pad || keys.size);
+      check();
+      const sailing = String(!!sim.target);
+      if (root.dataset.sailing !== sailing) root.dataset.sailing = sailing;
+      if (moving && !sim.moving) save();
+      draw(sim, clock);
+      if (animated || sim.moving) request();
+      else previous = null;
+    }
+    function request() {
+      if (!frame && alive && playing && !document.hidden) frame = requestAnimationFrame(tick);
+    }
+    const reduced = matchMedia('(prefers-reduced-motion:reduce)');
+    listen(reduced, 'change', request);
+    d.pause = (paused) => {
+      playing = !paused;
+      previous = null;
+      if (paused) {
+        stop();
+        cancelAnimationFrame(frame);
+        frame = 0;
+        save();
+      } else request();
+    };
+    d.resume = () => {
+      if (alive) d.pause(false);
+    };
+    d.destroy = () => {
+      alive = false;
+      cancelAnimationFrame(frame);
+      events.abort();
+      stop();
+      save();
+    };
+    root.dataset.sailing = 'false';
+    update();
+    draw(sim, clock);
+    request();
+  });
+})();
+;
+/* game/valley.js */
+// Night Valley. The sky, creatures, ruins, bridges and traveler are drawn with ASCII strokes.
+(() => {
+  'use strict';
+  const W = 672,
+    H = 368;
+  const { sin, cos, abs, round, floor, hypot, min, max, PI } = Math;
+  const TAU = 2 * PI;
+  const clamp = (x, a, b) => min(b, max(a, x));
+  const map = [
+    [65, 315, '渡口', 'Landing'],
+    [107, 226, '倒松崖', 'Pine Bluff'],
+    [202, 277, '听风亭', 'Wind Shrine'],
+    [291, 334, '镜泉', 'Mirror Well'],
+    [324, 248, '回音祭坛', 'Echo Altar'],
+    [355, 187, '沉星台', 'Sunken Star'],
+    [441, 295, '石阶', 'Stone Steps'],
+    [563, 231, '灰烬门', 'Ash Gate'],
+    [585, 333, '断钟楼', 'Broken Bell'],
+  ];
+  const edges = [
+    [0, 1],
+    [0, 2],
+    [1, 2],
+    [2, 3],
+    [2, 4],
+    [3, 6],
+    [4, 6],
+    [4, 5],
+    [6, 7],
+    [6, 8],
+    [7, 8],
+  ];
+  // Clockwise from north. Every bridge can be traversed in either direction.
+  const neighbors = [
+    [1, 2, -1, -1],
+    [-1, 2, 0, -1],
+    [1, 4, 3, 0],
+    [2, 6, -1, -1],
+    [5, 6, -1, 2],
+    [-1, -1, 4, -1],
+    [7, 8, 3, 4],
+    [-1, -1, 8, 6],
+    [7, -1, -1, 6],
+  ];
+  const fragments = [1, 3, 8];
+  const symbols = ['O', '~', 'V'];
+  const solution = [2, 1, 0];
+  const glyphs = {
+    '.': [0, 0, 0, 0, 0, 4, 0],
+    ':': [0, 4, 0, 0, 0, 4, 0],
+    ',': [0, 0, 0, 0, 0, 4, 8],
+    "'": [4, 4, 8, 0, 0, 0, 0],
+    '-': [0, 0, 0, 31, 0, 0, 0],
+    '=': [0, 0, 31, 0, 31, 0, 0],
+    _: [0, 0, 0, 0, 0, 0, 31],
+    '~': [0, 0, 9, 22, 0, 0, 0],
+    '/': [1, 1, 2, 4, 8, 16, 16],
+    '\\': [16, 16, 8, 4, 2, 1, 1],
+    '|': [4, 4, 4, 4, 4, 4, 4],
+    '!': [4, 4, 4, 4, 0, 0, 4],
+    '+': [0, 4, 4, 31, 4, 4, 0],
+    '*': [0, 21, 14, 31, 14, 21, 0],
+    x: [0, 0, 17, 10, 4, 10, 17],
+    X: [17, 17, 10, 4, 10, 17, 17],
+    '^': [4, 10, 17, 0, 0, 0, 0],
+    '#': [10, 10, 31, 10, 31, 10, 10],
+    '%': [17, 17, 2, 4, 8, 17, 17],
+    '@': [14, 17, 23, 21, 23, 16, 15],
+    '>': [0, 8, 4, 2, 4, 8, 0],
+    '<': [0, 2, 4, 8, 4, 2, 0],
+    o: [0, 0, 14, 17, 17, 14, 0],
+    O: [14, 17, 17, 17, 17, 17, 14],
+    V: [17, 17, 17, 17, 10, 10, 4],
+    v: [0, 0, 17, 17, 10, 4, 0],
+    U: [17, 17, 17, 17, 17, 17, 14],
+    A: [4, 10, 17, 17, 31, 17, 17],
+    i: [4, 0, 12, 4, 4, 4, 14],
+    '[': [14, 8, 8, 8, 8, 8, 14],
+    ']': [14, 2, 2, 2, 2, 2, 14],
+    '(': [2, 4, 8, 8, 8, 4, 2],
+    ')': [8, 4, 2, 2, 2, 4, 8],
+    '{': [3, 4, 4, 8, 4, 4, 3],
+    '}': [24, 4, 4, 2, 4, 4, 24],
+  };
+  const offsets = {};
+  for (const [char, rows] of Object.entries(glyphs)) {
+    const dots = [];
+    rows.forEach((mask, y) => {
+      for (let x = 0; x < 5; x++) if (mask & (16 >> x)) dots.push(y * W + x);
+    });
+    offsets[char] = dots;
+  }
+  const palette = [
+    '040516',
+    '10102e',
+    '221c51',
+    '302868',
+    '454293',
+    '6565b9',
+    '8994f3',
+    'bdc5ff',
+    'd6d7ff',
+    'ffffea',
+    '143855',
+    '196078',
+    '2b98af',
+    '35d3d5',
+    '69f2e1',
+    'bbffea',
+    '411759',
+    '642984',
+    '9a42bd',
+    'bd63dc',
+    'e299fd',
+    'ffceff',
+    '551e3a',
+    '912d4c',
+    'da4348',
+    'ff7151',
+    'ffb25a',
+    'ffe588',
+    'fff8ce',
+  ].map((hex) => {
+    const [r, g, b] = hex.match(/../g).map((x) => parseInt(x, 16));
+    return new Uint32Array(new Uint8Array([r, g, b, 255]).buffer)[0];
+  });
+  function hash(x, y) {
+    let a = (Math.imul(x, 4783491) ^ Math.imul(y, 658093)) >>> 0;
+    a = Math.imul(a ^ (a >>> 13), 1274126177);
+    return ((a ^ (a >>> 16)) >>> 0) / 4294967296;
+  }
+
+  function artwork(canvas) {
+    const g = canvas.getContext('2d', { alpha: false });
+    const image = g.createImageData(W, H),
+      words = new Uint32Array(image.data.buffer);
+    const paper = palette[0];
+    // Every bright pixel belongs to a glyph. Erasing a glyph cell makes the silhouettes solid.
+    function stamp(ch, x, y, tone, clear = false) {
+      x = round(x);
+      y = round(y);
+      if (x < 0 || y < 0 || x > W - 5 || y > H - 7) return;
+      const off = y * W + x;
+      if (clear) for (let j = 0; j < 7 * W; j += W) words.fill(paper, off + j, off + j + 5);
+      const dots = offsets[ch];
+      if (!dots) return;
+      for (let j = 0; j < dots.length; j++) words[off + dots[j]] = palette[tone];
+    }
+    function text(s, x, y, c, clear = true) {
+      for (let i = 0; i < s.length; i++) stamp(s[i], x + i * 6, y, c, clear);
+    }
+    function centered(s, x, y, c) {
+      text(s, x - s.length * 3, y, c);
+    }
+    function flash(x, y, c, arms = 1) {
+      stamp('*', x - 2, y - 3, c, true);
+      if (arms > 0)
+        for (const side of [-1, 1]) {
+          stamp('-', x - 2 + side * 6, y - 3, c - 1);
+          stamp('|', x - 2, y - 3 + side * 8, c - 1);
+        }
+    }
+    const stars = [],
+      veil = [],
+      waters = [];
+    const moonX = 306,
+      moonY = 85;
+    // Fixed relief: a harbor of broken columns between two mountains.
+    words.fill(paper);
+    for (let row = 0; row < H / 8; row++)
+      for (let col = 0; col < W / 6; col++) {
+        const x = col * 6,
+          y = row * 8,
+          r = hash(col + 6, row + 1),
+          q = hash(row + 177, col);
+        const flank = abs(x - W * 0.5) / (W * 0.5);
+        const skyline = 155 - 105 * flank ** 2 + 23 * sin(x / 31) + 9 * cos(x / 17) + 15 * r;
+        const ridge = 204 - 97 * flank ** 2 + 13 * cos(x / 37) + 18 * q;
+        if (y < skyline) {
+          const u = (x - moonX) / 167,
+            v = (y - moonY) / 124;
+          const a = hypot(u, v);
+          if (a < 1.55) stamp(r > 0.7 ? ':' : '.', x, y, a < 0.83 ? 17 : 16);
+          if (q > 0.913) stars.push({ x, y, offset: r * TAU, large: q > 0.988 });
+          else veil.push({ x, y, q, off: x * 0.026, phase: y * 0.031, dist: a });
+        } else if (y < ridge) {
+          const depth = (y - skyline) / 67;
+          stamp(
+            y < skyline + 9 ? '^' : r > 0.69 ? '/' : q > 0.58 ? '#' : ':',
+            x,
+            y,
+            depth > 0.66 ? 2 : depth > 0.28 ? 3 : 4,
+          );
+        } else if (y < 220) {
+          stamp(y < ridge + 10 ? 'A' : q > 0.7 ? '|' : r > 0.43 ? '%' : '+', x, y, q > 0.68 ? 2 : 1);
+        }
+        if (y > 146 && y < 235) veil.push({ x, y, q, off: x * 0.03, phase: y * 0.02, dist: 2 });
+        if (y >= 218) waters.push({ x, y, r, q, phase: x * 0.026 + y * 0.074, low: y * 0.19 - x * 0.04 });
+      }
+    const sky = words.slice();
+    function atmosphere(t, done) {
+      words.set(sky);
+      for (const s of veil) {
+        const { x, y, q, off, phase } = s;
+        const band = abs(
+          y -
+            (y < 146 ? 48 : 189) -
+            21 * sin(off * 0.46 + t * 0.19) -
+            9 * cos(off + t * 0.52) -
+            7 * sin(phase - t * 0.27),
+        );
+        if (band > 35) continue;
+        const a = (35 - band) / 35 + 0.22 * q + 0.18 * sin(off * 1.7 + phase + t * 0.38);
+        const k = clamp(floor(4 * a), 0, 5);
+        if (!k) continue;
+        const c = done ? 9 + k : s.dist < 1 ? 15 + k : y < 146 ? k : 9 + min(4, k);
+        stamp(' .:~=+'[k], x, y, c);
+      }
+      for (const s of stars) {
+        const a = sin(t * 1.74 + s.offset * 8);
+        stamp(s.large ? '+' : a > 0.68 ? '*' : '.', s.x, s.y, s.large ? 9 : a > 0.31 ? 8 : a > -0.3 ? 6 : 5);
+      }
+      for (let i = 0; i < 3; i++) {
+        const delay = (t + i * 2.82) % 8.3;
+        if (delay > 1.3) continue;
+        for (let k = 0; k < 10; k++)
+          stamp(
+            k ? '/' : '*',
+            108 + i * 236 - delay * 126 + 6 * k,
+            -13 + delay * 103 - 5 * k,
+            k === 0 ? 9 : max(1, 7 - k),
+          );
+      }
+      for (const s of waters) {
+        const n =
+          sin(s.phase + t * 0.8) + cos(s.low - t * 1.18) + 0.6 * sin(s.x * 0.043 + s.y * 0.23 + t * 0.52);
+        const k = clamp(floor(2 + n + 1.35 * s.r), 0, 5);
+        const gleam = abs(s.x - 304 + 55 * sin(s.y * 0.065 + t * 0.39)) < 47 + 12 * n;
+        if (k) stamp(' .:~-='[k], s.x, s.y, gleam ? 10 + min(k, 4) : k < 3 ? 2 : 3);
+        if (s.q > 0.989 && n > 1.35) stamp('+', s.x, s.y, 14);
+      }
+    }
+    function circle(x, y, rx, ry, slope, t, shade, count) {
+      const c = cos(slope),
+        s = sin(slope);
+      for (let i = 0; i < count; i++) {
+        const a = (TAU * i) / count + t;
+        const u = rx * cos(a),
+          v = ry * sin(a);
+        stamp(
+          i % 9 === 0 ? '+' : i % 4 === 0 ? 'o' : '.',
+          x + u * c - v * s - 2,
+          y + v * c + u * s - 3,
+          i % 9 === 0 ? shade + 2 : shade,
+        );
+      }
+    }
+    // Tapered articulated tentacles. Normals along a cubic spine place ridges and suckers.
+    const arms = [
+      [8, 119, 62, 157, 209, 173, 93, 206, 12],
+      [35, 98, 137, 192, 242, 105, 201, 51, 15],
+      [38, 86, 152, 133, 81, -7, 171, 14, 11],
+      [20, 105, 130, 146, 143, 37, 78, 40, 10],
+      [11, 112, 44, 192, 112, 180, 102, 116, 10],
+    ];
+    function tentacle(side, index, t, rage) {
+      const [ax, ay, bx, by, cx, cy, dx, dy, width] = arms[index];
+      const phase = t * (0.68 + index * 0.048) + side * 2.6 + index * 2.18;
+      const flex = sin(phase) * 15;
+      const qx = cx + cos(phase * 0.83) * 19,
+        qy = cy + flex;
+      const ex = dx + sin(phase * 0.9) * 16,
+        ey = dy + cos(phase) * 18;
+      let lastX = ax,
+        lastY = ay;
+      const count = index === 0 ? 42 : 54;
+      for (let j = 1; j <= count; j++) {
+        const u = j / count,
+          v = 1 - u;
+        const x = v * v * v * ax + 3 * v * v * u * bx + 3 * v * u * u * qx + u * u * u * ex;
+        const y = v * v * v * ay + 3 * v * v * u * by + 3 * v * u * u * qy + u * u * u * ey;
+        const vx = x - lastX,
+          vy = y - lastY,
+          len = hypot(vx, vy) || 1;
+        lastX = x;
+        lastY = y;
+        const nx = -vy / len,
+          ny = vx / len;
+        const r = width * (1 - u ** 1.35) + 1;
+        const twist = sin(phase + u * 8);
+        for (let off = -r; off < r; off += 5) {
+          const a = off / r;
+          const lit = clamp(round((1 - abs(a + 0.34 * twist)) * 4), 0, 4);
+          const glyph = lit === 4 ? '@' : lit === 3 ? '#' : lit === 2 ? '%' : lit === 1 ? 'x' : ':';
+          stamp(glyph, moonX + side * (x + nx * off) - 2, y + off * ny - 3, (rage ? 17 : 16) + lit, true);
+        }
+        if (j % 3 === 0 && r > 4)
+          stamp('o', moonX + side * (x + nx * r * 0.68) - 2, y + ny * r * 0.68 - 3, rage ? 27 : 7, true);
+        if (r < 4 && j % 2 === 1)
+          stamp(
+            j + 2 >= count ? '*' : vx * vy * side > 0 ? '\\' : '/',
+            moonX + side * x - 2,
+            y - 3,
+            20,
+            true,
+          );
+      }
+    }
+    function oracle(t, stage) {
+      const cx = moonX,
+        cy = moonY + sin(t * 0.76) * 3,
+        rage = stage === 3;
+      if (stage === 4) {
+        circle(cx, cy, 98, 70, -0.18, t * 0.12, 12, 82);
+        circle(cx, cy, 105, 45, 0.26, -t * 0.14, 5, 86);
+        for (let a = -49; a <= 49; a += 7)
+          for (let b = -51; b <= 51; b += 6) {
+            const r = hypot(a, b);
+            if (r < 49) stamp(r > 40 ? '@' : r > 37 ? 'O' : ' ', cx + b, cy + a, r > 45 ? 26 : 28, true);
+          }
+        for (const s of [-1, 1])
+          for (let i = 0; i < 6; i++) {
+            const x = cx + s * (11 + i * 4),
+              y = cy + 13 - i * 4;
+            stamp(s < 0 ? '\\' : '/', x, y, 14);
+            stamp('>', x, y + 6, 15);
+          }
+        flash(cx + 2, cy + 14, 28);
+        return;
+      }
+      circle(cx, cy, 85, 76, 0.08, t * 0.077, 18, 84);
+      circle(cx, cy, 97, 72, -0.22, -t * 0.057, 6, 78);
+      for (const i of [2, 3, 1, 0]) for (const s of [-1, 1]) tentacle(s, i, t, rage);
+      // The broken crown and the iris are separate, so the gaze follows the traveler.
+      const lift = sin(t * 0.67) * 2;
+      for (let j = -9; j <= 8; j++)
+        for (let k = -11; k <= 11; k++) {
+          const x = k * 6,
+            y = j * 7;
+          const a = abs(x) / 62,
+            b = (y + 8) / 61,
+            r = hash(k, j);
+          const shape = a * a + b * b;
+          const crown = y < -38 && y > -62 + 19 * abs(sin(x * 0.12)) && abs(k) < 8;
+          if (shape > 1 && !crown) continue;
+          const tone = clamp(floor(2.2 + r + sin(a * 12 + b * 4 + t * 0.43) - shape * 1.44), 0, 4);
+          const glyph = crown ? 'A' : shape > 0.79 ? '#' : r > 0.68 ? '@' : r > 0.45 ? '%' : '+';
+          stamp(glyph, cx + x - 2, cy + y - 3, 16 + tone, true);
+        }
+      for (const s of [-1, 1]) {
+        tentacle(s, 4, t, rage);
+        for (let k = 0; k < 6; k++) {
+          stamp(s < 0 ? '\\' : '/', cx + s * (25 + 5 * k) - 2, cy - 36 - k * 4, 19, true);
+          stamp('o', cx + s * (45 - 5 * k) - 2, cy + 26 + k * 4, 20, true);
+        }
+        for (let k = 0; k < 3; k++) stamp('V', cx + s * (13 + k * 6) - 2, cy + 39 + k * 4, 7, true);
+      }
+      const open = 1 - 0.9 * max(0, cos(t * 1.31 + 2)) ** 96;
+      const target = (actor.x - cx) * 0.03;
+      for (let i = -8; i <= 8; i++) {
+        const x = i * 6,
+          aperture = 27 * (1 - (x / 52) ** 2) * open;
+        for (let j = -4; j <= 4; j++) {
+          const y = j * 7;
+          if (abs(y) > aperture + 4) continue;
+          const r = hypot(x - target, y - lift);
+          let ch = r < 9 ? '#' : r < 17 ? '@' : r < 24 ? '%' : 'x';
+          let c = r < 9 ? 22 : r < 17 ? 26 : r < 24 ? 27 : 21;
+          if (rage && r >= 9) c = r < 17 ? 14 : r < 24 ? 15 : 20;
+          if (abs(y) > aperture - 2) {
+            c = rage ? 14 : 25;
+            ch = y < 0 ? '_' : '~';
+          } else if (abs(x - target) < 6 && abs(y) < 18) {
+            c = 1;
+            ch = '|';
+          }
+          stamp(ch, cx + x - 2, cy + y - 3, c, true);
+        }
+      }
+      if (open > 0.65) stamp('+', cx + target + 5, cy - 11, 9, true);
+    }
+    let actor = { x: 65, y: 315 };
+    function demon(t, awake) {
+      const x = 563,
+        y = 164 + round(sin(t * 1.25) * 3);
+      for (const side of [-1, 1]) {
+        for (let i = 0; i < 12; i++) {
+          const base = y + 5 - 36 * sin(i * 0.2) - i * 1.7 + sin(t * 1.37) * i * 0.72;
+          const height = 42 - 14 * abs(sin(i * 0.64)) + cos(i * 0.27) * 6;
+          for (let j = 0; j <= height; j += 7) {
+            const ridge = j === 0 || i % 4 === 0;
+            stamp(
+              ridge ? (side === 1 ? '/' : '\\') : j < 14 ? '#' : '%',
+              x + side * (14 + i * 5),
+              base + j,
+              ridge ? 24 : j < 18 ? 23 : 22,
+              true,
+            );
+          }
+        }
+        for (let j = 0; j < 6; j++) {
+          const u = x + side * (12 + sin(j * 0.48) * 16);
+          stamp(j < 3 ? '#' : side === 1 ? '\\' : '/', u, y - 12 - 6 * j, j > 3 ? 27 : 24, true);
+        }
+        for (let j = 0; j < 5; j++) {
+          stamp('#', x + side * (15 + 3 * j), y + 12 + j * 5, 23, true);
+          stamp('X', x + side * (19 + 3 * j), y + 11 + j * 5, 25, true);
+        }
+        for (let j = 0; j < 12; j++) {
+          const phase = (t * 11 + j * 3.1) % 42;
+          stamp(
+            j % 2 ? '*' : '.',
+            x + side * (34 + sin(phase * 0.16 + j) * 16),
+            y + 46 - phase,
+            phase < 21 ? 26 : 24,
+          );
+        }
+      }
+      const head = [
+        ' /^^^\\ ',
+        '<#@#@#>',
+        'x#X#X#x',
+        ' \\V@V/ ',
+        '  >v<  ',
+        '/##O##\\',
+        ' |@X@| ',
+        '  [%]  ',
+        ' /###\\ ',
+        '/X|#|X\\',
+      ];
+      head.forEach((row, i) => centered(row, x + 3, y - 17 + i * 7, i < 5 ? 24 : i === 5 ? 26 : 23));
+      stamp(awake ? '*' : '>', x - 7, y - 3, 28, true);
+      stamp(awake ? '*' : '<', x + 7, y - 3, 28, true);
+      flash(x + 2, y + 22, awake ? 28 : 26, 0);
+    }
+    function bridge(a, b, secret) {
+      const [x, y] = map[a],
+        [i, j] = map[b];
+      const count = max(5, round(hypot(x - i, y - j) / 6));
+      for (let step = 0; step <= count; step++) {
+        const q = step / count,
+          xx = x + (i - x) * q,
+          yy = y + (j - y) * q + 6 * sin(PI * q);
+        const u = abs(i - x) > abs(j - y);
+        const plank = u ? '|' : '=';
+        stamp(plank, xx - 2, yy, secret ? 13 : 5, true);
+        stamp(plank, xx + (u ? -2 : 3), yy + (u ? 5 : 0), secret ? 11 : 3, true);
+        stamp(u ? '_' : '|', xx - (u ? 1 : 3), yy - 4, secret ? 15 : 7);
+        if (step % 4 === 1) {
+          stamp('i', xx - 2, yy - 6, secret ? 14 : 26);
+          stamp('|', xx - 2, yy + 9, secret ? 10 : 2);
+        }
+      }
+    }
+    function island(x, y, i, lit) {
+      const w = i === 4 ? 8 : i === 7 ? 7 : 5;
+      // Cross-sections of crumbling columns, with long strands of starlit moss.
+      for (let k = -w; k <= w; k++) {
+        const h = hash(k, i + 9);
+        const n = round(2 + h * 3 + 1.8 * (1 - abs(k) / w));
+        for (let j = 0; j < n; j++) {
+          const level = clamp(floor(4.8 - j * 0.7) + floor(2 * h) - 1, 1, 5);
+          const glyph = h > 0.54 ? (j % 2 ? '#' : '%') : j < 2 ? 'x' : '|';
+          stamp(glyph, x - 2 + k * 6, y + j * 7 + 5, level, true);
+        }
+        if (h > 0.78) {
+          for (let j = 0; j < 5; j++)
+            stamp(j % 3 ? '|' : 'o', x - 2 + k * 6, y + 9 + j * 6, 12 - floor(j * 0.5));
+        }
+        for (let j = -1; j <= 1; j++) {
+          const edge = (k * k) / (w * w) + (j * j) / 1.8;
+          if (edge > 1.1) continue;
+          const ramp = lit ? 12 : 5;
+          stamp(
+            j === 1 ? '=' : j === -1 ? '_' : edge > 0.7 ? '#' : h > 0.5 ? '~' : '-',
+            x + k * 6 - 2,
+            y + j * 6 - 2,
+            j ? ramp + 1 : ramp,
+            true,
+          );
+        }
+      }
+      for (const s of [-1, 1]) {
+        stamp('i', x + s * w * 6 - 2, y - 9, lit ? 15 : 7, true);
+        stamp('o', x + s * w * 6 - 2, y - 13, lit ? 27 : 13, true);
+      }
+    }
+    function pine(x, y, h) {
+      for (let i = 0; i < h; i++) {
+        const n = min(5, floor(i * 0.59) + 1 - (i % 3 === 0 ? 1 : 0));
+        centered(
+          '/' + 'X'.repeat(n) + '^' + 'X'.repeat(n) + '\\',
+          x,
+          y + (i - h) * 6,
+          i < 3 ? 12 : i % 3 ? 10 : 11,
+        );
+      }
+      centered('|||', x, y, 11);
+    }
+    function candle(x, y, t, c) {
+      stamp('i', x - 2, y, 26, true);
+      stamp('o', x - 2, y - 6, c);
+      stamp(sin(t * 6 + x) > 0 ? '*' : '+', x - 2, y - 10, c + 1);
+    }
+    function grounds(t, sim) {
+      for (const [a, b] of edges) if (b !== 5 || sim.stage >= 3) bridge(a, b, b === 5);
+      for (const i of [5, 1, 7, 4, 2, 6, 0, 3, 8]) {
+        const [x, y] = map[i];
+        const light =
+          sim.stage >= 3 ||
+          (i === 4 && sim.stage > 0) ||
+          (fragments.includes(i) && !!(sim.stars & (1 << fragments.indexOf(i))));
+        island(x, y, i, light);
+      }
+      pine(58, 213, 9);
+      pine(27, 229, 7);
+      pine(82, 220, 6);
+      pine(13, 326, 10);
+      pine(648, 330, 7);
+      for (let j = 0; j < 7; j++) {
+        const x = 197 - 5 * j;
+        stamp('/', x, 205 + 5 * j, 7, true);
+        stamp('\\', 207 + 5 * j, 205 + 5 * j, 7, true);
+      }
+      centered('~======+======~', 204, 237, 12);
+      for (const x of [176, 224]) {
+        for (let j = 0; j < 4; j++) stamp('|', x, 244 + 7 * j, 7, true);
+        candle(x + 3, 245, t, 26);
+      }
+      for (let j = 0; j < 6; j++) {
+        const y = 285 + j * 7;
+        text('[%]', 552, y, 4);
+        text('[#]', 610, y, 4);
+      }
+      centered('^====+====^', 589, 283, 7);
+      centered('/O\\', 589, 291, 26);
+      centered('(_)', 589, 298, 27);
+      for (let j = 0; j < 9; j++) {
+        const y = 155 + j * 8;
+        for (const s of [-1, 1]) {
+          const x = 561 + s * 42;
+          centered(j % 3 === 0 ? '[=]' : '|#|', x, y, sim.stage < 2 ? 23 : 5);
+          if (j === 0) centered('A', x, y - 8, sim.stage < 2 ? 26 : 13);
+        }
+      }
+      if (sim.stage < 2) demon(t, sim.stage === 1);
+      else {
+        centered('   .-*-.   ', 564, 173, 12);
+        centered('  /     \\  ', 564, 180, 7);
+        centered(' /   +   \\ ', 564, 187, 13);
+        for (const s of [-1, 1]) candle(564 + 23 * s, 224, t, 13);
+      }
+      // The lamp, west pier, mirror well and fragments.
+      for (let k = 0; k < 3; k++) text('========', 32, 324 + k * 5, 5);
+      centered(' |\\ ', 44, 282, 8);
+      centered(' | \\', 44, 289, 8);
+      centered(' |__\\', 44, 296, 8);
+      centered('\\____/', 44, 303, 26);
+      for (let j = 0; j < 4; j++) centered(j % 2 ? '(~~~)' : '{===}', 291, 331 + j * 4, j % 2 ? 13 : 6);
+      for (const s of [-1, 1]) {
+        const x = 324 + s * 35;
+        centered('/^\\', x, 200, 7);
+        centered('[+]', x, 207, sim.stage ? 26 : 5);
+        centered('|%|', x, 214, 6);
+        centered('|%|', x, 221, 6);
+        centered('|%|', x, 228, 6);
+        candle(x, 199, t, sim.stage ? 26 : 6);
+      }
+      const lamp = sim.stage ? 27 : 5;
+      centered(' /^\\ ', 324, 207, lamp);
+      centered('[ O ]', 324, 215, lamp);
+      centered(' \\=/ ', 324, 223, lamp);
+      centered('  |  ', 324, 231, lamp);
+      if (sim.stage) flash(324, 218, 28, 0);
+      if (sim.stage === 0)
+        fragments.forEach((index, j) => {
+          const [x, y] = map[index];
+          if (!(sim.stars & (1 << j))) {
+            const a = sin(t * 2.1 + j);
+            circle(x, y - 16, 22, 15, 0.04, t * 0.32, 12, 11);
+            flash(x, y - 16 + round(a * 3), 28);
+          }
+        });
+      if (sim.stage >= 3) {
+        centered('[  +  ]', 355, 168, 14);
+        for (let j = 0; j < 6; j++) {
+          const a = j * 1.7 + t * 1.41;
+          stamp('+', 354 + cos(a) * 22, 168 + sin(a) * 11, 14);
+        }
+      }
+    }
+    function quill(x, y, t, dir, moving) {
+      const bob = moving ? abs(sin(t * 13)) * 4 : sin(t * 2.7);
+      centered('(___)', x, y + 1, 10);
+      centered('^v^', x, y - 27 - bob, 14);
+      centered(dir === 1 ? '(@>' : '<@)', x, y - 20 - bob, 15);
+      stamp(dir === 1 ? '>' : '<', x + dir * 10 - 3, y - 20 - bob, 27);
+      centered(dir === 1 ? '~~=v' : 'v=~~', x - 5 * dir, y - 13 - bob, 25);
+      centered(moving && sin(t * 13) > 0 ? '/i' : 'i\\', x, y - 6 - bob, 14);
+      stamp('~', x - 21 * dir - 3, y - 14 - bob + sin(t * 7) * 3, 25);
+      stamp('v', x - 12 * dir - 3, y - 7 - bob, 13);
+      if (!moving) {
+        centered('V', x, y - 41 + sin(t * 2) * 2, 15);
+        centered('---', x, y - 47 + sin(t * 2) * 2, 13);
+      }
+    }
+    // Three glyphs magnified from the same bitmap alphabet as the valley.
+    function runes(t, sim) {
+      for (let j = 64; j <= 190; j++) words.fill(paper, j * W + 112, j * W + 560);
+      for (const y of [62, 184]) {
+        for (let x = 114; x <= 554; x += 6) stamp(x % 18 ? '=' : '+', x, y, x % 18 ? 5 : 7);
+        for (const x of [114, 261, 410, 553]) flash(x, y + 3, 27, 0);
+      }
+      for (const x of [112, 555])
+        for (let y = 69; y <= 181; y += 8) stamp(y % 3 ? '|' : 'o', x, y, y % 3 ? 6 : 20);
+      for (let i = 0; i < 3; i++) {
+        const x = 188 + 148 * i,
+          y = 127,
+          ch = symbols[sim.dials[i]];
+        const lit = sim.flash === i;
+        const c = lit ? 26 : sim.dials[i] === solution[i] ? 12 : 18;
+        circle(x, y, 52, 47, 0, t * 0.24, c, 39);
+        circle(x, y, 58, 53, 0, -t * 0.39, c - 1, 46);
+        glyphs[ch].forEach((bits, k) => {
+          for (let j = 0; j < 5; j++)
+            if (bits & (16 >> j)) stamp(k % 2 ? '#' : '@', x - 17 + 7 * j, y - 27 + 8 * k, c + 2);
+        });
+        if (i < 2) centered('>>>', x + 74, y - 4, 7);
+      }
+    }
+    return (sim, t) => {
+      actor = sim;
+      atmosphere(t, sim.stage === 4);
+      oracle(t, sim.stage);
+      grounds(t, sim);
+      if (sim.puzzle) runes(t, sim);
+      quill(sim.x, sim.y, t, sim.dir, sim.walking);
+      if (sim.effect && t - sim.effect.at < 0.7) {
+        const q = (t - sim.effect.at) / 0.7;
+        circle(sim.effect.x, sim.effect.y, 14 + 40 * q, 10 + 29 * q, 0, t, 13, 19);
+      }
+      g.putImageData(image, 0, 0);
+    };
+  }
+
+  function el(tag, cls, ...children) {
+    const node = document.createElement(tag);
+    node.className = cls;
+    node.append(...children);
+    return node;
+  }
+  function button(key, name, fn, cls = '') {
+    const node = el('button', 'nv-button ' + cls, name);
+    node.type = 'button';
+    node.dataset.valley = key;
+    node.dataset.cursor = 'hand';
+    node.onclick = fn;
+    return node;
+  }
+  function shortest(from, to, stage) {
+    const queue = [[from]],
+      visited = new Set([from]);
+    while (queue.length) {
+      const path = queue.shift(),
+        node = path.at(-1);
+      if (node === to) return path.slice(1);
+      for (const next of neighbors[node]) {
+        if (next < 0 || visited.has(next) || (next === 5 && stage < 3)) continue;
+        visited.add(next);
+        queue.push([...path, next]);
+      }
+    }
+    return [];
+  }
+  // Pressing any rune advances it and its clockwise neighbor one step in Z/3.
+  function hintFor(dials) {
+    for (let a = 0; a < 3; a++)
+      for (let b = 0; b < 3; b++)
+        for (let c = 0; c < 3; c++) {
+          const turns = [a, b, c];
+          if (dials.every((v, i) => (v + turns[i] + turns[(i + 2) % 3]) % 3 === solution[i]))
+            return turns.findIndex((n) => n > 0);
+        }
+    return -1;
+  }
+
+  window.IslandTrips.register('valley', ({ d, t, motion, read, write, go, award, has }) => {
+    const saved = read({}) || {},
+      ids = [1, 2, 3, 4].map((i) => 'valley-' + i);
+    let stage = 0;
+    ids.forEach((id, i) => {
+      if (has(id)) stage = i + 1;
+    });
+    const start =
+      Number.isInteger(saved.place) && map[saved.place] && !(saved.place === 5 && stage < 3)
+        ? saved.place
+        : 0;
+    const sim = {
+      x: map[start][0],
+      y: map[start][1],
+      place: start,
+      stage,
+      dir: 1,
+      stars: stage
+        ? 7
+        : Number.isInteger(saved.stars) && saved.stars >= 0 && saved.stars <= 7
+          ? saved.stars
+          : 0,
+      dials:
+        Array.isArray(saved.dials) &&
+        saved.dials.length === 3 &&
+        saved.dials.every((v) => [0, 1, 2].includes(v))
+          ? [...saved.dials]
+          : [2, 0, 0],
+      puzzle: stage === 2 && start === 4 && saved.puzzle === true,
+      walking: false,
+      flash: -1,
+      effect: null,
+    };
+    const controller = new AbortController();
+    const on = (node, type, fn, capture = false) =>
+      node.addEventListener(type, fn, { capture, signal: controller.signal });
+    const chime = (note) => window.site?.chime?.(note);
+    let alive = true,
+      playing = true,
+      battle = false,
+      clock = 0,
+      last = 0,
+      frame = 0,
+      route = [];
+    const root = el('div', 'nv-valley');
+    const canvas = el('canvas', 'nv-field');
+    canvas.width = W;
+    canvas.height = H;
+    canvas.tabIndex = 0;
+    canvas.setAttribute(
+      'aria-label',
+      t('夜谷九处石台。按方向键移动，E 互动。', 'Nine stone islands. Arrow keys move. E interacts.'),
+    );
+    canvas.dataset.cursor = 'walk';
+    const paint = artwork(canvas);
+    const spots = el('div', 'nv-spots');
+    const board = el('div', 'nv-board', canvas, spots);
+    const placeLabel = el('span', 'nv-place');
+    const phaseLabel = el('span', 'nv-phase');
+    const status = el('span', 'nv-status');
+    const keys = el('span', 'nv-keys');
+    const line = el('div', 'nv-log', phaseLabel, placeLabel, keys, status);
+    const story = el('p', 'nv-story');
+    story.setAttribute('role', 'status');
+    const directions = el('div', 'nv-directions');
+    const arrowNames = [
+      ['北', 'North'],
+      ['东', 'East'],
+      ['南', 'South'],
+      ['西', 'West'],
+    ];
+    const arrows = arrowNames.map((label, i) => {
+      const node = button('step-' + i, ['▲', '▶', '▼', '◀'][i], () => step(i), 'nv-step');
+      node.dataset.cursor = 'walk';
+      node.setAttribute('aria-label', t(...label));
+      directions.append(node);
+      return node;
+    });
+    const action = button('action', '', interact, 'nv-gold');
+    const follow = button('seek', t('寻路', 'Find path'), seek);
+    follow.dataset.cursor = 'travel';
+    const actions = el('div', 'nv-actions', directions, el('div', 'nv-move', follow, action));
+    const message = el('div', 'nv-message', story, actions);
+    const glyphNames = [t('月', 'Moon'), t('潮', 'Tide'), t('羽', 'Wing')];
+    const spells = el('div', 'nv-spells');
+    const spellButtons = symbols.map((_, i) => {
+      const tile = button('rune-' + i, '', () => turn(i), 'nv-spell');
+      tile.dataset.rune = i;
+      spells.append(tile);
+      return tile;
+    });
+    const hint = button('hint', t('听回音', 'Hint'), () => showHint());
+    const leave = button('leave', t('离开祭坛', 'Leave altar'), () => setPuzzle(false));
+    const puzzle = el('div', 'nv-puzzle', spells, el('div', 'nv-runes-actions', hint, leave));
+    const footer = el('div', 'nv-footer', message, puzzle);
+    root.append(board, line, footer);
+    d.body.replaceChildren(root);
+
+    const name = (i) => t(map[i][2], map[i][3]);
+    const markers = map.map(([x, y], i) => {
+      const node = button('spot-' + i, '', () => travel(i), 'nv-spot');
+      node.dataset.spot = i;
+      node.style.left = (x / W) * 100 + '%';
+      node.style.top = ((y - 9) / H) * 100 + '%';
+      node.dataset.cursor = 'travel';
+      spots.append(node);
+      return node;
+    });
+    const phases = [
+      t('雾中灯', 'Mist Lantern'),
+      t('灰烬门', 'Ash Gate'),
+      t('听潮咒', 'Tidesong'),
+      t('万触古神', 'The Hushed Deep'),
+      t('回声之羽', 'Echo Feather'),
+    ];
+    function save() {
+      write({ place: sim.place, stars: sim.stars, dials: [...sim.dials], puzzle: sim.puzzle });
+    }
+    function targets() {
+      if (sim.stage === 0 && sim.stars !== 7) return fragments.filter((_, j) => !(sim.stars & (1 << j)));
+      return [[4], [7], [4], [5], [5]][sim.stage];
+    }
+    function currentStory() {
+      if (sim.puzzle)
+        return t(
+          '石刻写着「月、潮、羽」。回声要倒着念。点一枚符，它和右邻一同轮转，最后一枚会带动第一枚。',
+          'The carving reads Moon, Tide, Wing. Echo it backwards. A rune turns with its right neighbor. The last turns the first.',
+        );
+      if (!sim.stage && sim.stars === 7)
+        return t(
+          '三枚星屑在掌心发烫。去桥心的回音祭坛，点亮雾中灯。',
+          'The three sparks are warm. Light the lamp at the Echo Altar in the middle.',
+        );
+      return [
+        t(
+          '雾门在身后合拢，鲸的回声断了。点三处金星拾取星屑，给雾中灯添火。',
+          'The fog gate closes behind Quetzal. The whale’s echo is gone. Visit the three gold stars to feed the lamp.',
+        ),
+        t(
+          '雾散了，守渊魔弥烬拦在东边的灰烬门。它怕冷。让寒霜先行。',
+          'The mist lifts. The Emberwarden guards the eastern gate. Lead with frost.',
+        ),
+        t(
+          '弥烬消散了。灰里浮出一行字：「欲闻鲸歌，倒读其声。」回祭坛试试。',
+          'The Emberwarden vanishes. In the ash you read “Reverse the notes to hear the whale.” Return to the altar.',
+        ),
+        t(
+          '古神缄海把鲸歌锁在梦里。踏上北边的沉星台唤醒它，留心它变换的弱点。',
+          'The Hushed Deep trapped the song in a dream. Wake it at the northern platform. Its weakness shifts.',
+        ),
+        t(
+          '「回家吧。」是鲸的声音！回声在信使掌心凝成一根羽毛，指向日蚀台。',
+          '“Come home.” The whale’s voice! Its echo forms a feather in Quetzal’s palm and points to the Eclipse Dais.',
+        ),
+      ][sim.stage];
+    }
+    const whispers = [
+      [
+        '船缆微微发颤。鲸仍在对岸，替信使守着归路。',
+        'The mooring rope trembles. A whale keeps watch over the voyage home.',
+      ],
+      [
+        '倒生的松针都朝着同一个方向。风从灰烬门吹来。',
+        'Every pine needle points away from the Ash Gate. The wind begins there.',
+      ],
+      [
+        '亭柱上刻着一圈小字：「灰怕霜，潮听月，羽认风。」',
+        'The pillar reads “Ash fears frost. Tides hear the moon. Feathers know the wind.”',
+      ],
+      ['泉里映着一轮月，抬头却只见一只眼。', 'A moon shines in the well. Look up and you see only an eye.'],
+      ['石灯的灯芯还冷，三枚星屑才够引火。', 'The wick is cold. It takes three sparks to kindle this lamp.'],
+      [
+        '归鸟都在这里歇过脚，石头上满是细小的爪印。',
+        'Tiny footprints mark this stone. Every bird on its way home has rested here.',
+      ],
+      [
+        '石阶下压着半张谱。末尾的音符连回了第一个。',
+        'A torn score lies beneath the steps. The final note leads back to the first.',
+      ],
+      [
+        '焦黑的门楣上还有余温。只有灯能照出门后的影子。',
+        'The gate still smolders. Only the lamp can reveal what waits beyond.',
+      ],
+      [
+        '谁摘掉了钟舌？海雾里，钟声却从远处倒着传来。',
+        'The bell has lost its clapper. Yet a chime rolls backwards through the mist.',
+      ],
+    ];
+    function refresh(text = '') {
+      const goals = targets();
+      const here = goals.includes(sim.place);
+      root.dataset.phase = sim.stage;
+      root.dataset.walking = String(sim.walking);
+      root.dataset.place = sim.place;
+      phaseLabel.textContent = phases[sim.stage];
+      placeLabel.textContent = name(sim.place);
+      keys.textContent = sim.puzzle
+        ? t('1 2 3 转动 · H 提示 · Esc 离开', '1 2 3 turn · H hint · Esc leave')
+        : t('方向键移动 · E 互动 · H 寻路', 'Arrows move · E interact · H find path');
+      status.textContent = sim.puzzle
+        ? 'O  ~  V'
+        : !sim.stage
+          ? '*  ' + (3 - fragments.filter((_, j) => !(sim.stars & (1 << j))).length) + '/3'
+          : sim.stage + ' / 4';
+      markers.forEach((node, i) => {
+        const target = goals.includes(i),
+          current = i === sim.place;
+        node.hidden = i === 5 && sim.stage < 3;
+        node.setAttribute('aria-current', current ? 'location' : 'false');
+        node.classList.toggle('nv-goal', target);
+        node.classList.toggle('nv-spark', target && fragments.includes(i));
+        const title = name(i) + (target ? t(' · 目标', ' · Goal') : '');
+        node.title = title;
+        node.setAttribute('aria-label', title);
+      });
+      arrows.forEach((node, i) => {
+        const pos = neighbors[sim.place][i];
+        const blocked = pos < 0 || (pos === 5 && sim.stage < 3);
+        node.setAttribute('aria-disabled', String(blocked));
+        node.title = t(...arrowNames[i]) + (blocked ? '' : ' · ' + name(pos));
+        node.setAttribute('aria-label', node.title);
+      });
+      const word = [
+        t('点灯', 'Light lamp'),
+        t('挑战弥烬', 'Challenge'),
+        t('解咒', 'Solve runes'),
+        t('唤醒古神', 'Awaken'),
+        t('去日蚀台', 'Eclipse Dais'),
+      ][sim.stage];
+      action.textContent = here || sim.stage === 4 ? word : t('调查', 'Inspect');
+      action.setAttribute('aria-label', action.textContent + ' [E]');
+      action.title = action.ariaLabel;
+      follow.hidden = here || sim.stage === 4;
+      actions.hidden = sim.puzzle;
+      puzzle.hidden = !sim.puzzle;
+      spots.hidden = sim.puzzle;
+      spellButtons.forEach((btn, i) => {
+        const n = sim.dials[i];
+        btn.textContent = i + 1 + ' · ' + symbols[n] + ' ' + glyphNames[n];
+        btn.classList.toggle('nv-lit', n === solution[i]);
+      });
+      story.textContent = text || currentStory();
+      request();
+    }
+    function earn(n) {
+      if (sim.stage >= n) return;
+      sim.stage = n;
+      if (!has(ids[n - 1])) award(ids[n - 1]);
+      chime('win');
+      sim.effect = { x: sim.x, y: sim.y - 10, at: clock };
+      save();
+      refresh();
+    }
+    function available() {
+      return alive && playing && !battle && !document.hidden;
+    }
+    function focusMap() {
+      canvas.focus({ preventScroll: true });
+    }
+    function arrive(index) {
+      sim.place = index;
+      sim.x = map[index][0];
+      sim.y = map[index][1];
+      const j = fragments.indexOf(index);
+      let text = '';
+      if (sim.stage === 0 && j >= 0 && !(sim.stars & (1 << j))) {
+        sim.stars |= 1 << j;
+        sim.effect = { x: sim.x, y: sim.y - 12, at: clock };
+        chime([523, 659, 784][j]);
+        if (sim.stars !== 7)
+          text = t(
+            '拾起一枚星屑。还有光，藏在别处的雾里。',
+            'A spark gathered. More lights glimmer across the mist.',
+          );
+      }
+      if (!route.length) {
+        sim.walking = false;
+        save();
+        refresh(text);
+      }
+    }
+    function travel(index) {
+      if (!available() || sim.puzzle || index < 0) return;
+      if (index === 5 && sim.stage < 3) {
+        refresh(
+          t(
+            '北桥沉在雾里，祭坛能唤它回来。',
+            'The north bridge sleeps beneath the mist. Wake it at the altar.',
+          ),
+        );
+        return;
+      }
+      if (sim.walking) return;
+      if (index === sim.place) {
+        interact();
+        return;
+      }
+      const path = shortest(sim.place, index, sim.stage);
+      if (!path.length) return;
+      route = path;
+      focusMap();
+      sim.walking = true;
+      root.dataset.walking = 'true';
+      if (!motion()) {
+        while (route.length) arrive(route.shift());
+      }
+      request();
+    }
+    function seek() {
+      const goal = targets().sort(
+        (a, b) => shortest(sim.place, a, sim.stage).length - shortest(sim.place, b, sim.stage).length,
+      )[0];
+      if (goal !== undefined) travel(goal);
+    }
+    function step(i) {
+      if (!available() || sim.puzzle || sim.walking) return;
+      const index = neighbors[sim.place][i];
+      if (index >= 0) travel(index);
+    }
+    function interact() {
+      if (!available() || sim.walking || sim.puzzle) return;
+      if (sim.stage === 4) {
+        go('eclipse');
+        return;
+      }
+      if (!targets().includes(sim.place)) {
+        if (sim.place === 4 && sim.stage >= 1)
+          refresh(
+            t('灯焰安稳，火里映着一条通往灰烬门的路。', 'A path to the Ash Gate shimmers in the flame.'),
+          );
+        else if (sim.place === 7 && sim.stage >= 2)
+          refresh(t('余烬里那道咒文，要回祭坛才能解开。', 'The spell in the embers belongs at the altar.'));
+        else refresh(t(...whispers[sim.place]));
+        return;
+      }
+      switch (sim.stage) {
+        case 0:
+          if (sim.stars === 7) earn(1);
+          break;
+        case 1:
+          fight('demon', 2);
+          break;
+        case 2:
+          setPuzzle(true);
+          break;
+        case 3:
+          fight('oracle', 4);
+          break;
+      }
+    }
+    function fight(enemy, next) {
+      if (!window.StarMagic?.fight) {
+        refresh(t('法阵还未亮起。请稍后再试。', 'The circle is still dark. Try again in a moment.'));
+        return;
+      }
+      battle = true;
+      cancelAnimationFrame(frame);
+      frame = 0;
+      last = 0;
+      const finish = (won) => {
+        if (!alive || !battle) return;
+        battle = false;
+        if (won) earn(next);
+        else
+          refresh(
+            t(
+              '雾中灯护着信使回到了原处。准备好再战吧。',
+              'The lamp brought Quetzal back. Try again whenever you’re ready.',
+            ),
+          );
+        action.focus({ preventScroll: true });
+        request();
+      };
+      window.StarMagic.fight({ enemy, win: () => finish(true), flee: () => finish(false) });
+    }
+    function setPuzzle(open) {
+      if (!available() || sim.stage !== 2 || sim.place !== 4) return;
+      sim.puzzle = open;
+      sim.flash = -1;
+      save();
+      refresh();
+      (open ? spellButtons[0] : action).focus({ preventScroll: true });
+    }
+    function turn(i) {
+      if (!available() || !sim.puzzle) return;
+      for (const j of [i, (i + 1) % 3]) sim.dials[j] = (sim.dials[j] + 1) % 3;
+      sim.flash = -1;
+      chime([392, 493.88, 587.33][sim.dials[i]]);
+      if (sim.dials.every((v, j) => v === solution[j])) {
+        sim.puzzle = false;
+        earn(3);
+        focusMap();
+      } else {
+        save();
+        refresh();
+      }
+    }
+    function showHint() {
+      if (!available() || !sim.puzzle) return;
+      sim.flash = hintFor(sim.dials);
+      const n = sim.flash + 1;
+      refresh(
+        t(
+          '回声是 羽、潮、月。下一步转第 ' + n + ' 枚，再听一次。',
+          'The echo is Wing, Tide, Moon. Turn rune ' + n + ' next. Listen again if needed.',
+        ),
+      );
+    }
+    function tick(now) {
+      frame = 0;
+      if (!available()) return;
+      const dt = last ? clamp((now - last) * 0.001, 0, 0.07) : 1 / 60;
+      last = now;
+      const animated = motion();
+      if (animated) clock += dt;
+      if (route.length) {
+        const next = route[0],
+          [x, y] = map[next];
+        const dx = x - sim.x,
+          dy = y - sim.y,
+          dist = hypot(dx, dy);
+        const step = dt * 266;
+        if (abs(dx) > 1) sim.dir = Math.sign(dx);
+        if (!animated || dist <= step) {
+          route.shift();
+          arrive(next);
+        } else {
+          sim.x += (dx * step) / dist;
+          sim.y += (dy * step) / dist;
+        }
+      }
+      paint(sim, clock);
+      if (animated || route.length) request();
+      else last = 0;
+    }
+    function request() {
+      if (!frame && available()) frame = requestAnimationFrame(tick);
+    }
+    on(canvas, 'click', (e) => {
+      const r = canvas.getBoundingClientRect();
+      const x = ((e.clientX - r.left) / r.width) * W,
+        y = ((e.clientY - r.top) / r.height) * H;
+      if (sim.puzzle) {
+        if (y >= 60 && y <= 190 && x >= 114 && x <= 558) turn(clamp(floor((x - 114) / 148), 0, 2));
+        return;
+      }
+      if (y < 148 && abs(x - moonX) < 90) {
+        refresh(
+          sim.stage === 3
+            ? t('缄海睁开了眼。去北边的沉星台。', 'The Hushed Deep is awake. Reach the northern platform.')
+            : currentStory(),
+        );
+        return;
+      }
+      const distance = ([u, v]) => hypot(x - u, y - v + 8);
+      const closest = map.reduce((best, point, i) => (distance(point) < distance(map[best]) ? i : best), 0);
+      if (distance(map[closest]) < 55) travel(closest);
+    });
+    on(
+      d.el,
+      'keydown',
+      (e) => {
+        if (!available() || e.altKey || e.metaKey || e.ctrlKey || e.isComposing || e.defaultPrevented) return;
+        const key = e.key.toLowerCase();
+        const direct = { arrowup: 0, w: 0, arrowright: 1, d: 1, arrowdown: 2, s: 2, arrowleft: 3, a: 3 }[key];
+        const handled = (fn) => {
+          e.preventDefault();
+          e.stopPropagation();
+          if (!e.repeat) fn();
+        };
+        if (sim.puzzle) {
+          if (['1', '2', '3'].includes(key)) handled(() => turn(+key - 1));
+          else if (key === 'h' || key === '?') handled(showHint);
+          else if (key === 'escape') handled(() => setPuzzle(false));
+          else if (direct !== undefined)
+            handled(() => {
+              const index = max(0, spellButtons.indexOf(document.activeElement));
+              spellButtons[(index + ([0, 3].includes(direct) ? 2 : 1)) % 3].focus();
+            });
+          return;
+        }
+        if (direct !== undefined) handled(() => step(direct));
+        else if (key === 'e' || (e.target === canvas && (key === ' ' || key === 'enter'))) handled(interact);
+        else if (key === 'h' || key === '?') handled(seek);
+      },
+      true,
+    );
+    on(document, 'visibilitychange', () => {
+      last = 0;
+      if (!document.hidden) request();
+    });
+    on(matchMedia('(prefers-reduced-motion:reduce)'), 'change', request);
+    d.pause = (paused) => {
+      playing = !paused;
+      last = 0;
+      if (paused) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+      } else request();
+    };
+    d.resume = () => d.pause(false);
+    d.destroy = () => {
+      if (!alive) return;
+      alive = false;
+      cancelAnimationFrame(frame);
+      controller.abort();
+      save();
+    };
+    if (sim.puzzle && sim.dials.every((v, j) => v === solution[j])) {
+      sim.puzzle = false;
+      earn(3);
+    }
+    refresh();
+    paint(sim, 0);
+  });
+})();
+;
+/* game/eclipse.js */
+// Eclipse Dais — all light in the sky, sea and silhouettes is drawn with character glyphs.
+(() => {
+  'use strict';
+  const { sin, cos, round, abs, floor, hypot, min, max, atan2 } = Math;
+  const TAU = 2 * Math.PI,
+    columns = 132,
+    rows = 50,
+    cw = 6,
+    ch = 8,
+    W = columns * cw,
+    H = rows * ch;
+  const chars = {
+    '.': [0, 0, 0, 0, 0, 12, 12],
+    ',': [0, 0, 0, 0, 0, 4, 8],
+    ':': [0, 4, 4, 0, 4, 4, 0],
+    ';': [0, 4, 4, 0, 0, 4, 8],
+    '-': [0, 0, 0, 31, 0, 0, 0],
+    _: [0, 0, 0, 0, 0, 0, 31],
+    '~': [0, 0, 9, 22, 0, 0, 0],
+    '=': [0, 0, 31, 0, 31, 0, 0],
+    '+': [0, 4, 4, 31, 4, 4, 0],
+    '*': [4, 21, 14, 31, 14, 21, 4],
+    '>': [0, 16, 8, 4, 8, 16, 0],
+    '<': [0, 1, 2, 4, 2, 1, 0],
+    "'": [4, 4, 8, 0, 0, 0, 0],
+    '|': [4, 4, 4, 4, 4, 4, 4],
+    '/': [1, 1, 2, 4, 8, 16, 16],
+    '\\': [16, 16, 8, 4, 2, 1, 1],
+    '#': [10, 31, 10, 10, 31, 10, 0],
+    '%': [17, 2, 2, 4, 8, 8, 17],
+    '^': [4, 10, 17, 0, 0, 0, 0],
+    '@': [14, 17, 23, 21, 23, 16, 15],
+    o: [0, 0, 14, 17, 17, 14, 0],
+    O: [14, 17, 17, 17, 17, 17, 14],
+    v: [0, 0, 0, 17, 10, 4, 0],
+    i: [4, 0, 12, 4, 4, 4, 14],
+    '!': [4, 4, 4, 4, 4, 0, 4],
+    x: [0, 0, 17, 10, 4, 10, 17],
+    '[': [14, 8, 8, 8, 8, 8, 14],
+    ']': [14, 2, 2, 2, 2, 2, 14],
+    X: [17, 17, 10, 4, 10, 17, 17],
+    '{': [6, 8, 8, 16, 8, 8, 6],
+    '}': [12, 2, 2, 1, 2, 2, 12],
+    M: [17, 27, 21, 17, 17, 17, 17],
+    W: [17, 17, 17, 17, 21, 21, 10],
+    A: [14, 17, 17, 31, 17, 17, 17],
+    V: [17, 17, 17, 17, 17, 10, 4],
+    H: [17, 17, 17, 31, 17, 17, 17],
+    0: [14, 17, 19, 21, 25, 17, 14],
+    1: [4, 12, 4, 4, 4, 4, 14],
+    2: [14, 17, 1, 2, 4, 8, 31],
+    3: [30, 1, 1, 14, 1, 1, 30],
+    '(': [2, 4, 8, 8, 8, 4, 2],
+    ')': [8, 4, 2, 2, 2, 4, 8],
+    $: [4, 15, 20, 14, 5, 30, 4],
+    a: [0, 0, 14, 1, 15, 17, 15],
+    S: [15, 16, 16, 14, 1, 1, 30],
+    T: [31, 4, 4, 4, 4, 4, 4],
+  };
+  const glyphs = {};
+  for (const [name, pixels] of Object.entries(chars)) {
+    const offsets = [];
+    for (let y = 0; y < 7; y++)
+      for (let x = 0; x < 5; x++) if (pixels[y] & (16 >> x)) offsets.push(y * W + x);
+    glyphs[name] = offsets;
+  }
+  const sea = ['081025', '12214d', '22356f', '325da1', '398dd1', '61cef8', '94ffff', 'effffc'];
+  const orchid = ['150e33', '25174b', '3a2578', '5944a6', '9763d7', 'ca8cff', 'ffb2ff', 'ffe8ff'];
+  const fire = ['281431', '53203f', '902c54', 'dc4360', 'ff824d', 'ffbe58', 'ffea97', 'fffddf'];
+  const green = ['051d32', '15364d', '176179', '188f9f', '31c8bb', '68ffcb', 'b7ffdc', 'fffbea'];
+  const palettes = [sea, orchid, fire, green];
+  function rgba(hex) {
+    const arr = new Uint8Array(
+      hex
+        .match(/../g)
+        .map((a) => parseInt(a, 16))
+        .concat(255),
+    );
+    return new Uint32Array(arr.buffer)[0];
+  }
+  const inks = palettes.map((set) => set.map(rgba));
+  const back = rgba('030718');
+  const density = ' .:-=+*#%@';
+  const sites = [
+    [21, 24],
+    [66, 40],
+    [110, 24],
+  ];
+  const shapes = [
+    [
+      [-17, -2],
+      [-11, -5],
+      [-5, -3],
+      [0, 2],
+      [5, -3],
+      [11, -5],
+      [17, -2],
+      [11, 0],
+      [7, 4],
+      [0, 2],
+      [-7, 4],
+      [-11, 0],
+      [-17, -2],
+    ],
+    [
+      [-15, 0],
+      [-11, -3],
+      [-4, -5],
+      [5, -3],
+      [10, 0],
+      [17, -4],
+      [14, 1],
+      [17, 5],
+      [10, 2],
+      [1, 4],
+      [-4, 7],
+      [-5, 4],
+      [-12, 3],
+      [-15, 0],
+    ],
+    [
+      [0, -8],
+      [2, -2],
+      [11, 0],
+      [2, 2],
+      [0, 8],
+      [-2, 2],
+      [-11, 0],
+      [-2, -2],
+      [0, -8],
+    ],
+  ];
+  const clamp = (x, a, b) => max(a, min(b, x));
+  function noise(x, y) {
+    const n = sin(x * 513.87 + y * 131.56) * 27251.441;
+    return n - floor(n);
+  }
+  // A reusable 5×7 bitmap alphabet and packed RGBA surface keep the entire frame deterministic.
+  function skyPainter(canvas) {
+    const g = canvas.getContext('2d');
+    const frame = g.createImageData(W, H);
+    const image = new Uint32Array(frame.data.buffer);
+    function put(x, y, k, p, n, clear = false) {
+      x = round(x * cw);
+      y = round(y * ch);
+      if (x < 0 || x > W - cw || y < 0 || y > H - ch) return;
+      const first = x + y * W,
+        dots = glyphs[k];
+      if (clear) for (let i = 0; i < ch; i++) image.fill(back, first + i * W, first + i * W + cw);
+      if (!dots || !n) return;
+      const pixel = inks[p][clamp(round(n), 0, 7)];
+      for (let j = 0; j < dots.length; j++) image[first + dots[j]] = pixel;
+    }
+    function word(x, y, s, p, n, clear = true) {
+      for (let i = 0; i < s.length; i++) put(x + i, y, s[i], p, n, clear);
+    }
+    function thread(x, y, u, v, p, n, spark = false) {
+      const steps = max(1, round(max(abs(u - x), abs(v - y))));
+      const k =
+        abs(v - y) < abs(u - x) * 0.3
+          ? '-'
+          : abs(u - x) < abs(v - y) * 0.3
+            ? '|'
+            : (v - y) * (u - x) > 0
+              ? '\\'
+              : '/';
+      for (let i = 1; i < steps; i++)
+        put(x + ((u - x) * i) / steps, y + ((v - y) * i) / steps, spark && i % 2 ? '.' : k, p, n);
+    }
+    function burst(x, y, p, n = 7) {
+      word(x - 1, y, '-*-', p, n, false);
+      put(x, y - 1, '|', p, n - 1);
+      put(x, y + 1, '|', p, n - 1);
+    }
+    const cells = [];
+    for (let y = 0; y < rows; y++)
+      for (let x = 0; x < columns; x++) {
+        const dx = x - 65.5,
+          dy = ((y - 15) * ch) / cw;
+        const rad = hypot(dx, dy),
+          theta = atan2(dy, dx);
+        cells.push({
+          x,
+          y,
+          dx,
+          rad,
+          theta,
+          d: noise(x, y),
+          q: noise(y + 7, x + 21),
+          spiral: theta * 3 + rad * 0.19,
+          reef: 28 + 5 * cos(x * 0.14) + 3 * sin(x * 0.31) + 4 * sin(x * 0.053) - 12 * (abs(dx) / 66) ** 6,
+        });
+      }
+    function firmament(time, phase, family) {
+      const final = phase >= 2,
+        home = phase === 3;
+      const sun = final ? family : 2;
+      const inner = home ? 8.35 : final ? 12.84 : 14.25;
+      for (const cell of cells) {
+        const { x, y, dx, rad, theta, d, q, reef, spiral } = cell;
+        if (y >= (home ? 32 : 36)) {
+          const ky = sin(x * 0.345 + time * 1.8 + y * 0.92) + sin(x * 0.16 - time + y * 0.31) + q;
+          const trail = abs(dx + cos(y * 4.8 + time * 2) * 4) < 3 + (y - 32) * 0.74 * d;
+          if (trail || ky > -0.48) {
+            const n = trail ? floor(q * 4 + 2) : floor(ky + 1.6);
+            put(x, y, (trail ? ' .-~=~*+' : '  .-~=:+')[clamp(n, 0, 7)], trail ? sun : final ? 3 : 0, n);
+          }
+          continue;
+        }
+        const ribbon = sin(spiral - time * 0.51) + sin(theta * 8 - rad * 0.315 + time * 0.63) * 0.42;
+        const aurora = abs(y - 10 - sin(x * 0.092 + time * 0.49) * 6 - abs(dx) * 0.225);
+        const strength = max(0, 1 - aurora / 11) * (0.45 + sin(x * 0.26 + time * 0.23) * 0.28 + 0.6 * d);
+        let n = max(0, floor((ribbon + 0.7) * 1.42 + q * 0.87 - abs(dx) * 0.016));
+        let p = home ? 0 : 1,
+          k = density[n];
+        if (strength > 0.19) {
+          p = final ? family : 0;
+          n = floor(strength * 4.6) + 1;
+          k = strength > 0.8 ? '/' : '.';
+        }
+        if (d > 0.954 && rad > inner + 3) {
+          n = 5 + 2 * sin(q * 25 + time * 1.5);
+          p = q > 0.55 ? sun : 0;
+          k = d > 0.996 ? '*' : d > 0.983 ? '+' : '.';
+        }
+        const prominence =
+          sin(theta * 20 + time * 0.91 + q * 0.8) * 0.45 + sin(theta * 9 - time * 1.41) * 0.65;
+        const edge = rad - inner;
+        if (edge < -0.38) {
+          n = final ? max(0, 3 - rad * 0.14 + sin(spiral + time) * 1.22 + q) : 0;
+          k = final ? density[clamp(round(n), 0, 8)] : ' ';
+          p = sun;
+        } else if (edge < 1.41 + prominence * 0.47) {
+          p = sun;
+          n = 7 - edge * 0.24;
+          k = edge < 0.42 ? '@' : d > 0.48 ? '#' : '%';
+        } else if (edge < 7 + prominence * 3.8 + d) {
+          const brightness = 7.6 - edge * 0.94 + prominence * 1.45 + d * 1.6;
+          if (brightness > 0) {
+            p = sun;
+            n = brightness + 0.5;
+            k = density[clamp(round(brightness) + 1, 0, 9)];
+          }
+        }
+        // Crests of the lower ridges.
+        if (y > reef + q * 0.96 && abs(dx) > 20) {
+          const h = y - reef;
+          p = final ? 0 : 1;
+          n = clamp(round(4 - h * 0.31 + d * 1.3), 1, 5);
+          k = h < 1.7 ? '^' : h < 4 ? '/' : d > 0.63 ? '%' : ':';
+          if (d > 0.86 && h > 6) {
+            k = '.';
+            p = 2;
+            n = 6;
+          }
+        }
+        if (n > 0.2) put(x, y, k, p, n);
+      }
+      for (let i = 0; i < 5; i++) {
+        const f = (time * 0.18 + i * 0.23) % 1,
+          x = 145 - f * 173,
+          y = 4 + i * 4 + f * 11;
+        word(x, y, '*', i % 2 ? 1 : sun, 7, false);
+        for (let n = 1; n < 8; n++) put(x + n, y - 0.255 * n, '-', i % 2 ? 1 : sun, 7 - n);
+      }
+      // A ring plane tilts across the face of a distant ice giant.
+      const tilt = sin(time * 0.22) * 0.11 - 0.19;
+      for (let i = -13; i <= 13; i++) {
+        const h = Math.sqrt(1 - (i / 13) ** 2) * 2.28;
+        put(21 + i, 8 + i * tilt - h, '=', 3, 3);
+      }
+      for (let i = -7; i <= 7; i++)
+        for (let j = -5; j <= 5; j++) {
+          const rad = hypot(i, (j * ch) / cw);
+          if (rad > 6.92) continue;
+          const stripe = sin(j * 2 + i * 0.37 + time * 0.7);
+          put(
+            21 + i,
+            8 + j,
+            rad > 6 ? 'o' : stripe > 0 ? '#' : '=',
+            stripe > 0.2 ? 0 : 3,
+            4.6 - (i + j) * 0.25 + stripe * 0.56,
+            true,
+          );
+        }
+      for (let i = -13; i <= 13; i++) {
+        const h = Math.sqrt(1 - (i / 13) ** 2) * 2.28;
+        put(21 + i, 8 + i * tilt + h, '=', 3, 6, true);
+      }
+      burst(33, 7, 0);
+      if (!final) {
+        const a = 0.397 + sin(time * 0.36) * 0.15;
+        burst(65.5 + cos(a) * 14.21, 15 + sin(a) * 10.64, 2);
+        burst(65.5 - cos(a) * 14.21, 15 - sin(a) * 10.64, 2, 6);
+      }
+    }
+    // Sample a curved whale body in character coordinates. The tail and fins have their own articulation.
+    function leviathan(x, y, time, lit) {
+      const shade = lit ? 3 : 1,
+        glow = lit ? 0 : 2;
+      const bend = sin(time * 0.76) * 2;
+      function spine(u) {
+        return -0.85 * sin(u * 4.3) - Math.max(0, u - 0.63) ** 2 * (35 + bend * 6);
+      }
+      // Dorsal fin and forked fluke.
+      for (let j = 0; j < 6; j++) {
+        for (let i = 0; i < 10 - j; i++)
+          put(
+            x + 2 + j + i,
+            y - 3 - j * 0.77,
+            i === 0 ? '/' : i === 9 - j ? '\\' : '#',
+            shade,
+            4 - j * 0.19,
+            true,
+          );
+      }
+      const ty = y + spine(1);
+      for (let i = 0; i < 12; i++) {
+        const h = round(1 + sin((i / 12) * Math.PI) * 1.9);
+        for (let j = 0; j < h; j++) {
+          put(
+            x + 27 + i,
+            ty - i * 0.52 + j - 1,
+            i === 0 ? '*' : j === 0 ? '/' : '#',
+            shade,
+            j === 0 ? 7 : 6,
+            true,
+          );
+          put(
+            x + 25 - i * 0.53 - j,
+            ty - i * 0.67 + j - 1,
+            j === 0 ? '\\' : '#',
+            shade,
+            j === 0 ? 6 : 4,
+            true,
+          );
+          put(x + 27 - i * 0.53, ty - i * 0.67 + j - 1, '#', shade, j === 0 ? 7 : 6, true);
+        }
+      }
+      for (let i = 0; i < 55; i++) {
+        const u = i / 54,
+          xx = x - 27 + i;
+        const radius = 0.71 + 5.21 * Math.pow(1 - u, 1.07) * min(1, Math.sqrt(i / 5.3));
+        const yc = y + spine(u);
+        const h = round(radius);
+        for (let j = -h; j <= h; j++) {
+          const top = j === -h,
+            bottom = j === h,
+            belly = j > radius * 0.27;
+          const s = noise(i, j),
+            z = noise(j, i);
+          let p = belly ? 0 : shade,
+            k = '.:o%#@'[floor(s * 5.9)],
+            n = 3.5 + z * 1.82;
+          if (top) {
+            p = glow;
+            k = s > 0.48 ? '+' : '=';
+            n = 7;
+          } else if (bottom) {
+            k = '_';
+            n = 6;
+            p = lit ? 3 : 0;
+          } else if (belly) {
+            k = i % 3 === 1 ? '/' : 'o';
+            n = 4 + z * 2.2;
+          } else if (s > 0.932) {
+            k = '*';
+            n = 6.2;
+            p = 0;
+          } else if (j < 0) {
+            n += 1.2;
+          }
+          put(xx, yc + j, k, p, n, true);
+        }
+      }
+      // Lower jaw, gold eye and long flipper.
+      for (let i = 0; i < 11; i++) put(x - 26 + i, y + 0.36 - i * 0.133, i === 0 ? '<' : '-', 0, 2, true);
+      word(x - 20, y - 2, lit ? '^' : '(@)', glow, 7, true);
+      if (!lit) put(x - 19, y - 2, '*', 2, 7);
+      for (let i = 0; i < 13; i++) {
+        const h = round(3.8 * (1 - i / 13));
+        for (let j = 0; j <= h; j++)
+          put(x - 9 + i, y + 0.37 * i + j + 1, j === h ? '\\' : '#', shade, j === h ? 6 : 4, true);
+      }
+      for (let k = 0; k < 8; k++)
+        put(x - 20 + k * 0.85, y - 6 - ((k * 2 + time * 2) % 11), k % 3 ? 'o' : '.', 0, 4 + sin(time + k));
+    }
+    function dais(x, y, p, awake, focus, time) {
+      const hue = awake ? 3 : p;
+      for (let i = 0; i < 8; i++) {
+        const width = floor(10 - i * 1.15);
+        for (let j = -width; j <= width; j++) {
+          const a = noise(i, j);
+          put(
+            x + j,
+            y + i,
+            i === 0 ? '=' : a > 0.71 ? '#' : a > 0.3 ? '%' : ':',
+            hue,
+            i === 0 ? 6 : i < 2 ? 4 : 3 - a * 1.3,
+            true,
+          );
+        }
+      }
+      for (const side of [-1, 1]) {
+        const px = x + side * 7;
+        word(px - 1, y - 1, '[=]', hue, 5);
+        for (let j = 2; j < 6; j++) word(px - 1, y - j, '|:|', hue, j % 2 ? 3 : 4);
+        word(px - 1, y - 6, '/-\\', hue, 5);
+        put(px, y - 7, '*', 2, 7);
+      }
+      const h = sin(time * 1.48 + p) * 0.35;
+      word(x - 2, y - 1, '[===]', hue, 6);
+      word(x - 1, y - 2 + h, '\\v/', hue, 6);
+      word(x - 1, y - 3 + h, '<@>', hue, awake || focus ? 7 : 4);
+      word(x - 1, y - 4 + h, '/^\\', hue, 6);
+      if (focus) burst(x, y - 7 + h, 2);
+      if (awake)
+        for (let i = 0; i < 6; i++)
+          put(x + ((i % 3) - 1) * 3, y - 1 - ((i * 4 + time * 2) % 10), i % 2 ? '+' : '.', 3, 6);
+    }
+    function harbor(time, family) {
+      for (const side of [-1, 1]) {
+        for (let i = 0; i < 9; i++) {
+          const x = side === 1 ? 86 + 5 * i : 43 - 5 * i,
+            y = 31 - floor(noise(i, side) * 3);
+          word(x, y - 2, ' /^\\ ', family, 5);
+          word(x, y - 1, '/===\\', family, 6);
+          word(x, y, '|o#o|', 2, 5 + sin(i + time));
+          word(x, y + 1, '|[H]|', 2, 5);
+        }
+      }
+      for (let i = 0; i < 13; i++) {
+        const x = 4 + i * 10 + sin(time * 0.39 + i) * 1.54,
+          y = 36 + ((i * 7) % 11) + sin(time * 0.89 + i) * 0.43;
+        word(x - 1, y - 2, '/|', family, 5);
+        word(x - 1, y - 1, '/|\\', family, 6);
+        word(x - 2, y, '\\===/', 2, 6);
+        put(x, y - 1, '*', 2, 7);
+        for (let j = 0; j < 3; j++) put(x + (j % 2), y + 1 + j, '~', 2, 3 + sin(time * i + j));
+      }
+      const tower = [
+        '    +    ',
+        '   /^\\   ',
+        '  /===\\  ',
+        '  [*@*]  ',
+        ' [=====] ',
+        '  |###|  ',
+        '  |xox|  ',
+        ' /#####\\ ',
+        ' |xo#ox| ',
+        ' |#####| ',
+        '[==[H]==]',
+      ];
+      tower.forEach((row, i) => word(27, 21 + i, row, i === 3 ? 2 : family, 6));
+      const dir = sin(time * 0.53);
+      for (let j = 0; j < 72; j++) put(31 + j, 24 + j * dir * 0.067, '=', 2, 6 - j * 0.069, false);
+      for (let n = 0; n < 7; n++) {
+        const x = 10 + n * 18,
+          y = 6 + noise(n, 1) * 12,
+          f = (time * 0.5 + n * 0.41) % 1;
+        for (let k = 0; k < 13; k++) {
+          const a = (TAU * k) / 13;
+          put(
+            x + cos(a) * f * 9,
+            y + sin(a) * f * 6 + f * f * 3,
+            f < 0.36 ? '*' : '+',
+            n % 2 ? 2 : family,
+            7 - f * 5.7,
+            false,
+          );
+        }
+      }
+    }
+    function constellation(id, time) {
+      const outline = shapes[id],
+        family = [3, 0, 2][id];
+      const offset = sin(time * 0.77) * 0.43;
+      for (let i = 1; i < outline.length; i++) {
+        const [a, b] = outline[i - 1],
+          [x, y] = outline[i];
+        thread(66 + a, 13 + b + offset, 66 + x, 13 + y + offset, family, 6);
+      }
+      outline.forEach(([x, y], i) => {
+        if (i % 3 === 0) burst(66 + x, 13 + y + offset, family);
+        else put(66 + x, 13 + y + offset, '*', family, 7);
+      });
+    }
+    return (state, time, travel, ripple) => {
+      image.fill(back);
+      const family = [3, 0, 2][state.sign];
+      firmament(time, state.stage, family);
+      if (state.stage < 2) {
+        for (let i = 0; i < 3; i++) {
+          const [x, y] = sites[i],
+            lit = complete(state, i);
+          const dest = sites[(i + 1) % 3];
+          thread(x, y - 2, dest[0], dest[1] - 2, lit ? 3 : 1, lit ? 5 : 3, true);
+          if (lit) thread(x, y - 5, 66, 15, 3, 5, true);
+        }
+        leviathan(60 + sin(time * 0.24) * 3, 22 + sin(time * 0.63) * 0.66, time, false);
+        sites.forEach(([x, y], i) => dais(x, y, [1, 0, 2][i], complete(state, i), i === state.current, time));
+        const [x, y] = travel;
+        word(x - 1, y - 2, '/^\\', 3, 7);
+        word(x - 1, y - 1, '<o>', 3, 6);
+        word(x - 2, y, '/VV\\', 2, 6);
+      } else {
+        if (state.stage === 3) harbor(time, family);
+        else for (const [x, y] of sites) dais(x, y, 3, true, false, time);
+        leviathan(77 + sin(time * 0.31) * 4, state.stage === 3 ? 27 : 28, time, true);
+        constellation(state.sign, time);
+      }
+      if (ripple) {
+        const age = time - ripple.start;
+        if (age < 1) {
+          for (let i = 0; i < 23; i++) {
+            const a = (i * TAU) / 23;
+            put(
+              ripple.x + cos(a) * (age * 17 + 1),
+              ripple.y + sin(a) * (age * 12 + 1),
+              age < 0.45 ? '+' : '.',
+              2,
+              7 - age * 5,
+            );
+          }
+        }
+      }
+      g.putImageData(frame, 0, 0);
+    };
+  }
+
+  const full = (i) => (1 << (i + 3)) - 1;
+  const flip = (bits, slot, index) =>
+    bits ^ (((2 ** slot) | (2 ** (slot + 1)) | ((1 << slot) >> 1)) & full(index));
+  const puzzles = [[1], [0, 2], [0, 1, 3]].map((steps, i) =>
+    steps.reduce((mask, k) => flip(mask, k, i), full(i)),
+  );
+  const complete = (state, i) => state.masks[i] === full(i);
+  // Exhaustive search is bounded by 32 masks. Each tap is its own inverse.
+  function nextMove(mask, index) {
+    const queue = [[mask, null]],
+      seen = new Set([mask]);
+    for (const [bits, first] of queue) {
+      for (let k = 0; k < index + 3; k++) {
+        const next = flip(bits, k, index);
+        if (next === full(index)) return first ?? k;
+        if (!seen.has(next)) {
+          seen.add(next);
+          queue.push([next, first ?? k]);
+        }
+      }
+    }
+    return null;
+  }
+  function element(tag, cls, label) {
+    const el = document.createElement(tag);
+    el.className = cls;
+    if (label) el.textContent = label;
+    return el;
+  }
+  window.IslandTrips.register('eclipse', ({ d, t, motion, award, has, read, write, go }) => {
+    const stored = read({}) || {};
+    const stages = [
+      [
+        t('雾笛礁', 'Foghorn Reef'),
+        t(
+          '回声之羽在掌心跳了三下。晦歌吞下的第一颗星，正在模仿你的心跳。',
+          'The Echo Feather beats three times in your palm. The first star Umbra swallowed has learned your heartbeat.',
+        ),
+      ],
+      [
+        t('岁潮钟', 'Tide Clock'),
+        t(
+          '一百年前寄来的信，今天才落进信箱。信上说，别怕那头鲸，它也在找回家的路。',
+          'A hundred-year-old letter falls into the mailbox. “Don’t fear the whale. It’s lost, too.”',
+        ),
+      ],
+      [
+        t('失物庭', 'Lost Garden'),
+        t(
+          '庭院里长满了没能说出口的再见。信使摘下一朵，听见了晦歌小时候的名字。',
+          'The flowers here are all the goodbyes left unsaid. Quetzal picks one and hears the whale’s childhood name.',
+        ),
+      ],
+    ];
+    const signs = [
+      [
+        t('归羽座', 'Wing'),
+        t(
+          '回声之羽飞回夜谷。每当有人迷路，山崖就会用那个人最熟悉的声音，喊一声“这边”。',
+          'The feather flies back to the valley. When someone gets lost, the cliffs call “This way!” in a voice they know.',
+        ),
+      ],
+      [
+        t('鲸歌座', 'Whale'),
+        t(
+          '晦歌游向群星，留下了一小段歌。后来风铃港的小孩发现，把耳朵贴在空信封上就能听到。',
+          'Umbra swims into the stars and leaves a fragment of song. The children of Bellport hear it in empty envelopes.',
+        ),
+      ],
+      [
+        t('长明座', 'Beacon'),
+        t(
+          '信使把最后一点星火留在窗台上。从此每一个很晚才回来的人，都能看见有人在等。',
+          'Quetzal leaves the last spark on the windowsill. Even the very last traveler home finds a light waiting.',
+        ),
+      ],
+    ];
+    const letters = [
+      t(
+        '信使，今天山谷喊了我的名字。你猜怎么着？这回我没迷路。我只是绕远一点，想听你再叫一遍。——栗子',
+        'Quetzal, the valley called my name. I wasn’t lost this time. I took the long way round just to hear you call again. — Pip',
+      ),
+      t(
+        '信使，今早有封信从海底浮上来。没有字，只有一小片潮湿的蓝。你把它放在耳边听听。——芦白',
+        'Quetzal, a letter floated up from the seabed at dawn. Not one word, only a damp patch of blue. Hold it up to your ear. — Reed',
+      ),
+      t(
+        '信使，昨夜最后一班船回来时，你窗前还亮着。我没有敲门，给你在门口的篮子里放了两个热面包。——杏仁',
+        'Quetzal, your window was still lit when the last boat came in. I didn’t knock. There are two warm rolls in the basket on your step. — Almond',
+      ),
+    ];
+    let reading = false;
+    const state = {
+      stage: has('eclipse-3') ? 3 : has('eclipse-2') ? 2 : has('eclipse-1') ? 1 : 0,
+      sign: Number.isInteger(stored.sign) ? clamp(stored.sign, 0, 2) : 0,
+      current: Number.isInteger(stored.current) ? clamp(stored.current, 0, 2) : 0,
+      opened: stored.opened === true,
+      masks: puzzles.map((initial, i) => {
+        const mask = stored.masks?.[i];
+        if (!Number.isInteger(mask) || mask < 0 || mask > full(i)) return initial;
+        return mask === full(i) || nextMove(mask, i) !== null ? mask : initial;
+      }),
+    };
+    if (state.stage) state.masks = stages.map((_, i) => full(i));
+    const save = () =>
+      write({ masks: state.masks.slice(), current: state.current, sign: state.sign, opened: state.opened });
+    const chime = (k) => window.site?.chime?.(k);
+    const events = new AbortController();
+    const listen = (target, key, fn) => target.addEventListener(key, fn, { signal: events.signal });
+    const reduced = matchMedia('(prefers-reduced-motion:reduce)');
+    const moving = () => !reduced.matches && motion();
+    const root = element('section', 'eclipse-end');
+    const figure = element('div', 'ec-sky');
+    const field = element('canvas', 'ec-field');
+    field.width = W;
+    field.height = H;
+    field.tabIndex = 0;
+    field.dataset.cursor = 'travel';
+    field.setAttribute(
+      'aria-label',
+      t(
+        '日蚀台。按左右键选择星阵，数字键翻星。',
+        'Eclipse Dais. Arrows select a shrine. Number keys turn stars.',
+      ),
+    );
+    const count = element('span', 'ec-count');
+    const panel = element('div', 'ec-panel'),
+      dialogue = element('div', 'ec-dialogue');
+    const title = element('h3', 'ec-title'),
+      copy = element('p', 'ec-copy');
+    const tools = element('div', 'ec-tools'),
+      hint = element('p', 'ec-guidance'),
+      commands = element('div', 'ec-commands');
+    dialogue.setAttribute('aria-live', 'polite');
+    hint.setAttribute('role', 'status');
+    dialogue.append(title, copy);
+    tools.append(commands, hint);
+    panel.append(dialogue, tools);
+    root.lang = t('zh-CN', 'en');
+    figure.append(field, count);
+    root.append(figure, panel);
+    d.body.replaceChildren(root);
+    const paint = skyPainter(field);
+    let paused = false,
+      dead = false,
+      busy = false,
+      frame = 0,
+      time = 0,
+      previous = null,
+      ripple = null,
+      flight = null;
+    const active = () => !dead && !paused && !document.hidden;
+    const target = (i) => [sites[i][0] - 4, sites[i][1] - 1];
+    function cursor() {
+      if (!flight || !moving()) return target(state.current);
+      const k = clamp((time - flight.start) * 1.46, 0, 1);
+      const [x, y] = flight.from,
+        [u, v] = target(state.current);
+      if (k >= 1) flight = null;
+      return [x + (u - x) * k, y + (v - y) * k - sin(k * Math.PI) * 9];
+    }
+    function render() {
+      if (!active()) return;
+      if (!moving()) flight = ripple = null;
+      paint(state, time, cursor(), ripple);
+    }
+    function schedule() {
+      if (!frame && active() && moving()) frame = requestAnimationFrame(tick);
+    }
+    function tick(now) {
+      frame = 0;
+      if (!active()) return;
+      if (previous === null || now - previous >= 62) {
+        time += previous === null ? 0 : min((now - previous) * 0.001, 0.12);
+        previous = now;
+        render();
+      }
+      schedule();
+    }
+    function stop() {
+      cancelAnimationFrame(frame);
+      frame = 0;
+      previous = null;
+    }
+    function pulse(x, y) {
+      ripple = { x, y, start: time };
+      render();
+      schedule();
+    }
+    function btn(key, label, fn, cls = '') {
+      const b = element('button', cls, label);
+      b.type = 'button';
+      b.dataset.eclipse = key;
+      b.onclick = () => {
+        if (active() && !busy) fn();
+      };
+      return b;
+    }
+    const markers = sites.map(([x, y], i) => {
+      const b = btn('shrine-' + (i + 1), stages[i][0], () => choose(i), 'ec-shrine');
+      b.style.left = ((x + 0.5) / columns) * 100 + '%';
+      b.style.top = ((y + 2) / rows) * 100 + '%';
+      b.dataset.cursor = 'travel';
+      figure.append(b);
+      return b;
+    });
+    const boss = btn('battle', t('破开鲸影', 'Face Umbra'), fight, 'ec-boss');
+    figure.append(boss);
+    function choose(i) {
+      if (state.stage !== 0) return;
+      flight = { from: cursor(), start: time };
+      state.current = i;
+      save();
+      update();
+      chime(440 + i * 110);
+    }
+    function switchStar(k) {
+      const i = state.current;
+      if (state.stage !== 0 || complete(state, i) || k < 0 || k >= 3 + i) return;
+      state.masks[i] = flip(state.masks[i], k, i);
+      if (state.masks.every((_, n) => complete(state, n))) {
+        state.stage = 1;
+        award('eclipse-1');
+      }
+      save();
+      pulse(...sites[i]);
+      update();
+      chime(complete(state, i) ? 'win' : [392, 494, 587, 784, 988][k]);
+    }
+    function fight() {
+      if (!active() || state.stage !== 1 || busy) return;
+      if (!window.StarMagic?.fight) {
+        hint.textContent = t(
+          '星术尚未就绪，请稍后重试。',
+          'Star magic is still arriving. Try again shortly.',
+        );
+        return;
+      }
+      save();
+      busy = true;
+      const flee = () => {
+        if (dead || !busy) return;
+        busy = false;
+        update();
+        copy.textContent = t(
+          '回声之羽托住了你。三座星阵依然亮着，随时可以再试。',
+          'The Echo Feather catches you. The three shrines are still lit. Try again when you are ready.',
+        );
+      };
+      try {
+        window.StarMagic.fight({
+          enemy: 'eclipse',
+          flee,
+          win: () => {
+            if (dead || !busy) return;
+            busy = false;
+            state.stage = 2;
+            state.sign = 1;
+            save();
+            award('eclipse-2');
+            update();
+            pulse(66, 15);
+            chime('win');
+          },
+        });
+      } catch (error) {
+        flee();
+        console.error(error);
+      }
+    }
+    function pick(k) {
+      if (state.stage !== 2 || k < 0 || k > 2) return;
+      state.sign = k;
+      save();
+      pulse(66, 13);
+      update();
+      chime(520 + k * 122);
+    }
+    function returnLight() {
+      if (state.stage !== 2) return;
+      state.stage = 3;
+      save();
+      award('eclipse-3');
+      update();
+      pulse(31, 24);
+      chime('win');
+    }
+    function update() {
+      if (dead) return;
+      const i = state.current;
+      const focus = commands.contains(document.activeElement) ? document.activeElement.dataset.eclipse : null;
+      const before = document.activeElement;
+      commands.replaceChildren();
+      root.dataset.chapter = state.stage;
+      markers.forEach((b, j) => {
+        const lit = complete(state, j);
+        b.hidden = state.stage !== 0;
+        b.setAttribute('aria-pressed', String(i === j));
+        b.classList.toggle('ec-lit', lit);
+        b.textContent = (lit ? '★ ' : '') + stages[j][0];
+      });
+      boss.hidden = state.stage !== 1;
+      count.textContent =
+        state.stage < 2
+          ? t('星阵 ', 'Seals ') + state.masks.filter((_, j) => complete(state, j)).length + ' / 3'
+          : signs[state.sign][0];
+      if (state.stage === 0) {
+        title.textContent = stages[i][0] + ' · ' + t('回声之羽', 'Echo Feather');
+        copy.textContent = stages[i][1];
+        if (complete(state, i)) {
+          const next = state.masks.findIndex((_, j) => !complete(state, j));
+          commands.append(btn('next', t('飞向', 'Fly to ') + stages[next][0], () => choose(next), 'ec-gold'));
+          hint.textContent = t('这片星阵记住了你的声音。', 'This shrine remembers your voice.');
+        } else {
+          for (let k = 0; k < 3 + i; k++) {
+            const on = !!(state.masks[i] & (1 << k));
+            const key = btn('star-' + (k + 1), on ? '★' : '☆', () => switchStar(k), 'ec-star');
+            key.setAttribute('aria-pressed', String(on));
+            key.setAttribute('aria-label', t('星位 ', 'Star ') + (k + 1));
+            commands.append(key);
+          }
+          commands.append(
+            btn('tip', t('提示', 'Hint'), () => {
+              const k = nextMove(state.masks[i], i);
+              const key = commands.querySelector('[data-eclipse="star-' + (k + 1) + '"]');
+              key?.classList.add('ec-tip');
+              hint.textContent =
+                t('下一步，点左起第 ', 'Next, select star ') + (k + 1) + t(' 颗星。', ' from the left.');
+            }),
+          );
+          hint.textContent = t(
+            '点一颗星，它和左右邻星都会翻转。让所有星同时亮起。',
+            'Tap a star to flip it and its neighbors. Light them all.',
+          );
+        }
+      } else if (state.stage === 1) {
+        title.textContent = t('蚀日鲸 · 晦歌', 'Umbra, the Sun Eater');
+        copy.textContent = t(
+          '晦歌背上的星光原是给归船引路的。如今它困在自己的影子里。信使，把光还给它！',
+          'Umbra once carried stars to guide the fleet. Now the whale is trapped inside its shadow. Quetzal, set it free!',
+        );
+        commands.append(btn('fight', t('迎战暗影', 'Break the shadow'), fight, 'ec-gold'));
+        hint.textContent = t('星阵已点亮，退回这里也能重试。', 'The shrines stay lit, even if you retreat.');
+      } else if (state.stage === 2) {
+        title.textContent = t('星光有了归处', 'Where the stars belong');
+        copy.textContent = t(
+          '鲸影碎成一场星雨。晦歌俯下身子，让你把最后几颗星挂回天上。想留给风铃港哪一座星？',
+          'The shadow falls away in a shower of stars. Umbra lifts you toward the sky. Which constellation will Bellport keep?',
+        );
+        signs.forEach(([label], j) => {
+          const pickStar = btn('sign-' + (j + 1), label, () => pick(j));
+          pickStar.setAttribute('aria-pressed', String(state.sign === j));
+          commands.append(pickStar);
+        });
+        commands.append(btn('light', t('点灯归航', 'Light the way'), returnLight, 'ec-gold'));
+        hint.textContent = t('选定的星座会留在这片夜空。', 'Your choice will stay in this sky.');
+      } else {
+        title.textContent =
+          (reading ? t('归港回信 · ', 'A letter · ') : t('十三声长笛 · ', 'Thirteen horns · ')) +
+          signs[state.sign][0];
+        copy.textContent = reading ? letters[state.sign] : signs[state.sign][1];
+        const letter = btn(
+          'letter',
+          reading
+            ? t('收好信', 'Fold letter')
+            : state.opened
+              ? t('重读回信', 'Reread')
+              : t('拆回信', 'Open letter'),
+          () => {
+            reading = !reading;
+            state.opened = true;
+            save();
+            update();
+            pulse(66, 13);
+            chime(reading ? 'step' : 'tap');
+          },
+        );
+        commands.append(
+          letter,
+          btn('harbor', t('回到首页', 'Home'), () => go('harbor'), 'ec-gold'),
+          btn('play', t('再访群岛', 'Islands'), () => go('play')),
+        );
+        hint.textContent = t(
+          '无论走多远，港里还有一盏灯为你亮着。',
+          'Wherever you sail, one light still waits for you.',
+        );
+      }
+      if (
+        focus ||
+        (before === boss && boss.hidden) ||
+        (before.classList.contains('ec-shrine') && before.hidden)
+      ) {
+        const next =
+          Array.from(commands.children).find((b) => b.dataset.eclipse === focus) ||
+          commands.firstElementChild;
+        next?.focus({ preventScroll: true });
+      }
+      render();
+    }
+    listen(field, 'click', (e) => {
+      const r = field.getBoundingClientRect(),
+        x = ((e.clientX - r.left) * columns) / r.width,
+        y = ((e.clientY - r.top) * rows) / r.height;
+      if (state.stage === 0) {
+        const j = sites.findIndex(([u, v]) => abs(x - u) < 12 && abs(y - v + 2) < 9);
+        if (j >= 0) {
+          choose(j);
+          return;
+        }
+      }
+      if (state.stage === 1 && hypot(x - 66, (y - 20) * 1.47) < 22) {
+        fight();
+        return;
+      }
+      if (state.stage === 2 && hypot(x - 66, (y - 13) * 1.47) < 18) {
+        pick((state.sign + 1) % 3);
+        return;
+      }
+      pulse(x, y);
+      chime(330 + floor(x) * 3);
+    });
+    listen(d.el || root, 'keydown', (e) => {
+      if (
+        !active() ||
+        busy ||
+        e.repeat ||
+        e.altKey ||
+        e.ctrlKey ||
+        e.metaKey ||
+        e.isComposing ||
+        e.defaultPrevented
+      )
+        return;
+      const index = Number(e.key) - 1;
+      const shift = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
+      if (shift && state.stage === 0) choose((state.current + 3 + shift) % 3);
+      else if (shift && state.stage === 2) pick((state.sign + 3 + shift) % 3);
+      else if (index >= 0 && index < 5 && state.stage === 0) switchStar(index);
+      else if (index >= 0 && index < 3 && state.stage === 2) pick(index);
+      else if (e.target === field && ['Enter', ' '].includes(e.key)) commands.firstElementChild?.click();
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    listen(reduced, 'change', () => {
+      stop();
+      render();
+      schedule();
+    });
+    listen(document, 'visibilitychange', () => {
+      stop();
+      render();
+      schedule();
+    });
+    d.pause = (value) => {
+      paused = value;
+      stop();
+      if (!paused) {
+        render();
+        schedule();
+      }
+    };
+    d.resume = () => d.pause(false);
+    d.destroy = () => {
+      dead = true;
+      events.abort();
+      stop();
+    };
+    update();
+    schedule();
+  });
 })();
 ;
 /* game/play.js */
@@ -21741,7 +44906,8 @@ xoooooooooooooooooooox.
   const received = () => routes.filter((route) => state.courier.delivered[route.id]).length;
   const parcelFor = (kind) =>
     routes.find(
-      (route) => route.recipient === kind && state.courier.found[route.id] && !state.courier.delivered[route.id],
+      (route) =>
+        route.recipient === kind && state.courier.found[route.id] && !state.courier.delivered[route.id],
     );
   const findable = (id) => routes.filter((route) => route.id === id && !state.courier.found[route.id]);
   const unlocks = { 1: 'chick', 3: 'crab', 5: 'wisp' };
@@ -21828,7 +44994,9 @@ xoooooooooooooooooooox.
   function save() {
     const ok = write('save1', state);
     if (saved && !ok)
-      toast(t('无法写入存档，本次进度仅保留到页面关闭。', 'Storage unavailable. This session will not persist.'));
+      toast(
+        t('无法写入存档，本次进度仅保留到页面关闭。', 'Storage unavailable. This session will not persist.'),
+      );
     saved = ok;
   }
   function note(title, body, kind, actions = []) {
@@ -21902,6 +45070,8 @@ xoooooooooooooooooooox.
   function atlas(selected = state.area) {
     const d = open(t('群岛海图', 'Island chart'), 'map', 'chart');
     d.body.innerHTML = '<div class="ocean"></div><div class="itinerary"></div>';
+    const travel = button(t('去旅行', 'Travel'), () => IslandTrips.open(), 'mini', 'spark');
+    d.el.querySelector('.win-close').before(travel);
     const map = new IslandAtlas($('.ocean', d.body), {
       select: (id) => {
         selected = id;
@@ -21952,6 +45122,7 @@ xoooooooooooooooooooox.
       tools.append(button(t('代码挑战', 'Code trial') + (state.challenges[id] ? ' ✓' : ''), () => trial(id)));
       if (id === 'voyage') tools.append(button(t('钓鱼', 'Fish'), fish));
       if (id === 'harbor' || id === 'voyage') tools.append(bayLink());
+      if (id === 'summit') tools.append(button(t('天文馆', 'Stars'), () => IslandTrips.go('stars')));
       const go = button(
         locked
           ? t('信物 ', 'Relics ') + count() + '/3'
@@ -22050,7 +45221,8 @@ xoooooooooooooooooooox.
         state.done.voyage = state.bag.star = true;
         save();
         chime('win');
-        $('p', tools).textContent = t('星砂入袋！用时 ', 'Stardust collected in ') + seconds.toFixed(2) + ' s';
+        $('p', tools).textContent =
+          t('星砂入袋！用时 ', 'Stardust collected in ') + seconds.toFixed(2) + ' s';
         best.textContent = t('最佳 ', 'Best ') + record.toFixed(2) + ' s';
         timer.textContent = seconds.toFixed(2) + ' s';
         pause.disabled = true;
@@ -22086,8 +45258,8 @@ xoooooooooooooooooooox.
     };
     d.pause = (p) => sea.pause(p || paused);
   }
-  function bay() {
-    window.Moonwake.open(state, save);
+  function bay(start) {
+    window.Moonwake.open(state, save, start);
   }
   function bayLink() {
     const b = button(t('月栖湾', 'Moonwake'), bay, 'bay-open', 'moon');
@@ -22106,6 +45278,7 @@ xoooooooooooooooooooox.
       [
         [t('垂钓', 'Fish'), fish],
         [t('出航', 'Sail'), sail],
+        [t('夜航', 'Nightfall'), () => IslandTrips.open(2)],
         [t('月栖湾', 'Moonwake'), bay, 'gold'],
       ],
     );
@@ -22115,7 +45288,7 @@ xoooooooooooooooooooox.
     note(t(...data.name), t(...data.body), 'chest');
   }
   function journal() {
-    const d = open(t('阿翎的手账', 'Quill’s journal'), 'book', 'journal');
+    const d = open(t('信使的手账', 'Quetzal’s journal'), 'book', 'journal');
     const log = d.body;
     function section(title) {
       const h = document.createElement('h3');
@@ -22139,7 +45312,8 @@ xoooooooooooooooooooox.
         const b = button(
           t(info[0], info[1]),
           () => {
-            if (state.bag[kind]) note(t(info[0], info[1]), t(info[2], info[3]), kind === 'flower' ? 'hero' : kind);
+            if (state.bag[kind])
+              note(t(info[0], info[1]), t(info[2], info[3]), kind === 'flower' ? 'hero' : kind);
             else atlas(Object.keys(relic).find((id) => relic[id] === kind));
           },
           state.bag[kind] ? 'collected' : 'unknown',
@@ -22148,8 +45322,10 @@ xoooooooooooooooooooox.
         else b.prepend(art(kind));
         inventory.append(b);
       }
+      inventory.append(button(t('纪念卡册', 'Card album'), () => IslandAlbum.open(), 'gold', 'book'));
       const requests = section(t('海岛探索', 'Exploration'));
       requests.append(
+        button(t('去旅行', 'Travel guide'), () => IslandTrips.open(), 'gold', 'map'),
         bayLink(),
         button(t('邮局', 'Mail') + ' ' + received() + '/' + routes.length, courier, 'post-btn', 'book'),
         button(t('听潮旅店', 'Inn'), inn, '', 'house'),
@@ -22173,10 +45349,15 @@ xoooooooooooooooooooox.
       const side = section(t('海港见闻', 'Harbor tales'));
       side.append(
         button(name('voyage') + (state.done.voyage ? ' ✓' : ''), sail),
-        button(t('鱼类图鉴', 'Fish album') + ' ' + Object.keys(read('fish.v1', {})).length + '/6', fish),
+        button(
+          t('鱼类图鉴', 'Fish album') + ' ' + Fishing.guide().filter((f) => f.record).length + '/6',
+          fish,
+        ),
       );
       if (state.done.beacon) side.append(button(t('重温归航', 'Homecoming'), ending, 'gold', 'spark'));
-      const trials = section(t('代码挑战', 'Code trials') + ' · ' + Object.keys(state.challenges).length + '/6');
+      const trials = section(
+        t('代码挑战', 'Code trials') + ' · ' + Object.keys(state.challenges).length + '/6',
+      );
       for (const id of Object.keys(island))
         trials.append(
           button(
@@ -22196,8 +45377,8 @@ xoooooooooooooooooooox.
       t('存档管理', 'Local progress'),
       saved
         ? t(
-            '重新开始会清除本浏览器中的主线、月栖湾、信件、代码挑战、伙伴、投递和天色印记，保留鱼类图鉴与航海纪录。',
-            'Restart clears this browser’s story, Moonwake Bay, letters, trials, companions, deliveries and sky stamps. Fish and sailing records stay.',
+            '重新开始会清除当前玩家的主线、月栖湾、信件、代码挑战、伙伴、投递和天色印记，保留鱼类图鉴与航海纪录。',
+            'Restart clears this player’s story, Moonwake Bay, letters, trials, companions, deliveries and sky stamps. Fish and sailing records stay.',
           )
         : t('当前浏览器没有允许本地存储。', 'Browser storage is unavailable.'),
       'map',
@@ -22234,8 +45415,8 @@ xoooooooooooooooooooox.
     d.body.innerHTML = '<canvas></canvas><p></p><div class="hint-nav"></div>';
     const scene = new Homecoming($('canvas', d.body), { motion });
     $('p', d.body).textContent = t(
-      '光沿着新水道拐了个弯。第一声船笛从雾里传来，接着是第二声、第三声……栗子数到十三，把最后一根缆绳系好。阿翎的邮袋空了，里面却多了一枚沾着盐的邮票。',
-      'The light bends around the sandbar. One horn sounds, then a second, a third… Pip counts thirteen and ties the last line. Quill’s mailbag is empty, except for a single salt-stained stamp.',
+      '光沿着新水道拐了个弯。第一声船笛从雾里传来，接着是第二声、第三声……栗子数到十三，把最后一根缆绳系好。信使的邮袋空了，里面却多了一枚沾着盐的邮票。',
+      'The light bends around the sandbar. One horn sounds, then a second, a third… Pip counts thirteen and ties the last line. Quetzal’s mailbag is empty, except for a single salt-stained stamp.',
     );
     $('.hint-nav', d.body).append(
       button(t('留在岛上', 'Keep exploring'), d.close),
@@ -22243,7 +45424,7 @@ xoooooooooooooooooooox.
         t('回到首页', 'Title screen'),
         () => {
           while (top()) top().close();
-          site.sky('night');
+          site.sky('night', false);
         },
         'gold',
         'house',
@@ -22260,7 +45441,7 @@ xoooooooooooooooooooox.
         : ready()
           ? t('信物齐了！前往东北角的灯塔。', 'Enter the tower in the northeast.')
           : !state.greeted.otter
-            ? t('阿翎，点一下身旁的水獭栗子。', 'Talk to Pip the otter beside you.')
+            ? t('信使，点一下身旁的水獭栗子。', 'Talk to Pip the otter beside you.')
             : t('从西、东、北三条路找回信物。', 'Seek relics to the west, east and north.');
     if (done(id))
       return id === 'beacon'
@@ -22454,10 +45635,10 @@ xoooooooooooooooooooox.
     if (kind === 'tablet') showHint();
     if (id === 'home')
       note(
-        t('阿翎的工作间', 'Quill’s workshop'),
+        t('信使的工作间', 'Quetzal’s workshop'),
         t(
-          '海风吹开了窗。阿翎的航海手账压着海图的一角，书页间还夹着一片羽毛。',
-          'The sea breeze has pushed the window open. Quill’s journal weighs down a corner of the chart, a feather tucked between its pages.',
+          '海风吹开了窗。信使的航海手账压着海图的一角，书页间还夹着一片羽毛。',
+          'The sea breeze has pushed the window open. Quetzal’s journal weighs down a corner of the chart, a feather tucked between its pages.',
         ),
         'hero',
         [pageAction('projects', [t('海图', 'Map'), () => atlas()]), [t('手账', 'Journal'), journal, 'gold']],
@@ -22571,13 +45752,16 @@ xoooooooooooooooooooox.
   }
   function bird() {
     note(
-      t('信使阿翎', 'Quill the courier'),
+      t('信使 Quetzal', 'Quetzal the courier'),
       t(
         '我住在风铃港。水獭栗子说，昨夜灯塔熄了，十三艘船迷了路。你能陪我去一趟吗？',
         'I live in Bellport. Pip says the lighthouse went dark and thirteen boats are lost. Will you come along?',
       ),
       'hero',
-      [pageAction('profile', [t('海图', 'Map'), () => atlas()]), [t('出发', 'Let’s go'), () => play(), 'gold']],
+      [
+        pageAction('profile', [t('海图', 'Map'), () => atlas()]),
+        [t('出发', 'Let’s go'), () => play(), 'gold'],
+      ],
     );
   }
   function blooms() {

@@ -236,3 +236,82 @@
   height: 17%;
   border-radius: 50%;
 }
+
+.bc-home .bc-tools .bc-view {
+  color: var(--ink);
+  background: #ffde63;
+  box-shadow:
+    inset 0 -3px #ed9630,
+    0 2px var(--ink);
+}
+.bc-home.bc-looking {
+  display: block;
+}
+.bc-home.bc-looking :is(.bc-scene, .bc-inventory, .bc-undo) {
+  display: none;
+}
+.bc-home.bc-looking .bc-stage {
+  max-width: none;
+}
+.bc-home .bc-observe {
+  width: 100%;
+  height: clamp(284px, min(57dvh, 49vw), 510px);
+  position: relative;
+  overflow: hidden;
+  background: #5196c9;
+  border: 3px solid var(--ink);
+}
+.bc-home .bc-observe canvas {
+  width: 100%;
+  height: 100%;
+  image-rendering: auto;
+  cursor: grab;
+  touch-action: none;
+}
+.bc-home .bc-observe canvas:active {
+  cursor: grabbing;
+}
+.bc-home .bc-observe canvas:focus-visible {
+  outline: 2px solid #ffe77c;
+  outline-offset: -2px;
+}
+.bc-home .bc-lens {
+  position: absolute;
+  display: flex;
+  right: 8px;
+  top: 8px;
+  gap: 6px;
+}
+.bc-home .bc-lens button {
+  min-width: 40px;
+  min-height: 38px;
+  padding: 0 6px 2px;
+  color: var(--ink);
+  font: 400 17px/1 var(--game);
+  background: var(--cream);
+  border: 2px solid var(--ink);
+  box-shadow:
+    inset 0 -3px #e4bc82,
+    0 2px var(--ink);
+}
+.bc-home .bc-lens button:hover {
+  background: #ffdf72;
+}
+.bc-home .bc-hint {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  padding: 4px 8px;
+  color: #fff6cf;
+  background: #14243ee0;
+  font: 400 14px/1.35 var(--game);
+  pointer-events: none;
+}
+@media (max-width: 390px) {
+  .bc-home .bc-tools {
+    gap: 5px;
+  }
+  .bc-home .bc-tools button {
+    font-size: 14px;
+  }
+}

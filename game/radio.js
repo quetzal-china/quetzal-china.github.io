@@ -42,6 +42,7 @@
   window.openIslandRadio = (audio) => {
     const { t, open } = site;
     const dialog = open('Claude FM', 'music', 'radio-room');
+    window.IslandTrips?.award?.('radio-1');
     dialog.el.querySelector('.win-head .ico').replaceWith(RadioArt.badge());
     const web = ['http:', 'https:'].includes(location.protocol);
     const add = (where, tag, cls, caption) => {
@@ -111,6 +112,7 @@
     function status(key, message) {
       if (disposed) return;
       phase = key;
+      if (key === 'live' || key === 'local') window.IslandTrips?.award?.('radio-4');
       dialog.el.dataset.state = key;
       mode.textContent = t(...labels[key]);
       copy.textContent = message;

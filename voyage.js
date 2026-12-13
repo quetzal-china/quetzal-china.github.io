@@ -3,7 +3,7 @@
   'use strict';
   const W = 480,
     H = 270,
-    bestKey = 'quetzal.voyage.best.v1';
+    bestKey = 'voyage.best.v1';
   const { sin, cos, hypot, round, floor, max, min, abs } = Math;
   const clamp = (n, lo, hi) => max(lo, min(n, hi));
   const islands = [
@@ -386,11 +386,8 @@
       this.g.imageSmoothingEnabled = false;
       this.callbacks = callbacks;
       this.map = bay ??= chart();
-      this.best = 0;
-      try {
-        const saved = Number(localStorage.getItem(bestKey));
-        if (Number.isFinite(saved) && saved > 0) this.best = saved;
-      } catch {}
+      const saved = window.site?.read(bestKey, 0);
+      this.best = Number.isFinite(saved) && saved > 0 ? saved : 0;
       this.motion = matchMedia('(prefers-reduced-motion: reduce)');
       this.held = new Set();
       this.events = new AbortController();
@@ -578,9 +575,7 @@
           this.active = false;
           this.seconds = round(this.seconds * 100) / 100;
           this.best = this.best ? min(this.best, this.seconds) : this.seconds;
-          try {
-            localStorage.setItem(bestKey, String(this.best));
-          } catch {}
+          window.site?.write(bestKey, this.best);
           this.callbacks.onWin?.(this.seconds, this.best);
         }
       }

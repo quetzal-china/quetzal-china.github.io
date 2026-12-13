@@ -1,0 +1,229 @@
+.window.trip-eclipse {
+  width: min(1080px, max(712px, calc((93dvh - 242px) * 1.98)));
+}
+.window.trip-eclipse .win-body {
+  padding: 0;
+}
+.eclipse-end {
+  --night: #030718;
+  --ink: #151e44;
+  --aqua: #72ffe0;
+  --sun: #ffda67;
+  background: var(--night);
+  color: #fff6dc;
+  font: 400 17px/1.44 var(--game);
+  container: eclipse / inline-size;
+}
+.eclipse-end .ec-sky {
+  position: relative;
+  isolation: isolate;
+  user-select: none;
+}
+.eclipse-end .ec-field {
+  display: block;
+  width: 100%;
+  height: auto;
+  image-rendering: pixelated;
+  cursor: crosshair;
+  touch-action: manipulation;
+}
+.eclipse-end .ec-field:focus-visible {
+  outline: 2px dashed var(--aqua);
+  outline-offset: -3px;
+}
+.eclipse-end .ec-count {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  padding: 4px 10px;
+  color: #c2fcff;
+  background: #121f4ddd;
+  border: 1px solid #5686c5;
+  pointer-events: none;
+}
+.eclipse-end button {
+  color: #fff4d9;
+  font: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+  border: 2px solid #5574b4;
+  box-shadow:
+    0 3px #05091b,
+    inset 0 -3px #131c45;
+  background: #1f3665;
+  border-radius: 2px;
+  min-height: 42px;
+  padding: 6px 11px 8px;
+}
+.eclipse-end button.ec-gold,
+.eclipse-end button.ec-boss {
+  color: #132140;
+  border-color: #ffe596;
+  background: var(--sun);
+  box-shadow:
+    0 3px #0a0d24,
+    inset 0 -4px #f49942;
+}
+.eclipse-end button:is(.ec-shrine, .ec-boss) {
+  position: absolute;
+  translate: -50% -50%;
+  min-height: 34px;
+  white-space: nowrap;
+  padding: 3px 11px;
+  border-width: 1px;
+  box-shadow: 0 3px #060617;
+  font-size: 16px;
+}
+.eclipse-end button.ec-shrine {
+  background: #090e29db;
+  color: #fff6dc;
+}
+.eclipse-end button.ec-shrine.ec-lit {
+  color: var(--aqua);
+  border-color: var(--aqua);
+}
+.eclipse-end button.ec-shrine[aria-pressed='true'] {
+  color: #181c3e;
+  border-color: #ffebac;
+  background: var(--sun);
+}
+.eclipse-end .ec-boss {
+  left: 50%;
+  top: 81%;
+}
+.eclipse-end .ec-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(335px, 46%);
+  align-items: center;
+  gap: 18px;
+  border-top: 2px solid #504c92;
+  padding: 17px 20px 21px;
+  background: #111a3b;
+}
+.eclipse-end :is(.ec-title, .ec-copy, .ec-guidance) {
+  font: inherit;
+  margin: 0;
+}
+.eclipse-end .ec-title {
+  font-size: 21px;
+  color: var(--sun);
+  margin-bottom: 6px;
+}
+.eclipse-end .ec-commands {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.eclipse-end .ec-guidance {
+  color: #accfff;
+  text-align: center;
+  font-size: 15px;
+  line-height: 1.4;
+  margin-top: 10px;
+}
+.eclipse-end button.ec-star {
+  min-width: 44px;
+  padding: 3px 6px 6px;
+  font:
+    normal 25px/1 system-ui,
+    sans-serif;
+  background: #081431;
+  color: #8ecbff;
+  box-shadow:
+    inset 0 2px #04081c,
+    0 3px #05091b;
+}
+.eclipse-end button[aria-pressed='true'] {
+  color: #04394c;
+  background: var(--aqua);
+  border-color: #caffed;
+  box-shadow:
+    inset 0 -3px #1bb5ad,
+    0 3px #05091b;
+}
+.eclipse-end button.ec-tip {
+  outline: 2px dashed var(--sun);
+  outline-offset: 2px;
+}
+.eclipse-end button:focus-visible {
+  outline: 2px solid #fffad6;
+  outline-offset: 3px;
+}
+.eclipse-end button:not(:disabled):hover {
+  border-color: #fafbbf;
+  filter: brightness(1.18);
+}
+.eclipse-end button:active {
+  transform: translateY(2px);
+}
+@container eclipse (max-width:770px) {
+  .eclipse-end .ec-panel {
+    grid-template-columns: 1fr;
+    gap: 11px;
+    padding: 14px;
+  }
+  .eclipse-end .ec-title {
+    font-size: 18px;
+  }
+  .eclipse-end .ec-copy {
+    font-size: 16px;
+  }
+  .eclipse-end .ec-count {
+    font-size: 14px;
+    top: 4px;
+    right: 4px;
+    padding: 1px 5px;
+  }
+  .eclipse-end button:is(.ec-shrine, .ec-boss) {
+    font-size: 14px;
+    min-height: 29px;
+    padding: 3px 5px;
+  }
+}
+@container eclipse (max-width:500px) {
+  .eclipse-end .ec-field {
+    image-rendering: auto;
+    filter: brightness(1.36) saturate(1.18);
+  }
+  .eclipse-end .ec-panel {
+    padding: 12px 10px 14px;
+  }
+  .eclipse-end .ec-commands {
+    gap: 6px;
+  }
+  .eclipse-end .ec-commands button {
+    font-size: 15px;
+    padding: 3px 7px 6px;
+  }
+  .eclipse-end .ec-commands button.ec-star {
+    min-width: 37px;
+    font-size: 21px;
+    padding: 3px 5px 6px;
+  }
+  .eclipse-end .ec-guidance {
+    font-size: 14px;
+  }
+  .eclipse-end .ec-shrine::before {
+    content: '';
+    position: absolute;
+    inset: -9px -4px;
+  }
+  .eclipse-end button:is(.ec-shrine, .ec-boss) {
+    font-size: 12px;
+    padding: 2px 4px;
+    min-height: 26px;
+  }
+}
+@container eclipse (max-width:345px) {
+  .eclipse-end button.ec-star {
+    min-width: 33px;
+  }
+  .eclipse-end .ec-commands {
+    gap: 4px;
+  }
+  .eclipse-end .ec-count {
+    font-size: 12px;
+  }
+}

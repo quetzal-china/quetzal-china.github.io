@@ -119,7 +119,9 @@
       63,
       7,
       (x, t) =>
-        (1 - exp(-2.2 * t)) * (0.54 * sin(0.998 * x) + 0.42 * sin(1.002 * x) + 0.13 * sin(2 * x)) * exp(-0.36 * t),
+        (1 - exp(-2.2 * t)) *
+        (0.54 * sin(0.998 * x) + 0.42 * sin(1.002 * x) + 0.13 * sin(2 * x)) *
+        exp(-0.36 * t),
     );
     const bass = sample(
       45,
@@ -205,6 +207,25 @@
     return loop;
   }
 
+  // Add a licensed recording here with a stable id and a same-origin audio
+  // file, e.g. { id: 'harbor', title: 'Harbor', src: 'assets/audio/harbor.mp3',
+  // listen: 'https://…' }. A blank source is an invitation to pick a local file.
+  const records = [
+    { id: 'sea', title: 'Sea Breeze', score: 0 },
+    { id: 'glow', title: 'Afterglow', score: 1 },
+    { id: 'stars', title: 'Star Trails', score: 2 },
+    { id: 'home', title: 'All The Way Home', artist: 'WIM', bvid: 'BV149LDzVELy' },
+    { id: 'phone', title: 'Dancing With My Phone', artist: 'HYBS', bvid: 'BV1Br4y1S7fP' },
+  ];
+  const listeners = new Set();
+  const notify = () => listeners.forEach((fn) => fn());
+  let selection = 0,
+    phase = 'idle',
+    volume = 0.8,
+    offset = 0,
+    serial = 0;
+  let player, input, meter, video;
+  const bands = new Uint8Array(128);
   let context,
     voices,
     impulse,
@@ -231,15 +252,18 @@
   // Unlock the fallback audio from the listener's gesture, before any network wait.
   async function prepare() {
     clearTimeout(suspendTimer);
-    if (!context || context.state === 'closed') context = new AudioContext();
+    if (!context || context.state === 'closed') {
+      context = new AudioContext();
+      meter = context.createAnalyser();
+      meter.fftSize = 256;
+      meter.connect(context.destination);
+    }
     await context.resume();
   }
 
-  async function play(trackIndex = 0) {
-    if (!Number.isInteger(trackIndex) || !pieces[trackIndex]) throw new RangeError('Unknown track');
-    const id = ++request;
+  async function score(trackIndex, id) {
     await prepare();
-    if (id !== request || current?.track === trackIndex) return;
+    if (id !== request) return;
     voices ??= instruments();
     impulse ??= ambience(context);
     if (!buffers.has(trackIndex)) {
@@ -257,27 +281,234 @@
     room.buffer = impulse;
     wet.gain.value = 0.72;
     source.connect(room).connect(wet).connect(output);
-    source.connect(output).connect(context.destination);
+    source.connect(output).connect(meter);
     output.gain.value = 0;
-    output.gain.setTargetAtTime(1, context.currentTime, 0.055);
+    output.gain.setTargetAtTime(volume, context.currentTime, 0.055);
     source.onended = () => {
       source.disconnect();
       room.disconnect();
       output.disconnect();
     };
-    source.start();
-    current = { source, gain: output.gain, track: trackIndex };
+    source.start(0, offset);
+    current = { source, gain: output.gain, start: context.currentTime - offset };
+  }
+
+  function progress() {
+    const duration =
+      current?.source.buffer.duration || player?.duration || buffers.get(records[selection]?.score)?.duration;
+    const time = current ? (context.currentTime - current.start) % duration : player?.currentTime || offset;
+    return { time, duration: Number.isFinite(duration) ? duration : 0 };
+  }
+
+  function halt(immediate) {
+    offset = progress().time;
+    fade(immediate);
+    player?.pause();
+    clearTimeout(suspendTimer);
+    suspendTimer = setTimeout(() => {
+      if (context?.state === 'running') context.suspend().catch(() => {});
+    }, 420);
+  }
+
+  function detach() {
+    if (!player) return;
+    const old = player;
+    player = null;
+    input?.disconnect();
+    input = null;
+    old.removeAttribute('src');
+    old.load();
   }
 
   function stop(immediate = false) {
     ++request;
-    if (!context) return;
-    fade(immediate);
-    clearTimeout(suspendTimer);
-    suspendTimer = setTimeout(() => {
-      if (context.state === 'running') context.suspend().catch(() => {});
-    }, 420);
+    phase = 'paused';
+    halt(immediate);
+    const oldVideo = video;
+    video = null;
+    oldVideo?.release();
+    notify();
   }
 
-  window.airwaves = { play, stop, prepare };
+  // The remote frame owns playback, including its mute and pause controls.
+  // Its presence never implies that a video is playing or produced sound.
+  function openVideo(index, release) {
+    const item = records[index];
+    if (!item?.bvid || typeof release !== 'function') return;
+    stop(true);
+    video = { item, release };
+    notify();
+  }
+
+  function fail() {
+    ++request;
+    phase = 'error';
+    halt(true);
+    detach();
+    offset = 0;
+    notify();
+  }
+
+  async function recording(item, id) {
+    const src = new URL(item.local || item.src, document.baseURI);
+    if (
+      !item.local &&
+      (src.origin !== location.origin || !['https:', 'http:', 'file:'].includes(src.protocol))
+    ) {
+      throw new Error('Recordings must be self-hosted');
+    }
+    const ready = prepare();
+    if (!player) {
+      const audio = (player = new Audio());
+      audio.loop = true;
+      audio.src = src.href;
+      audio.addEventListener('error', () => {
+        if (audio === player) fail();
+      });
+      audio.addEventListener('waiting', () => {
+        if (audio === player && phase === 'playing') {
+          phase = 'loading';
+          notify();
+        }
+      });
+      audio.addEventListener('playing', () => {
+        if (audio === player && phase === 'loading' && context?.state === 'running') {
+          phase = 'playing';
+          notify();
+        }
+      });
+      audio.addEventListener('pause', () => {
+        if (audio === player && audio.paused && phase === 'playing') stop(true);
+      });
+      if (context && (item.local || location.protocol !== 'file:')) {
+        input = context.createMediaElementSource(audio);
+        input.connect(meter);
+      }
+    }
+    player.volume = volume;
+    if (request === id) await Promise.all([ready, player.play()]);
+  }
+
+  const available = (item) => !!item && (Number.isInteger(item.score) || !!item.local || !!item.src);
+  async function play(index = selection) {
+    const item = records[index];
+    if (!available(item)) return false;
+    if (video) stop(true);
+    if (index === selection && phase === 'playing') return true;
+    const id = ++request;
+    if (index !== selection) {
+      halt(false);
+      detach();
+      offset = 0;
+      selection = index;
+    }
+    phase = 'loading';
+    notify();
+    try {
+      if (Number.isInteger(item.score)) await score(item.score, id);
+      else await recording(item, id);
+      if (id !== request) return false;
+      phase = 'playing';
+      notify();
+      return true;
+    } catch {
+      if (id === request) fail();
+      return false;
+    }
+  }
+  function next(direction = 1) {
+    for (let k = 1; k <= records.length; k++) {
+      const i = (selection + k * direction + records.length) % records.length;
+      if (available(records[i])) return play(i);
+    }
+  }
+  function add(file, index = -1) {
+    if (
+      !(file instanceof File) ||
+      !file.size ||
+      !(file.type.startsWith('audio/') || /\.(mp3|wav|ogg|opus|m4a|flac|aac|webm)$/i.test(file.name))
+    )
+      return false;
+    // Match a file selected in the OS picker entirely in memory. No filenames
+    // or audio bytes are sent to any third party, or written to the save.
+    if (index < 0) {
+      const name = file.name
+        .normalize('NFKC')
+        .toLowerCase()
+        .replace(/[^a-z]/g, '');
+      index = records.findIndex((item) => {
+        if (item.local || item.src) return false;
+        if (item.id === 'home') return name.includes('allthewayhome');
+        if (item.id === 'phone') return /danc(?:ing|e)withmyphone/.test(name);
+        return false;
+      });
+    }
+    if (!records[index] || available(records[index])) {
+      const title = file.name
+        .replace(/\.[^.]+$/, '')
+        .replace(/[\p{Cc}\p{Bidi_Control}]/gu, '')
+        .trim()
+        .slice(0, 100);
+      index = records.push({ id: 'local-' + ++serial, title: title || '♫', temporary: true }) - 1;
+    }
+    records[index].local = URL.createObjectURL(file);
+    notify();
+    return true;
+  }
+  function remove(index) {
+    const item = records[index];
+    if (!item?.local) return;
+    if (index === selection) {
+      stop(true);
+      detach();
+      selection = 0;
+      offset = 0;
+    } else if (index < selection && item.temporary) selection--;
+    URL.revokeObjectURL(item.local);
+    delete item.local;
+    if (item.temporary) records.splice(index, 1);
+    notify();
+  }
+  window.airwaves = {
+    play,
+    stop,
+    openVideo,
+    get video() {
+      return video?.item;
+    },
+    prepare,
+    next,
+    add,
+    remove,
+    records,
+    available,
+    progress,
+    get index() {
+      return selection;
+    },
+    get phase() {
+      return phase;
+    },
+    get active() {
+      return phase === 'playing' || phase === 'loading';
+    },
+    get volume() {
+      return volume;
+    },
+    set volume(value) {
+      if (!Number.isFinite(value)) return;
+      volume = Math.max(0, Math.min(1, value));
+      if (current) current.gain.setTargetAtTime(volume, context.currentTime, 0.03);
+      if (player) player.volume = volume;
+    },
+    levels() {
+      if (meter && phase === 'playing' && (!player || input)) meter.getByteFrequencyData(bands);
+      else bands.fill(0);
+      return bands;
+    },
+    subscribe(fn) {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+  };
 })();

@@ -810,6 +810,129 @@
   // The two pieces of architecture need hundreds of brush strokes. Cache
   // those layers independently from the animated lights and chimney smoke.
   const buildings = new Map();
+  // Twin cottages share their footprint, but not the lives behind their windows.
+  function shopfront(g, inn) {
+    const rect = (c, x, y, w, h) => box(g, c, x, y, w, h);
+    const trim = inn ? 'r' : 'e',
+      light = inn ? 'p' : 'j';
+    // Draped eaves, little copper tacks and a shield over the front door.
+    for (const side of [-1, 1]) {
+      const left = side < 0 ? -17 : 6;
+      rect('k', left - 1, -11, 13, 4);
+      for (let i = 0; i < 11; i++) {
+        const pale = i % 4 < 2;
+        rect(pale ? 'w' : light, left + i, -11, 1, 2);
+        rect(pale ? 'd' : trim, left + i, -9, 1, i % 2 ? 2 : 1);
+      }
+      rect('k', side * 18 - 1, -12, 3, 17);
+      rect('O', side * 18, -11, 1, 15);
+      rect('Y', side * 18, -10, 1, 1);
+    }
+    rect('k', -5, -10, 10, 6);
+    rect('O', -4, -9, 8, 4);
+    if (inn) {
+      rect('w', -3, -8, 5, 2);
+      rect('h', 1, -8, 2, 1);
+      rect('d', -2, -6, 4, 1);
+      // Hanging brass sign on the sea-facing side.
+      rect('b', -24, -13, 9, 2);
+      rect('y', -23, -13, 6, 1);
+      rect('k', -23, -11, 6, 7);
+      rect('Y', -22, -10, 4, 5);
+      rect('h', -21, -9, 2, 3);
+    } else {
+      rect('w', -3, -9, 6, 4);
+      rect('u', -3, -9, 1, 1);
+      rect('u', 2, -9, 1, 1);
+      rect('r', -1, -8, 2, 2);
+      rect('k', 17, -4, 6, 10);
+      rect('r', 18, -3, 4, 5);
+      rect('b', 18, -1, 4, 1);
+      rect('p', 18, -3, 4, 1);
+      rect('O', 19, 2, 2, 4);
+    }
+  }
+  function harborLife(ctx, t, sky, lit, hx, hy) {
+    const r = (color, x, y, w = 1, h = 1) => box(ctx, color, Math.round(x), Math.round(y), w, h);
+    const night = sky === 'night';
+    // A slow-turning banner and a stream of chimney smoke above each eave.
+    for (const [x, y] of [
+      [157, 89],
+      [330, 78],
+      [192, 113],
+      [268, 113],
+      [453, 148],
+      [56, 148],
+    ]) {
+      r('k', x, y - 11, 1, 12);
+      r('Y', x - 1, y - 12, 3, 2);
+      for (let j = 0; j < 9; j++) {
+        const py = y - 10 + Math.round(Math.sin(t * 3 + j * 0.45 + x) * 1.1);
+        r('k', x + j + 1, py, 1, 5);
+        r(x === 330 || x === 453 ? 'i' : 'r', x + j + 1, py + 1, 1, 3);
+        if (j === 1 || j === 2) r('w', x + j + 1, py + 1, 1, 2);
+      }
+    }
+    // Each keeper peers over the counter, shuffles, then ducks out of sight.
+    for (const [x, y, color] of [
+      [25, 112, 'o'],
+      [485, 198, 'a'],
+    ]) {
+      const n = t * 1.3 + x;
+      const dx = x + Math.round(Math.cos(n * 0.43) * 5);
+      const dy = y - 10 + (night ? 2 : Math.round(Math.sin(n) * 0.7));
+      r('k', dx - 4, dy - 4, 9, 6);
+      r(color, dx - 3, dy - 3, 7, 4);
+      for (const i of [-3, 2]) {
+        r('k', dx + i, dy - 5, 2, 2);
+        r('k', dx + i, dy - 2);
+      }
+      r('h', dx - 1, dy - 1, 3, 2);
+      r('k', dx, dy - 1);
+    }
+    // Saltflake naps or watches the courier pass the inn.
+    const alert = Math.abs(hx - 136) < 42 && Math.abs(hy - 108) < 39;
+    const cat = 108,
+      cy = 107 + (alert ? -2 : 0);
+    r('b', cat - 6, 109, 13, 2);
+    r('w', cat - 5, 107, 10, 3);
+    r('k', cat - 3, cy - 4, 8, 5);
+    for (const j of [-3, 3]) r('k', cat + j, cy - 6, 2, 2);
+    r('w', cat - 2, cy - 3, 6, 4);
+    r('s', cat + 2, cy - 3, 2, 2);
+    for (const j of [-1, 2]) r('k', cat + j, cy - 2, 1, alert ? 2 : 1);
+    r('r', cat, cy, 1, 1);
+    r('w', cat - 7, 106 + Math.sin(t * 2), 4, 2);
+    // Wandering gulls over deep water cast small shadows below them.
+    if (!night) {
+      for (let i = 0; i < 4; i++) {
+        const u = (t * 0.055 + i * 0.34) % 1;
+        const x = (i % 2 ? 433 : 14) + Math.round(57 * u);
+        const y = 10 + Math.round(7 * Math.sin(u * 5 + i));
+        const wing = Math.round(2 * Math.sin(t * 5 + i * 4));
+        r('#14578077', x - 3, y + 11, 6, 1);
+        r('k', x - 2, y + 1, 5, 1);
+        r('w', x - 1, y, 4);
+        for (const s of [-1, 1]) {
+          r('w', x + s * 2 - 1, y - 1, 3);
+          r('w', x + s * 4 - 1, y - 1 + wing, 2);
+        }
+        r('y', x + 3, y, 1, 1);
+      }
+    }
+    if (lit) {
+      ctx.save();
+      ctx.globalAlpha = night ? 0.44 : 0.21;
+      for (let x = 0; x < 100; x++) {
+        const width = Math.floor(x * 0.1) + 1;
+        const y = 48 + Math.round(Math.sin(t * 0.71) * x * 0.38);
+        r('#fff2a7', 360 + x, y - width, 1, 2 * width);
+      }
+      ctx.restore();
+      glint(ctx, 360, 48, 'y');
+    }
+  }
+
   function building(ctx, kind, lit, t, variant) {
     const key = kind + (lit ? '+' : '-') + variant;
     if (!buildings.has(key)) {
@@ -822,6 +945,7 @@
       else {
         if (variant) brush.scale(-1, 1);
         cottage(brush, lit);
+        shopfront(brush, variant);
       }
       buildings.set(key, image);
     }
@@ -856,7 +980,7 @@
     if (item) {
       ctx.drawImage(item, -Math.floor(item.width / 2), -Math.floor(item.height / 2));
     } else if (npc) {
-      const bob = t && t % 3.4 < 0.2 ? -1 : 0;
+      const bob = t && (t + x / 17) % 3.4 < 0.2 ? -1 : 0;
       ctx.drawImage(npc, -8, 7 - npc.height + bob);
       if (t % 4.8 > 4.66) {
         const [dy, left, right, tint] = eyelids[kind];
@@ -917,5 +1041,5 @@
     ctx.restore();
   }
 
-  window.Sprites = { draw };
+  window.Sprites = { draw, harborLife };
 })();

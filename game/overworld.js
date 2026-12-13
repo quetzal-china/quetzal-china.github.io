@@ -22,6 +22,7 @@
   const pickups = new Set(['parcel', 'shell', 'bottle', 'sprout', 'shard']);
   // The gangway is on an existing water tile. No saved position or land route is displaced.
   const ferry = { id: 'moonwake', kind: 'ferry', x: 23, y: 15, dx: 26, dy: 18 };
+  const lunch = { id: 'lunch', kind: 'lunch', x: 12, y: 16 };
   const floor = (o) => o.kind === 'pad' || o.kind === 'exit' || pickups.has(o.kind);
   const building = (o) => o.kind === 'house' || o.kind === 'lighthouse';
   const same = (a, b) => a.x === b.x && a.y === b.y;
@@ -39,6 +40,7 @@
     push: ['推石块', 'Push the stone'],
     collect: ['拾取', 'Pick up'],
     ferry: ['乘渡船前往月栖湾', 'Board the ferry to Moonwake Bay'],
+    lunch: ['放出午餐号', 'Launch Little Lunch'],
   };
 
   // Bellport's little packet steamer. All distances here are in native canvas pixels.
@@ -325,12 +327,16 @@
       // clock there so the first frame in the new area isn't repeated.
       if (!this.inFrame) this.stopFrames();
       this.move = this.pulse = this.dust = this.pickupFlash = null;
+      this.launchAt = null;
+      this.lunchX = null;
       this.area = window.Isles[this.s.area];
       this.finds = this.hooks.secrets?.(this.area.id) || [];
       if (!this.cache.has(this.area.id)) this.cache.set(this.area.id, window.Terrain.build(this.area));
       this.base = this.cache.get(this.area.id);
       this.boxes = this.area.objects.filter((o) => o.kind === 'block');
       this.objects = this.area.objects.filter((o) => o.kind !== 'block');
+      const landmark = window.Coast?.sites[this.area.id];
+      if (landmark && !'.,:=+*_'.includes(this.area.rows[landmark.y][landmark.x])) this.objects.push(landmark);
       this.tiles = new Map();
       for (const obj of this.objects) {
         const size = building(obj) ? 1 : 0;
@@ -397,7 +403,10 @@
       for (const [dir, [dx, dy]] of Object.entries(directions)) {
         const x = s.x + dx,
           y = s.y + dy;
-        const neighbor = this.tiles.get(key(x, y)) || this.secretAt(x, y);
+        const neighbor =
+          this.tiles.get(key(x, y)) ||
+          this.secretAt(x, y) ||
+          (this.lunchX && x === lunch.x && y === lunch.y ? lunch : null);
         if (!neighbor || neighbor.kind === 'lighthouse' || this.blockAt(x, y) !== -1) continue;
         if (!obj || obj === neighbor) adjacent.push({ dir, neighbor });
       }
@@ -415,7 +424,12 @@
       if (target) {
         const { neighbor, dir } = target;
         const en = document.documentElement.lang.startsWith('en');
-        const action = neighbor === ferry ? 'ferry' : pickups.has(neighbor.kind) ? 'collect' : cursorFor(neighbor);
+        const action =
+          neighbor === ferry || neighbor === lunch
+            ? neighbor.kind
+            : pickups.has(neighbor.kind)
+              ? 'collect'
+              : cursorFor(neighbor);
         const dirName = en ? dir : { up: '上', down: '下', left: '左', right: '右' }[dir];
         text = dirName + ' · E · ' + cues[action][en ? 1 : 0];
       }
@@ -427,8 +441,24 @@
       if (!target) return this.bump(s);
       s.dir = target.dir;
       if (target.neighbor === ferry) return this.hooks.bay();
+      if (target.neighbor === lunch) return this.castOff();
+      if (target.neighbor.kind === 'coast')
+        return window.Coast.open(target.neighbor, !!this.s.bag[target.neighbor.relic]);
       if (floor(target.neighbor)) this.walk(s.dir);
       else this.hooks.interact(target.neighbor);
+    }
+    castOff() {
+      this.launchAt = this.clock;
+      const ui = window.site;
+      if (ui) {
+        ui.chime('step');
+        ui.toast(
+          ui.t(
+            '栗子：「午餐号，开船！小心别把芝麻饼打湿啦。」',
+            'Pip: “Off you go, Little Lunch! Keep the sesame cake dry!”',
+          ),
+        );
+      }
     }
     bump(point) {
       this.clearInput();
@@ -463,7 +493,12 @@
           // A sustained press should not immediately push the stone off its target.
           if (this.tiles.get(key(bx, by))?.kind === 'pad') this.clearInput();
         }
-        this.dust = { x: xy(this.s.x), y: xy(this.s.y) + 5, time: this.clock };
+        this.dust = {
+          x: xy(this.s.x),
+          y: xy(this.s.y) + 5,
+          time: this.clock,
+          ground: this.area.rows[this.s.y][this.s.x],
+        };
         this.follower = { x: this.s.x, y: this.s.y, dir: this.s.dir };
         this.s.x = m.x;
         this.s.y = m.y;
@@ -505,6 +540,7 @@
         py < xy(ferry.y) + ferry.dy + 15
       )
         return ferry;
+      if (this.lunchX && px >= 192 && Math.abs(px - this.lunchX) <= 15 && py >= 255 && py <= 281) return lunch;
       if (this.blockAt(x, y) !== -1) return { x, y, kind: 'block' };
       const marker = this.markers.find((m) => px >= m.x && px < m.x + m.w && py >= m.y && py < m.y + m.h);
       let obj = marker?.obj || this.tiles.get(key(x, y)) || this.secretAt(x, y);
@@ -515,7 +551,8 @@
         if (nearby && !building(nearby) && !floor(nearby) && py % SIZE >= 10) obj = nearby;
         if (!obj) {
           const boat = this.objects.find((o) => o.kind === 'boat');
-          if (boat && Math.abs(px - xy(boat.x)) <= 13 && py >= xy(boat.y) - 20 && py <= xy(boat.y) + 7) obj = boat;
+          if (boat && Math.abs(px - xy(boat.x)) <= 13 && py >= xy(boat.y) - 20 && py <= xy(boat.y) + 7)
+            obj = boat;
           const tower = this.objects.find((o) => o.kind === 'lighthouse');
           if (tower && Math.abs(px - xy(tower.x)) <= 12 && py >= xy(tower.y) - 54 && py < xy(tower.y)) {
             obj = this.objects.find((o) => o.to === 'beacon');
@@ -547,6 +584,7 @@
       this.clearInput();
       // The pier is also a map shortcut. A direct tap needn't walk the hero across the port.
       if (target === ferry) return this.hooks.bay();
+      if (target === lunch) return this.castOff();
       // Tapping the square already being entered stops there. Do not reinterpret it
       // as a tap on the hero and accidentally talk to a neighboring character.
       if (this.move && same(this.move, target)) return;
@@ -571,7 +609,7 @@
       this.pulse = { ...target, time: this.clock };
     }
     routeTo(target) {
-      if (target === ferry) return { target, steps: [] };
+      if (target === ferry || target === lunch) return { target, steps: [] };
       if (target.kind === 'house') {
         const door = { x: target.x, y: target.y + 1 };
         const steps = this.search(door, false, true) || this.search(target, true, true);
@@ -681,8 +719,9 @@
       const dy = m && motion ? Math.round((m.dy * SIZE * m.elapsed) / m.duration) : 0;
       const px = xy(s.x) + dx,
         py = xy(s.y) + dy;
-      g.drawImage(this.base, 0, 0);
-      window.Terrain.animate(g, this.area, t, motion);
+      const weather = document.documentElement.dataset.sky || 'day';
+      g.drawImage(window.Terrain.view(this.area, weather), 0, 0);
+      window.Terrain.animate(g, this.area, t, motion, weather);
       this.markers = [];
       // One snapshot for artwork, hit-testing and label occlusion. Pickups never block paths.
       this.finds = hooks.secrets?.(this.area.id) || [];
@@ -702,10 +741,34 @@
       for (const obj of this.objects) {
         const x = xy(obj.x),
           y = xy(obj.y);
+        if (obj.kind === 'coast') {
+          const ready = !!s.bag[obj.relic];
+          window.Coast.mark(g, obj, x, y, t, ready, this.preview?.target === obj);
+          labels.push({
+            obj,
+            text: obj.label[document.documentElement.lang.startsWith('en') ? 1 : 0],
+            x,
+            y,
+            active: ready,
+          });
+          continue;
+        }
         const active = !!hooks.active(obj);
+        if (active && obj.kind === 'pad' && this.area.id === 'beacon') {
+          // Inlaid rays carry each recovered signal from the seal back to the wick.
+          const target = this.objects.find((o) => o.kind === 'beacon');
+          const dx = xy(target.x) - x,
+            dy = xy(target.y) - y;
+          g.fillStyle = '#7bfdf1ac';
+          g.fillRect(x, y, dx || 1, dy || 1);
+          const f = (t * 0.55) % 1;
+          g.fillStyle = '#fffbd3';
+          g.fillRect(x + Math.round(dx * f) - 1, y + Math.round(dy * f) - 1, 3, 3);
+        }
         if (obj.kind === 'exit') this.exit(x, y, obj.entry, active);
         else if (obj.kind === 'pad') window.Sprites.draw(g, obj.kind, x, y, { t, active });
-        else actors.push({ kind: obj.kind, x, y, active });
+        else
+          actors.push({ kind: obj.kind, x, y, active: active || (obj.kind === 'house' && weather !== 'day') });
         const text = hooks.labels(obj);
         if (text) labels.push({ obj, text, active, x, y });
       }
@@ -739,15 +802,32 @@
       for (const actor of actors) {
         window.Sprites.draw(g, actor.kind, actor.x, actor.y, { t, active: actor.active });
       }
+      if (this.area.id === 'harbor') {
+        window.Sprites.harborLife(g, t, weather, !!s.done.beacon, px, py);
+        window.Coast?.signs(g, s.bag, t);
+        if (window.Coast && s.courier?.delivered?.beacon) {
+          const progress =
+            motion && this.launchAt !== null ? Math.min(1, (this.clock - this.launchAt) / 2500) : 0;
+          const curve = Math.sin(progress * Math.PI);
+          this.lunchX = 203 + Math.round(36 * curve);
+          window.Coast.lunchbox(g, this.lunchX, 269 + Math.round(curve * 3), t, progress);
+        }
+      }
       if (path || (this.pulse && this.clock - this.pulse.time < 320)) {
         const target = path?.target || this.pulse;
-        if (target !== ferry) this.reticle(xy(target.x), xy(target.y), target.bad, t, !!this.preview);
+        if (target === lunch) this.reticle(this.lunchX, 266, false, t, true);
+        else if (target !== ferry) this.reticle(xy(target.x), xy(target.y), target.bad, t, !!this.preview);
       }
       if (motion && this.dust && this.clock - this.dust.time < 145) {
         const r = Math.floor((this.clock - this.dust.time) / 35);
-        g.fillStyle = '#fff4c3bd';
+        g.fillStyle = this.dust.ground === '*' ? '#fff57b' : '#fff4c3bd';
         g.fillRect(this.dust.x + r + 1, this.dust.y - r, 2, 1);
         g.fillRect(this.dust.x - r - 2, this.dust.y - r + 1, 1, 2);
+        if (this.dust.ground === ',' || this.dust.ground === '=') {
+          g.fillStyle = '#ffffe3c9';
+          g.fillRect(this.dust.x - 5 - r, this.dust.y + 2, 3, 1);
+          g.fillRect(this.dust.x + 3 + r, this.dust.y + 2, 3, 1);
+        }
       }
       window.Sprites.draw(g, 'hero', px, py, { t, dir: s.dir, walk: !!m && motion });
       for (const label of labels) this.badge(label, t, px, py);

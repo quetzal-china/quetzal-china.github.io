@@ -65,7 +65,7 @@
     btn.onclick = click;
     return btn;
   };
-  function openBay(game, persist) {
+  function openBay(game, persist, start) {
     const { t, config, motion, toast, chime } = site;
     const state = setup(game);
     const item = (key) => t(...materials[key]);
@@ -318,6 +318,7 @@
       persist();
     };
     go('home');
+    if (start === 'cottage') go('cottage');
   }
   window.Moonwake = { open: openBay, progress };
 })();

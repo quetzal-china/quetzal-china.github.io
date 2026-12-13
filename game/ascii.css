@@ -1,0 +1,232 @@
+.window.trip.trip-ascii {
+  width: min(1040px, max(690px, (93dvh - 205px) * 1.778));
+}
+.ascii-sea {
+  font: normal 17px/1.45 var(--game);
+  color: var(--cream);
+  background: #030a19;
+}
+.ascii-chart {
+  position: relative;
+  isolation: isolate;
+}
+.ascii-field {
+  display: block;
+  aspect-ratio: 16/9;
+  width: 100%;
+  image-rendering: pixelated;
+  touch-action: manipulation;
+  cursor: crosshair;
+}
+.ascii-field:focus-visible {
+  outline: 2px solid #68d8d6;
+  outline-offset: -2px;
+}
+.ascii-mark {
+  position: absolute;
+  translate: -50% -50%;
+  width: clamp(42px, 5vw, 62px);
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  touch-action: manipulation;
+  font: normal clamp(25px, 3vw, 38px)/1 var(--pixel);
+  color: #ffdb65;
+  text-shadow:
+    2px 2px #071732,
+    -2px -2px #071732,
+    2px -2px #071732,
+    -2px 2px #071732,
+    0 0 6px #ffd450;
+}
+.ascii-mark:before,
+.ascii-mark:after {
+  position: absolute;
+  top: 50%;
+  translate: 0 -50%;
+  font: normal 0.69em/1 var(--pixel);
+  color: #ffb744;
+}
+.ascii-mark:before {
+  left: 5%;
+  content: '[';
+}
+.ascii-mark:after {
+  right: 5%;
+  content: ']';
+}
+.ascii-mark.ascii-lit {
+  color: #59dfcf;
+}
+.ascii-mark:hover,
+.ascii-mark:focus-visible {
+  color: #fffdea;
+  background: #163650aa;
+  outline: 2px dashed #fff9d0;
+  outline-offset: -1px;
+}
+.ascii-strip,
+.ascii-footer,
+.ascii-controls,
+.ascii-helm {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.ascii-strip {
+  background: #10243a;
+  justify-content: space-between;
+  padding: 6px 16px;
+  border-block: 2px solid #325c70;
+  font-size: 15px;
+  color: #ace3ef;
+}
+.ascii-count {
+  color: #ffd473;
+  white-space: pre;
+  font: normal 23px/1 var(--pixel);
+}
+.ascii-footer {
+  padding: 11px 17px 15px;
+  justify-content: space-between;
+}
+.ascii-log {
+  display: grid;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+}
+.ascii-phase {
+  font-size: 18px;
+  font-weight: 400;
+  color: #ffd575;
+}
+.ascii-note {
+  font-size: 16px;
+}
+.ascii-controls {
+  color: var(--ink);
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.ascii-helm {
+  gap: 6px;
+}
+.ascii-helm .ascii-dir {
+  font-family: system-ui;
+  width: 38px;
+  height: 40px;
+  font-size: 16px;
+  padding: 0;
+}
+.ascii-controls .mini {
+  touch-action: none;
+  user-select: none;
+}
+.ascii-controls .ascii-horn,
+.ascii-controls .ascii-replay {
+  font: normal 16px/1.1 var(--game);
+  padding: 9px 13px 12px;
+}
+@media (max-width: 850px), (max-height: 640px) {
+  .ascii-footer {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 10px 12px 15px;
+  }
+  .ascii-controls {
+    justify-content: space-between;
+  }
+  .ascii-note,
+  .ascii-note:lang(en),
+  .ascii-strip {
+    font-size: 14px;
+  }
+  .ascii-strip {
+    padding: 6px 10px;
+  }
+  .ascii-mark {
+    font-size: 24px;
+  }
+  .ascii-helm .ascii-dir {
+    width: 36px;
+    height: 38px;
+    font-size: 14px;
+  }
+}
+@media (max-width: 490px) {
+  .ascii-controls {
+    gap: 8px;
+    justify-content: center;
+  }
+  .ascii-controls .ascii-horn,
+  .ascii-controls .ascii-replay {
+    padding: 8px 9px 10px;
+    font-size: 14px;
+  }
+  .ascii-mark::before,
+  .ascii-mark::after {
+    font-size: 15px;
+  }
+  .ascii-mark::before {
+    left: 6px;
+  }
+  .ascii-mark::after {
+    right: 6px;
+  }
+  .ascii-helm {
+    gap: 5px;
+  }
+  .ascii-strip {
+    gap: 6px;
+    font-size: 13px;
+  }
+  .ascii-count {
+    font-size: 20px;
+  }
+}
+@media (max-height: 470px) and (orientation: landscape) {
+  .window.trip.trip-ascii {
+    width: min(98vw, 930px);
+  }
+  .ascii-sea {
+    display: grid;
+    grid-template-columns: min(68vw, calc((94dvh - 65px) * 1.777)) 1fr;
+    grid-template-rows: auto 1fr;
+  }
+  .ascii-chart {
+    grid-row: 1/3;
+    grid-column: 1;
+  }
+  .ascii-strip {
+    justify-content: center;
+  }
+  .ascii-strip > span:first-child {
+    display: none;
+  }
+  .ascii-note,
+  .ascii-note:lang(en) {
+    font-size: 13px;
+  }
+  .ascii-controls {
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 6px;
+  }
+  .ascii-helm .ascii-dir {
+    height: 31px;
+    width: 31px;
+  }
+  .ascii-footer {
+    padding: 4px 7px 9px;
+    gap: 7px;
+  }
+  .ascii-phase {
+    font-size: 16px;
+  }
+  .ascii-controls .ascii-horn,
+  .ascii-controls .ascii-replay {
+    font-size: 13px;
+    padding: 6px;
+  }
+}

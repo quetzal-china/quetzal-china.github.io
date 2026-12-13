@@ -495,15 +495,29 @@
         still = false,
         last = -1;
       this.canvas = canvas;
+      canvas.tabIndex = 0;
+      canvas.setAttribute('role', 'button');
+      canvas.setAttribute('aria-label', window.site?.t?.('在夜空放烟花', 'Light a firework') || 'Light a firework');
       this.celebrate = (e) => {
-        if (!motion()) return;
         const box = canvas.getBoundingClientRect();
-        const x = ((e.clientX - box.left) * W) / box.width;
-        const y = ((e.clientY - box.top) * H) / box.height;
-        if (events.length >= 5) events.shift();
-        events.push({ x, y: Math.min(x > 315 ? 55 : 95, y), time: t });
+        const x = e.detail ? ((e.clientX - box.left) * W) / box.width : 207;
+        const y = Math.min(x > 315 ? 55 : 95, e.detail ? ((e.clientY - box.top) * H) / box.height : 43);
+        if (motion()) {
+          if (events.length >= 5) events.shift();
+          events.push({ x, y, time: t });
+        } else {
+          paint(g, landscape, 0, true, []);
+          burst(g, x, y, 22, 0.65, x);
+        }
+        window.IslandTrips?.award?.('beacon-8');
+      };
+      this.celebrateKey = (event) => {
+        if (event.repeat || !['Enter', ' '].includes(event.key)) return;
+        event.preventDefault();
+        canvas.click();
       };
       canvas.addEventListener('click', this.celebrate);
+      canvas.addEventListener('keydown', this.celebrateKey);
       const frame = (now) => {
         const freeze = !motion();
         if (!freeze && !document.hidden) t += Math.max(0, Math.min(0.1, (now - previous) / 1000));
@@ -522,6 +536,7 @@
     destroy() {
       cancelAnimationFrame(this.frame);
       this.canvas.removeEventListener('click', this.celebrate);
+      this.canvas.removeEventListener('keydown', this.celebrateKey);
     }
   };
 })();
