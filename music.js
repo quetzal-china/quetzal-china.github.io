@@ -213,21 +213,32 @@
     request = 0;
   const buffers = new Map();
 
-  function fade() {
+  function fade(immediate = false) {
     if (!current) return;
     const { source, gain } = current;
     const now = context.currentTime;
-    gain.setTargetAtTime(0, now, 0.046);
-    source.stop(now + 0.36);
+    if (immediate) {
+      gain.cancelScheduledValues(now);
+      gain.setValueAtTime(0, now);
+      source.stop(now);
+    } else {
+      gain.setTargetAtTime(0, now, 0.046);
+      source.stop(now + 0.36);
+    }
     current = null;
+  }
+
+  // Unlock the fallback audio from the listener's gesture, before any network wait.
+  async function prepare() {
+    clearTimeout(suspendTimer);
+    if (!context || context.state === 'closed') context = new AudioContext();
+    await context.resume();
   }
 
   async function play(trackIndex = 0) {
     if (!Number.isInteger(trackIndex) || !pieces[trackIndex]) throw new RangeError('Unknown track');
     const id = ++request;
-    clearTimeout(suspendTimer);
-    if (!context || context.state === 'closed') context = new AudioContext();
-    await context.resume();
+    await prepare();
     if (id !== request || current?.track === trackIndex) return;
     voices ??= instruments();
     impulse ??= ambience(context);
@@ -258,15 +269,15 @@
     current = { source, gain: output.gain, track: trackIndex };
   }
 
-  function stop() {
+  function stop(immediate = false) {
     ++request;
     if (!context) return;
-    fade();
+    fade(immediate);
     clearTimeout(suspendTimer);
     suspendTimer = setTimeout(() => {
       if (context.state === 'running') context.suspend().catch(() => {});
     }, 420);
   }
 
-  window.airwaves = { play, stop };
+  window.airwaves = { play, stop, prepare };
 })();

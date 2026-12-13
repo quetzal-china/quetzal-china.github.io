@@ -148,3 +148,122 @@
     padding-right: 3px;
   }
 }
+
+.radio-badge {
+  width: 32px;
+  height: 20px;
+  image-rendering: pixelated;
+  filter: drop-shadow(1px 2px #884126);
+}
+.radio-mode {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font: 400 17px/1.2 var(--game);
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+.radio-mode:before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  box-shadow: 0 0 0 2px #0a2238;
+  background: currentColor;
+}
+.radio-room[data-state='idle'] .radio-mode {
+  color: #c7e7fa;
+}
+.radio-room:is([data-state='connecting'], [data-state='retry'], [data-state='buffering'], [data-state='switching'])
+  .radio-mode {
+  color: #ffda63;
+}
+.radio-room[data-state='live'] .radio-mode {
+  color: #85ffd8;
+}
+.radio-room:is([data-state='local'], [data-state='silent']) .radio-mode {
+  color: #ffbe84;
+}
+.radio-room[data-state='local'] .radio-scale:after {
+  left: 29%;
+}
+.radio-room:is([data-state='blocked'], [data-state='paused']) .radio-mode {
+  color: #ffedb8;
+}
+.radio-room:is([data-state='connecting'], [data-state='retry'], [data-state='buffering']) .radio-scale:after {
+  animation: scan-frequency 1.4s steps(14) infinite alternate;
+}
+@keyframes scan-frequency {
+  from {
+    transform: translateX(-38px);
+  }
+  to {
+    transform: translateX(12px);
+  }
+}
+.radio-stop {
+  width: 11px;
+  height: 11px;
+  display: inline-block;
+  background: currentColor;
+}
+.radio-buttons .radio-open .ico {
+  width: 12px;
+  height: 12px;
+}
+.radio-buttons .mini {
+  padding-inline: 10px;
+}
+.radio-buttons .radio-retry {
+  background: #dff7ed;
+}
+.radio-buttons .radio-local {
+  background: #fcedc4;
+}
+.radio-panel {
+  gap: 11px;
+}
+@media (max-width: 600px) {
+  .radio-band {
+    padding: 9px 11px;
+    gap: 9px;
+  }
+  .radio-call {
+    font-size: 21px;
+    letter-spacing: 0;
+  }
+  .radio-mode {
+    font-size: 15px;
+  }
+  .radio-buttons .mini {
+    padding-inline: 6px;
+    font-size: 14px;
+    gap: 5px;
+    min-height: 39px;
+  }
+  .radio-panel {
+    padding: 12px 10px 14px;
+  }
+  .radio-copy {
+    font-size: 15px;
+  }
+  .radio-buttons .mini:lang(en) {
+    min-height: 38px;
+    font-size: 14px;
+  }
+}
+@media (max-width: 360px) {
+  .radio-buttons .mini {
+    padding-inline: 4px;
+    font-size: 13px;
+  }
+  .radio-buttons .radio-open .ico {
+    display: none;
+  }
+  .radio-stop {
+    width: 9px;
+    height: 9px;
+  }
+  .radio-room .radio-scale:after {
+    animation: none !important;
+  }
+}
