@@ -322,28 +322,35 @@
     }
   }
 
-  function dance(t, encore) {
-    const bounce = t * 1.55,
-      phase = bounce % 1;
-    const hop = 4 * phase * (1 - phase);
-    const accent = encore >= 0 && encore < 0.9 ? sin((PI * encore) / 0.9) : 0;
-    const step = sin(bounce * PI);
-    const x = 40 + round(7 * sin(t * 1.88));
-    const lift = round(hop * (floor(bounce) % 4 === 2 ? 11 : 3) + accent * 13);
-    const y = 101 - lift;
-    const wave = round(4 * step + 6 * accent);
-    // The supplied two square eyes and four short legs, with a small stride on each beat.
-    fill(coral, x + 8, y, 32, 23);
-    fill(coral, x, y + 8 - wave, 9, 8);
-    fill(coral, x + 39, y + 8 + wave, 9, 8);
-    const blink = t % 5.2 > 5.04;
-    for (const i of [12, 32]) fill(black, x + i, y + (blink ? 7 : 4), 4, blink ? 1 : 4);
-    for (const [i, u] of [8, 16, 28, 36].entries()) {
-      const dir = i % 2 === 1 ? 1 : -1;
-      const stride = round(step * dir * 2);
-      fill(coral, x + u, y + 22, 4, 4);
-      fill(coral, x + u + stride, y + 26, 4, 5 + min(0, stride));
-    }
+  // Hold each silhouette for a beat. Reach and tuck in short, hand-timed
+  // sequences, leaving the four feet planted on the pier throughout.
+  // Columns: tick (12 Hz), left reach, right reach, left and right height.
+  const poses = [
+    [0, 8, 8, 0, 0],
+    [23, 6, 8, 1, 0], [24, 4, 6, 2, 1], [25, 2, 4, 3, 2], [26, 2, 2, 3, 3],
+    [34, 4, 2, 2, 3], [35, 6, 3, 1, 2], [36, 8, 5, 0, 1], [37, 8, 8, 0, 0],
+    [61, 8, 8, 0, -1], [62, 8, 8, 0, -2], [67, 8, 8, 0, -1], [68, 8, 8, 0, 0],
+    [89, 8, 6, 0, 1], [90, 8, 4, 0, 2], [91, 8, 2, 0, 3],
+    [105, 8, 4, 0, 2], [106, 8, 6, 0, 1], [107, 8, 8, 0, 0],
+    [143, 6, 7, 1, 1], [144, 4, 5, 2, 2], [145, 2, 3, 3, 3],
+    [158, 3, 5, 2, 2], [159, 5, 7, 1, 1], [160, 7, 8, 0, 0], [161, 8, 8, 0, 0],
+  ];
+
+  function listen(t) {
+    const tick = floor(t * 12) % 192;
+    const [, left, right, ly, ry] = poses.findLast(([at]) => tick >= at);
+    const x = 40;
+    const y = 101 + Number((tick >= 25 && tick < 34) || (tick >= 145 && tick < 158));
+    fill(coral, x + 8, y, 32, 124 - y);
+    fill(coral, x + 8 - left, y + 8 + ly, left, 8);
+    fill(coral, x + 40, y + 8 + ry, right, 8);
+    for (const u of [8, 16, 28, 36]) fill(coral, x + u, 124, 4, 7);
+
+    // A look towards the receiver, then back to the water. Clicks only cue
+    // the fireworks and whale, so repeated clicks cannot restart a gesture.
+    const glance = tick >= 56 && tick < 78 ? 1 : 0;
+    const blink = tick === 27 || tick === 28 || tick === 85 || tick === 141 || tick === 142 || tick === 185;
+    for (const u of [12, 32]) fill(black, x + u + glance, y + (blink ? 6 : 4), 4, blink ? 1 : 4);
     for (let v = 144; v < 180; v += 6)
       for (let u = 0; u < 48; u += 4) {
         const wind = sin(v * 0.84 + t * 3.6 + u * 0.19);
@@ -374,7 +381,7 @@
     }
     breach(age < 3.9 ? age : (t + 9) % 11);
     pier(t);
-    dance(t, age);
+    listen(t);
     if (!littleEndian) {
       for (let i = 0; i < pixels.length; i++) {
         const word = pixels[i];
