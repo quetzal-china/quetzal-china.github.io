@@ -112,20 +112,19 @@
   let music = false,
     cycleTimer;
   function syncMusic() {
-    const remote = airwaves.video;
-    music = airwaves.active || !!remote;
-    const title = remote ? remote.artist + ' · MV' : tracks[airwaves.index].title;
+    music = airwaves.active;
+    const title = tracks[airwaves.index].title;
     const song = $('.song');
     song.textContent = title;
     song.style.maxWidth = title.length > 11 ? 'min(9em, 25vw)' : '';
     song.style.whiteSpace = 'nowrap';
     song.style.overflow = 'hidden';
     song.style.textOverflow = 'ellipsis';
-    $('.sound').classList.toggle('playing', airwaves.phase === 'playing');
-    $('.play-toggle').innerHTML = icon(remote ? 'close' : music ? 'pause' : 'play');
+    $('.sound').classList.toggle('playing', airwaves.phase === 'playing' || airwaves.phase === 'stream');
+    $('.play-toggle').innerHTML = icon(airwaves.streaming ? 'stop' : music ? 'pause' : 'play');
     $('.listen').setAttribute('aria-pressed', music);
-    const caption = remote
-      ? t('关闭 B 站播放器', 'Stop Bilibili')
+    const caption = airwaves.streaming
+      ? t('停止音乐', 'Stop music')
       : music
         ? t('暂停音乐', 'Pause music')
         : t('播放音乐', 'Play music');
@@ -516,9 +515,9 @@
       translate();
     },
     radio: () => {
-      if (airwaves.video) airwaves.stop(true);
+      if (airwaves.streaming) airwaves.stop(true);
       const prior = airwaves.index;
-      const local = tracks[prior].src && !tracks[prior].local ? 0 : prior;
+      const local = Number.isInteger(tracks[prior].score) || tracks[prior].local ? prior : 0;
       let restoring = false;
       openIslandRadio({
         set: (on) => sound(on, true, restoring ? prior : local),

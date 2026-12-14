@@ -68,7 +68,7 @@
 
 ## 唱片室与音乐来源
 
-WIM 的 All The Way Home 和 HYBS 的 Dancing With My Phone 使用 [B 站外链播放器](https://player.bilibili.com/)。点选后才连接播放器。收起画面可在当前页面继续听，仍会传输视频，受网络、浏览器与嵌入许可限制。出现限制时可跳到原页或选择本机音频。直播与 MV 播放需要连接各自的平台。
+WIM 的 All The Way Home 和 HYBS 的 Dancing With My Phone 使用 [B 站外链播放器](https://player.bilibili.com/)。选中在线曲目后，页面在后台连接播放器，只显示唱片。关闭唱片室、切换天色和进入游戏都能继续收听。在线曲目由设备调节音量，停止后再次播放会从头开始。播放器仍会传输视频数据。若浏览器限制播放，可点曲目旁的「＋」选择本机音频。
 
 要添加公开曲目，在 `music.js` 的 `records` 数组末尾加入带唯一 id、title、artist 和 bvid 的记录，或为有权公开的同源音频设置 src。不要把私人云盘地址或授权参数放入仓库。新曲目应先测试封面、切歌与恢复播放，再运行下方的打包命令。
 

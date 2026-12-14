@@ -1,121 +1,22 @@
 .window.trip.trip-music {
   width: 1030px;
 }
-/* The official player controls its own timeline and playback status. */
-.records:not([data-phase='video']) :is(.rc-slot, .rc-help, .rc-mv-tools),
-.records[data-phase='video'] :is(.rc-art, .rc-transport, .rc-lcd time) {
-  display: none;
-}
-.rc-video {
-  display: block;
-  width: 100%;
-  aspect-ratio: 16/9;
-  border: 0;
-  background: #121727;
-}
-.rc-slot:empty {
-  display: none;
-}
-.rc-mv-tools {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin: 12px 0;
-}
-.records .rc-mv-tools .mini {
-  min-height: 39px;
-  padding: 7px 10px 9px;
-  font: normal 15px/1.15 var(--game, monospace);
-}
-.rc-help {
-  color: #245169;
-  font-size: 14px;
-  margin: 8px 0 0;
-}
-.rc-alt,
 .rc-bind {
   color: #075c70;
   min-height: 41px;
   min-width: 29px;
-  font: normal 16px/1 var(--game, monospace);
-}
-.rc-bind {
   font: 700 19px/1 sans-serif;
 }
-.rc-pop.window {
-  width: min(810px, 96vw);
-}
-.rc-pop strong {
-  margin-right: auto;
-}
-.rc-pop .win-head,
-.rc-popup-links {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-.rc-popup-links {
-  justify-content: center;
-  padding: 6px;
-}
-.rc-popup-links a {
+.rc-bind:hover {
   text-decoration: underline;
 }
-.rc-remote {
-  display: flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  padding: 3px 6px;
-  font: normal 15px/1.2 var(--game, monospace);
-  color: #fff4cf;
-  background: #18223b;
-  border-bottom: 2px solid #15162d;
-}
-.dock > .rc-remote {
-  position: absolute;
-  left: 0;
-  bottom: calc(100% + 10px);
-  z-index: 20;
-  border: 2px solid var(--ink);
-  border-radius: 4px;
-  box-shadow: 0 3px var(--ink);
-}
-.rc-remote button,
-.rc-pop button {
-  cursor: pointer;
-  min-height: 31px;
-  padding: 3px 10px;
-  font: inherit;
-}
-.rc-remote button:last-child,
-.rc-pop button:last-child {
-  color: #14162b;
-  background: #ffdc65;
-  border-radius: 3px;
-}
-.rc-remote button:hover,
-.rc-pop button:hover,
-.rc-bind:hover,
-.rc-alt:hover {
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-.rc-remote button:focus-visible {
-  outline: 2px solid #ffe578;
-  outline-offset: -1px;
+.rc-device {
+  color: #315477;
+  margin-left: auto;
+  font-size: 14px;
+  text-align: right;
 }
 @media (max-width: 470px) {
-  .records .rc-mv-tools {
-    display: grid;
-    grid-template-columns: repeat(2, 1fr);
-  }
-  .records .rc-mv-tools .mini {
-    text-align: center;
-  }
   .rc-row:is([data-record='home'], [data-record='phone']) .rc-track strong {
     white-space: normal;
     line-height: 1.2;
@@ -188,7 +89,7 @@
   color: #a9eff2;
   flex-shrink: 0;
 }
-.records[data-phase='playing'] .rc-lcd span {
+.records:is([data-phase='playing'], [data-phase='stream']) .rc-lcd span {
   color: #a3f391;
 }
 .records[data-phase='error'] .rc-lcd span {

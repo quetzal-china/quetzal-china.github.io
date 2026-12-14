@@ -250,13 +250,13 @@
       }, 1800);
     }
     function quiet() {
-      if (airwaves.active && resumeTrack < 0) resumeTrack = airwaves.index;
-      if (airwaves.active || airwaves.video) airwaves.stop(true);
+      if (airwaves.active && !airwaves.streaming && resumeTrack < 0) resumeTrack = airwaves.index;
+      if (airwaves.active) airwaves.stop(true);
     }
     function restore() {
       const track = resumeTrack;
       resumeTrack = -1;
-      if (track >= 0 && !airwaves.active && !airwaves.video && airwaves.index === track) airwaves.play(track);
+      if (track >= 0 && !airwaves.active && airwaves.index === track) airwaves.play(track);
     }
     function fail() {
       if (dead || blocked) return;
