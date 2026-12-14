@@ -624,6 +624,7 @@
     );
     $('.hint-nav', d.body).append(
       button(t('留在岛上', 'Keep exploring'), d.close),
+      ...(motion() ? [button(t('重播归航', 'Replay'), () => scene.replay())] : []),
       button(
         t('回到首页', 'Title screen'),
         () => {
@@ -634,6 +635,7 @@
         'house',
       ),
     );
+    d.pause = (paused) => scene.pause(paused);
     d.destroy = () => scene.destroy();
   }
 

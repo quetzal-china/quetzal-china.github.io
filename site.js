@@ -502,6 +502,7 @@
   }
   const actions = {
     profiles: () => IslandProfiles.open(),
+    pv: () => IslandCinema.open(),
     trips: () => IslandTrips.open(),
     album: () => IslandAlbum.open(),
     records: () => IslandTrips.go('music'),

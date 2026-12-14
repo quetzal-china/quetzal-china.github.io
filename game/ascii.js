@@ -7,6 +7,16 @@
     TAU = Math.PI * 2;
   const { sin, cos, hypot, abs, floor, round, max, min } = Math;
   const clamp = (v, a, b) => max(a, min(b, v));
+  const ease = (u) => {
+    const v = clamp(u, 0, 1);
+    return v * v * (3 - 2 * v);
+  };
+  // Let the whale rise out of the sea before joining its regular flight arc.
+  // The final position and velocity agree with the original 12-second loop.
+  function whaleTime(sim, t) {
+    const dt = t - sim.breach;
+    return ((dt + 2.5) % 12) - (sim.summoned ? 2.35 * (1 - ease(dt / 1.15)) : 0);
+  }
   const bits = {
     '.': [0, 0, 0, 0, 0, 4, 0],
     ',': [0, 0, 0, 0, 0, 4, 8],
@@ -285,15 +295,69 @@
         put(i % 3 ? '.' : '+', x + cos(u) * r, y + sin(u) * r * 0.4, max(2, k - floor(age * 3.5)));
       }
     }
-    function whale(age) {
+    function spray(x, y, dt, landing) {
+      if (dt < 0 || dt >= 1.9) return;
+      for (let i = 0; i < 66; i++) {
+        const v = rand(i, 14),
+          u = rand(27, i),
+          a = dt - v * 0.38;
+        if (a < 0) continue;
+        const fly = 0.65 + 0.65 * u;
+        const phase = a / fly;
+        if (phase > 1) continue;
+        const dx = (i % 2 ? 1 : -1) * (10 + (18 + 79 * v) * a);
+        const dy = (landing ? 70 : 54) * (1.4 - v) * phase * 4 * (1 - phase);
+        const glyph = phase < 0.16 ? (dx < 0 ? '\\' : '/') : i % 7 === 0 ? '+' : phase > 0.75 ? ',' : '.';
+        put(glyph, x + dx, y - dy, phase < 0.6 && i % 5 === 0 ? 15 : 8 - floor(phase * 4));
+      }
+      for (let i = 0; i < 3; i++) ripple(x, y, dt - i * 0.21, 8 - i);
+    }
+    function echoArc(x, y, age) {
+      if (age < 0 || age > 1.9) return;
+      for (let j = 0; j < 3; j++) {
+        const u = (age - j * 0.19) / 1.5;
+        if (u < 0 || u > 1) continue;
+        const r = 19 + u * 106;
+        for (let i = -7; i <= 7; i++) {
+          const a = i * 0.085 - 0.11;
+          put(i % 4 ? '.' : '+', x + r * cos(a), y + r * sin(a), u < 0.48 ? 14 : floor(8 - u * 6));
+        }
+      }
+    }
+    function whale(age, animated) {
       if (age < 0 || age > 7.2) return;
       const u = age / 7.2,
         x = 89 + u * 387,
         y = 199 - 106 * sin(u * Math.PI);
-      ripple(125, 219, age - 0.54);
-      ripple(428, 207, age - 5.5);
+      if (animated) {
+        spray(136, 212, age - 0.2, false);
+        spray(453, 207, age - 5.5, true);
+        echoArc(x + 60, y - 7, age - 2.68);
+      }
       const tilt = cos(u * Math.PI) * 0.59;
       const fade = min(1, age, 7.2 - age);
+      // The wavelets directly beneath the whale catch its starlit reflection.
+      for (let k = 0; k < 38; k++) {
+        const yy = rand(k, 15);
+        const xx = (rand(k, 18) - 0.5) * (126 - yy * 57);
+        put(
+          k % 4 ? '-' : '~',
+          x + xx + sin(age * 5 + yy * 17) * 7,
+          179 + yy * 46 + 3 * sin(age * 4 + xx),
+          round(fade * (6 - yy * 4)),
+        );
+      }
+      for (let k = 0; k < 40; k++) {
+        const trail = rand(k, 219);
+        const tx = x - 61 - trail * 92;
+        const ty =
+          y +
+          tilt * (x - tx) +
+          37 * trail * trail +
+          (rand(6, k) - 0.5) * (18 + trail * 45) +
+          sin(age * 3 + k) * 3;
+        put(k % 11 ? '.' : '+', tx, ty, round(fade * (8 - 6 * trail)));
+      }
       for (let j = -4; j <= 4; j++)
         for (let i = -12; i <= 12; i++) {
           const xx = i * 6,
@@ -312,6 +376,10 @@
             ty,
             max(1, round(tone)),
           );
+          if (j < 0 && radius < 0.87 && rand(i, j + 16) > 0.66) {
+            const bright = sin(4.2 * age + i * 0.51 + j * 0.7);
+            put(bright > 0.63 ? '*' : '+', tx, ty, bright > 0.63 ? 15 : bright > -0.2 ? 14 : 7);
+          }
           if (i === 8 && j === 0) put('O', tx, ty, 15);
         }
       for (let i = 0; i < 6; i++) {
@@ -430,7 +498,7 @@
       water(t);
       if (sim.stage === 3) {
         squall(t, sim.calm);
-        whale((t - sim.breach + 2.5) % 12);
+        whale(sim.still ? 3.55 : whaleTime(sim, t), !sim.still);
       }
       if (sim.stage >= 4) mist(sim, t);
       if (sim.pulse !== null) ripple(sim.pulse.x, sim.pulse.y, t - sim.pulse.t);
@@ -480,11 +548,13 @@
       dir: 1,
       stage: [5, 4, 3, 2, 1].find((n) => has('ascii-' + n)) || 0,
       fog: Number.isInteger(saved.fog) ? clamp(saved.fog, 0, 3) : 0,
-      taken: Number.isInteger(saved.taken) ? clamp(saved.taken, 0, 6) : 0,
-      score: Number.isInteger(saved.score) ? clamp(saved.score, 0, 2) : 0,
+      taken: has('ascii-1') ? 7 : Number.isInteger(saved.taken) ? clamp(saved.taken, 0, 6) : 0,
+      score: has('ascii-2') ? 3 : Number.isInteger(saved.score) ? clamp(saved.score, 0, 2) : 0,
       moving: false,
       target: null,
       breach: 0,
+      summoned: false,
+      still: !motion(),
       pulse: null,
     };
     const events = new AbortController(),
@@ -516,7 +586,9 @@
     );
     const draw = scene(c.getContext('2d', { alpha: false }));
     const waypoints = el('div', 'ascii-waypoints');
-    chart.append(c, waypoints);
+    const camera = el('div', 'ascii-camera');
+    camera.append(c, waypoints);
+    chart.append(camera);
     const footer = el('div', 'ascii-footer'),
       controls = el('div', 'ascii-controls'),
       helm = el('div', 'ascii-helm');
@@ -524,7 +596,14 @@
       note = el('span', 'ascii-note');
     const log = el('div', 'ascii-log');
     log.setAttribute('aria-live', 'polite');
-    log.append(phase, note);
+    const whaleNote = t(
+      '鲸身跃起，黑潮拦住去路。鸣笛破浪，驶向西边的 ! 挑战渊潮巨触。',
+      'The whale leaps. Sound your horn to calm the black tide. Sail to ! and face the Undertow.',
+    );
+    // Reserve the longest line during this sequence so the horn and sea stay in place.
+    const measure = el('span', 'ascii-measure', whaleNote);
+    measure.setAttribute('aria-hidden', 'true');
+    log.append(phase, note, measure);
     const holder = el('div', 'ascii-strip');
     const legend = el('span', '', t('点击航标或用方向键航行', 'Tap a marker or use arrow keys'));
     const count = el('span', 'ascii-count');
@@ -539,6 +618,52 @@
     footer.append(log, controls);
     root.append(chart, holder, footer);
     d.body.replaceChildren(root);
+
+    // Stage III, in the same 576 × 324 coordinates as the sea. Keep the west
+    // marker and player within the frame even on a narrow phone. Controls live
+    // outside the camera; both canvas and marker use the same optical transform.
+    let shot = null;
+    function focusWhale() {
+      if (shot || !motion() || keys.size || pad || (sim.target && !sim.target.mark)) return;
+      const left = max(0, min(58, sim.x - 30));
+      const right = min(W, max(422, sim.x + 30));
+      const bottom = max(263, sim.y + 19);
+      const zoom = min(1.4, W / (right - left), H / (bottom - 38));
+      if (zoom <= 1.04) return;
+      const hw = W / (2 * zoom),
+        hh = H / (2 * zoom);
+      // Clamp the focus so neither the field edges nor the control strip move.
+      const cx = clamp(269 + (sim.x - 411) * 0.08, max(hw, right - hw), min(left + hw, W - hw));
+      const cy = clamp(154 + (sim.y - 213) * 0.15, max(hh, bottom - hh), min(38 + hh, H - hh));
+      shot = { start: clock, zoom, x: W / 2 - cx * zoom, y: H / 2 - cy * zoom, weight: 0 };
+    }
+    function steerCamera() {
+      if (!shot || shot.release) return;
+      // Start from the last *presented* frame; repeated keys must not restart the pullback.
+      shot.release = { clock, weight: shot.weight };
+    }
+    function presentCamera() {
+      if (!shot) return;
+      const { start, zoom, x, y, release } = shot;
+      const age = clock - start;
+      const weight = release
+        ? release.weight * (1 - ease((clock - release.clock) / 0.32))
+        : ease((age - 0.22) / 1.18) * (1 - ease((age - 2.8) / 1.52));
+      if (sim.still || sim.stage !== 3 || (weight === 0 && (release || age > 2.8))) {
+        shot = null;
+        camera.style.removeProperty('transform');
+        waypoints.firstElementChild?.style.removeProperty('transform');
+        return;
+      }
+      if (weight === shot.weight && shot.mark === waypoints.firstElementChild) return;
+      shot.weight = weight;
+      shot.mark = waypoints.firstElementChild;
+      const scale = 1 + (zoom - 1) * weight;
+      camera.style.transform =
+        'translate(' + (x * weight * 100) / W + '%, ' + (y * weight * 100) / H + '%) scale(' + scale + ')';
+      // The mark's center follows the camera but its CSS hit size stays constant.
+      if (shot.mark) shot.mark.style.transform = 'scale(' + 1 / scale + ')';
+    }
 
     function save() {
       write({ x: round(sim.x), y: round(sim.y), taken: sim.taken, score: sim.score, fog: sim.fog });
@@ -593,10 +718,7 @@
           '海底传来一声低鸣。驶到 ? 附近，再鸣笛回应。',
           'A low call rises from below. Reach the ? and sound your horn.',
         ),
-        t(
-          '鲸身跃起，黑潮拦住去路。鸣笛破浪，驶向西边的 ! 挑战渊潮巨触。',
-          'The whale leaps. Sound your horn to calm the black tide. Sail to ! and face the Undertow.',
-        ),
+        whaleNote,
         sim.fog === 3
           ? t('雾里传来钟响。驶向 ! ，迎战沉钟水母。', 'A bell tolls. Sail to ! and face the Drowned Bell.')
           : t(
@@ -633,6 +755,9 @@
         const lit = n === 1 && tune.indexOf(i) < sim.score;
         b.classList.toggle('ascii-lit', lit);
         b.setAttribute('aria-label', name + (lit ? t(' · 已触响', ' · Rung') : ''));
+        b.onpointerdown = (e) => {
+          if (shot && e.button === 0) b.setPointerCapture(e.pointerId);
+        };
         b.onclick = () => sail(x, y, true);
         waypoints.append(b);
       });
@@ -645,6 +770,7 @@
     }
     function sail(x, y, mark = false) {
       if (!playing) return;
+      steerCamera();
       sim.target = { x: clamp(x, 25, W - 25), y: clamp(y, 192, H - 27), mark };
       root.dataset.sailing = 'true';
       c.focus({ preventScroll: true });
@@ -656,7 +782,8 @@
       if (!has(id)) award(id);
       chime('win');
       near = -1;
-      stop();
+      if (sim.stage === 3) sim.target = null;
+      else stop();
       save();
       update();
       c.focus({ preventScroll: true });
@@ -666,13 +793,21 @@
       return spot ? hypot(sim.x - spot[0], sim.y - spot[1]) : Infinity;
     }
     function ring() {
+      if (!playing || !alive || battling || document.hidden) return;
       sim.pulse = { x: sim.x, y: sim.y, t: clock };
       if (sim.stage === 2 && distance(0) <= 33) {
+        focusWhale();
         sim.breach = clock;
+        sim.summoned = true;
         next();
       } else if (sim.stage >= 3) {
         chime(246.94);
-        sim.breach = clock;
+        // A second horn parts the tide without teleporting an airborne whale.
+        if (sim.stage === 3 && whaleTime(sim, clock) > 7.2) {
+          sim.breach = clock;
+          sim.summoned = true;
+          focusWhale();
+        }
         sim.calm = true;
         update();
         if (sim.stage === 3)
@@ -776,17 +911,39 @@
     horn.onclick = ring;
     reset.onclick = () => {
       stop();
-      Object.assign(sim, { stage: 0, taken: 0, score: 0, fog: 0, calm: false, x: 236, y: 230, pulse: null });
+      Object.assign(sim, {
+        stage: 0,
+        taken: 0,
+        score: 0,
+        fog: 0,
+        calm: false,
+        x: 236,
+        y: 230,
+        pulse: null,
+        breach: 0,
+        summoned: false,
+      });
       near = -1;
       save();
       update();
       c.focus({ preventScroll: true });
       request();
     };
-    listen(c, 'click', (e) => {
+    // Remember the world point under the finger even when the lens is moving.
+    function atPointer(e) {
       const r = c.getBoundingClientRect();
-      const x = ((e.clientX - r.left) * W) / r.width,
-        y = ((e.clientY - r.top) * H) / r.height;
+      return { x: ((e.clientX - r.left) * W) / r.width, y: ((e.clientY - r.top) * H) / r.height };
+    }
+    let pressedAt = null;
+    listen(c, 'pointerdown', (e) => {
+      pressedAt = e.isPrimary && e.button === 0 && shot ? atPointer(e) : null;
+    });
+    listen(c, 'pointercancel', () => {
+      pressedAt = null;
+    });
+    listen(c, 'click', (e) => {
+      const { x, y } = pressedAt || atPointer(e);
+      pressedAt = null;
       if (y < horizon) {
         sim.pulse = { x, y, t: clock };
         chime(659);
@@ -804,8 +961,10 @@
       const b = el('button', 'mini ascii-dir ascii-' + key, glyph);
       b.setAttribute('aria-label', label);
       b.onpointerdown = (e) => {
+        if (!playing || battling) return;
         e.preventDefault();
         b.setPointerCapture(e.pointerId);
+        steerCamera();
         pad = key;
         sim.target = null;
         request();
@@ -836,6 +995,7 @@
       const key = e.key.toLowerCase();
       if (Object.hasOwn(directions, key)) {
         e.preventDefault();
+        steerCamera();
         keys.add(key);
         sim.target = null;
         request();
@@ -858,6 +1018,7 @@
       const animated = motion(),
         dt = previous === null ? 1 / 60 : clamp((time - previous) / 1000, 0, 0.06);
       previous = time;
+      sim.still = !animated;
       if (animated) clock += dt;
       let dx = 0,
         dy = 0;
@@ -888,6 +1049,7 @@
       if (root.dataset.sailing !== sailing) root.dataset.sailing = sailing;
       if (moving && !sim.moving) save();
       draw(sim, clock);
+      presentCamera();
       if (animated || sim.moving) request();
       else previous = null;
     }
@@ -896,6 +1058,14 @@
     }
     const reduced = matchMedia('(prefers-reduced-motion:reduce)');
     listen(reduced, 'change', request);
+    listen(document, 'visibilitychange', () => {
+      previous = null;
+      if (document.hidden) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+        pressedAt = null;
+      } else request();
+    });
     d.pause = (paused) => {
       playing = !paused;
       previous = null;

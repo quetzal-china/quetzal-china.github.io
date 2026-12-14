@@ -1,26 +1,22 @@
-// Bellport, after the storm. Two hand-painted canvas planes enclose the bay.
+// Bellport, after the storm. The camera travels from the smallest signal
+// to the lit headland. Thirteen boats stay in the bay after the sunrise.
 (() => {
   'use strict';
-  const W = 480,
-    H = 200,
-    horizon = 120,
-    lanternX = 391,
-    lanternY = 38;
-  const round = Math.round,
-    tau = Math.PI * 2;
+  const lanternX = 391;
+  const round = Math.round;
   const ink = '#090f34',
     light = '#fff5af';
   function sheet() {
     const canvas = document.createElement('canvas');
-    canvas.width = W;
-    canvas.height = H;
+    canvas.width = 480;
+    canvas.height = 200;
     return canvas;
   }
   function pixel(g, c, x, y, w = 1, h = 1) {
     g.fillStyle = c;
     g.fillRect(round(x), round(y), round(w), round(h));
   }
-  function oval(g, c, x, y, r, s = r) {
+  function smallOval(g, c, x, y, r, s = r) {
     for (let j = -s; j <= s; j++) {
       const half = round(r * Math.sqrt(1 - (j * j) / (s * s)));
       pixel(g, c, x - half, y + j, 2 * half + 1);
@@ -33,133 +29,20 @@
     lamp.addColorStop(1, color.slice(0, 7) + '00');
     pixel(g, lamp, x - r, y - r, 2 * r, 2 * r);
   }
-  function wash(g, from, to, colors) {
-    const grad = g.createLinearGradient(0, from, 0, to);
-    colors.forEach((c, i) => grad.addColorStop(i / (colors.length - 1), c));
-    pixel(g, grad, 0, from, W, to - from);
-  }
-  function glint(g, x, y, r, color) {
-    pixel(g, color, x - r, y, 2 * r + 1);
-    pixel(g, color, x, y - r, 1, 2 * r + 1);
-    pixel(g, '#fffde4', x, y);
-  }
 
+  // This is the same two-tier headland used in the original epilogue.
   function paintBay() {
-    const back = sheet(),
-      headland = sheet();
-    const stars = [],
-      ripples = [],
-      fireflies = [];
-    let g = back.getContext('2d'),
-      seed = 9512;
+    const headland = sheet();
+    const g = headland.getContext('2d', { willReadFrequently: true });
+    let seed = 2685804593;
     const pick = (n) => Math.floor(((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296) * n);
     const choose = (list) => list[pick(list.length)];
     const dot = (...args) => pixel(g, ...args);
 
-    wash(g, 0, horizon, ['#060b35', '#091654', '#101e73', '#123b91', '#1085be']);
-    glow(g, 100, 41, 49, '#3cb1ff55');
-    // A diagonal stream of fine stars and a warm crescent.
-    for (let i = 0; i < 1150; i++) {
-      const x = pick(360),
-        y = 102 - 0.41 * x + (pick(29) - pick(29));
-      dot(choose(['#aaaaef38', '#4fb4fa6a', '#53f4fa69', '#6118eb66']), x, y);
-    }
-    for (let i = 0; i < 285; i++) {
-      const x = pick(W),
-        y = pick(103);
-      dot(choose(['#a3d9ff', '#a6b0f8', '#5d80d7', '#b3e9e0']), x, y);
-      if (i % 5 === 0) stars.push([x, y, pick(68)]);
-      if (i % 10 === 0) glint(g, x, y, 1, '#b2e7ff');
-    }
-    glow(g, 99, 41, 24, '#fbc27468');
-    for (let y = -13; y <= 13; y++) {
-      for (let x = -13; x <= 13; x++) {
-        if (x * x + y * y <= 164 && (x + 5) ** 2 + (y + 3) ** 2 > 150) {
-          dot(x * x + y * y > 140 ? '#ffd587' : '#fffad2', 99 + x, 41 + y);
-        }
-      }
-    }
-    // Stacked cumulus contours. The moon strikes their upper-left edges.
-    function cloud(x, y, r) {
-      oval(g, '#2492ce', x - 1, y - 1, r, r);
-      oval(g, '#15559f', x, y, r, r);
-      oval(g, '#143985', x + 2, y + 2, r - 1, r - 1);
-      oval(g, '#0e2468', x + 3, y + 5, r - 2, r - 2);
-      if (r > 8) {
-        for (let j = 0; j < 8; j++) {
-          const a = 3.1 + j * 0.28;
-          const u = round(x + Math.cos(a) * (r - 1));
-          const v = round(y + Math.sin(a) * (r - 1));
-          const s = Math.max(2, round(r * (0.18 + 0.064 * Math.cos(a * 13))));
-          oval(g, '#238dca', u - 1, v - 1, s);
-          oval(g, '#1657a1', u, v, s);
-          oval(g, '#16377e', u + 1, v + 1, s - 1);
-          dot('#4fccec', u - 2, v - s, 2);
-        }
-      }
-      for (let j = 0; j < 6; j++) {
-        const a = pick(r) - r,
-          b = round(Math.sqrt(r * r - a * a));
-        dot('#49c4ec', x + a - 2, y - b, pick(3) + 1);
-      }
-    }
-    for (let i = 0; i < 40; i++) cloud(4 + i * 13, 117 + pick(4), 4 + pick(8));
-    for (let i = 0; i < 22; i++) {
-      const x = 230 + i * 13;
-      cloud(x, Math.min(118, 65 + Math.abs(x - 366) * 0.45) + pick(9), 10 + pick(16));
-    }
-    for (let i = 0; i < 17; i++) {
-      const x = 263 + i * 15;
-      cloud(x, Math.min(118, 92 + Math.abs(x - 396) * 0.34) + pick(8), 10 + pick(13));
-    }
-    for (let i = 0; i < 42; i++) {
-      const x = 252 + pick(232);
-      cloud(x, Math.min(120, 81 + Math.abs(x - 366) * 0.38) + pick(17), 4 + pick(6));
-    }
-    for (let x = 0; x < W; x++) {
-      const y = round(111 + 4 * Math.sin(x * 0.052) + 3 * Math.cos(x * 0.092) + pick(2));
-      dot('#125299', x, y, 1, 121 - y);
-      const front = round(114 + 3 * Math.sin(x * 0.075) + 2 * Math.cos(x * 0.12) + pick(2));
-      dot('#112e69', x, front, 1, 121 - front);
-      if (pick(8) === 0) dot('#fbe58d', x, front + 1, 1 + pick(2));
-    }
-    for (let j = 0; j < 11; j++) {
-      const x = 25 + j * 5;
-      const y = 113 + round(2 * Math.sin(1.23 * j));
-      dot('#0d2159', x, y, 6, horizon - y);
-      dot('#151b54', x + 1, y - 1, 4);
-      dot('#e4a376', x + 1, y + 1);
-      dot('#ffe6a6', x + 3, y + 2);
-    }
-
-    wash(g, horizon, H, ['#06235f', '#052060', '#034986', '#087e9c']);
-    for (let y = horizon; y < H; y++) {
-      const w = 3 + Math.floor((y - horizon) / 14);
-      for (let j = 0; j < 28; j++) {
-        const x = pick(W);
-        dot(choose(['#3ecde451', '#072459aa', '#a6f4ff46', '#0066bd92', '#0415459c']), x, y, w + pick(14));
-      }
-      // Two broken columns of light, one lunar and one from the town.
-      for (const [cx, colors] of [
-        [100, ['#9ffcff', '#19b6ef', '#a7e3cc', '#ffedc2']],
-        [337, ['#ff9626', '#d97749', '#ffdd7d', '#fff387']],
-      ]) {
-        const spread = w * 4;
-        for (let j = 0; j < 6; j++) {
-          const x = cx + pick(spread) - pick(spread);
-          const color = colors[pick(4)];
-          if (pick(3)) dot(color + '83', x, y, 1 + pick(6));
-          if (j === 0) ripples.push([x, y, w, color, pick(33)]);
-        }
-      }
-      for (let j = 0; j < 4; j++) ripples.push([pick(W), y, w, '#42c0eb', pick(30)]);
-    }
-
-    g = headland.getContext('2d');
     function leaves(x, y, r) {
-      oval(g, '#061c37', x, y, r, Math.max(2, r - 1));
-      oval(g, '#0e4c42', x - 1, y - 1, r - 1, Math.max(1, r - 2));
-      oval(g, '#128457', x - 2, y - 2, r - 2, Math.max(1, r - 3));
+      smallOval(g, '#061c37', x, y, r, Math.max(2, r - 1));
+      smallOval(g, '#0e4c42', x - 1, y - 1, r - 1, Math.max(1, r - 2));
+      smallOval(g, '#128457', x - 2, y - 2, r - 2, Math.max(1, r - 3));
       dot('#4dc858', x - r + 1, y - 3, 3);
       dot('#8fec67', x - 2, y - r, 2);
       for (let i = 0; i < r * 2; i++) {
@@ -194,7 +77,7 @@
     }
     function cottage(x, y, w) {
       const h = round(w * 0.52);
-      oval(g, '#08162ed9', x + Math.floor(w * 0.54), y + 1, Math.floor(w * 0.56), 2);
+      smallOval(g, '#08162ed9', x + Math.floor(w * 0.54), y + 1, Math.floor(w * 0.56), 2);
       dot(ink, x - 1, y - h - 1, w + 2, h + 2);
       dot('#7188be', x, y - h, w, h);
       dot('#b7d7ee', x, y - h, 3, h);
@@ -352,191 +235,866 @@
       dot(petal, x, y - 1, 1, 3);
       dot('#fffad9', x, y - 1);
     }
-    for (let j = 0; j < 22; j++) {
-      const x = 253 + pick(227);
-      fireflies.push([x, round(101 + Math.abs(x - 385) * 0.33 + pick(34)), pick(42)]);
-    }
-    return { back, headland, stars, ripples, fireflies };
-  }
 
-  // Staggered courses keep all thirteen sails visible at the quay.
-  const fleet = [
-    [30, 129, 210, 6],
-    [116, 130, 238, 7],
-    [204, 132, 265, 8],
-    [76, 145, 183, 9],
-    [159, 144, 224, 10],
-    [247, 146, 269, 10],
-    [13, 164, 166, 12],
-    [101, 161, 209, 12],
-    [192, 162, 255, 13],
-    [274, 162, 299, 14],
-    [48, 187, 229, 16],
-    [141, 184, 276, 16],
-    [235, 190, 336, 20],
-  ];
-  function sail(g, course, t, i, still) {
-    const [start, y0, finish, h] = course;
-    const progress = still ? 0.12 : Math.min(1, t / (17 + (i % 4)));
-    const x = round(start + (finish - start) * (1 - (1 - progress) ** 1.65));
-    const y = y0 + round(Math.sin(2.3 * t + i * 1.73));
-    const r = round(h * 0.7);
-    const d = (...args) => pixel(g, ...args);
-    for (let j = 0; j < 5; j++) {
-      const shift = round(3 * Math.sin(t * 4 + j * 4));
-      d('#75f6ff86', x - r - j + shift, y + j + 1, r);
-      d('#ffdf7eb6', x + shift, y + j + 2, Math.max(1, r - j - 2));
-      d('#fffeee64', x - j + shift, y + j + 2, 2);
-    }
-    d(ink, x - r, y - 3, r * 2, 3);
-    d(i % 4 === 1 ? '#12b8bb' : '#fc7043', x - r + 1, y - 3, 2 * r - 2, 1);
-    d('#f7ffc2', x - r, y - 4, 2 * r, 1);
-    d('#060e30', x - r, y - 2, 2, 2);
-    d('#060e30', x + r - 2, y - 2, 2, 2);
-    d('#fffbd1', x + r, y - 4, 1, 1);
-    d('#562b45', x - 1, y - h - 4, 1, h);
-    d('#ff5a43', x - 4, y - h - 5, 4);
-    for (let j = 1; j < h; j++) {
-      const w = round(((r - 1) * j) / h);
-      d('#94caf0', x - w - 1, y - h - 4 + j, w);
-      d('#edfaff', x - w - 1, y - h - 4 + j, Math.max(1, w - 2));
-      if (j === h - 1) d('#4279b5', x - w - 1, y - h - 4 + j, w);
-      const short = round(w * 0.76);
-      if (j > 1) d('#fff8d1', x + 1, y - h - 4 + j, Math.max(1, short));
-      if (j > 4) d('#ffcb87', x + short, y - h - 4 + j);
-    }
-    d('#ffd94f', x, y - 5, 2, 2);
-    d('#b6f8ff', x - r + 1, y, 2 * r - 2);
-  }
-
-  function burst(g, x, y, r, age, seed) {
-    if (age < 0 || age > 1.8) return;
-    const spread = 1 - Math.exp(-age * 2.1);
-    g.globalAlpha = Math.min(1, (1.8 - age) * 1.6);
-    if (age < 1) {
-      g.globalAlpha = 1 - age;
-      glow(g, x, y, r, '#ffa131bd');
-      g.globalAlpha = 1;
-    }
-    for (let i = 0; i < 32; i++) {
-      const angle = (i * tau) / 32 + seed;
-      const speed = (i % 3 === 0 ? 0.65 : 1) * r;
-      const nx = Math.cos(angle) * speed,
-        ny = Math.sin(angle) * speed;
-      const height = y + age * age * 5;
-      const px = x + nx * spread,
-        py = height + ny * spread;
-      const lit = (i + Math.floor(age * 14)) % 3;
-      for (let j = 1; j <= 5; j++) {
-        const tail = spread * (1 - j * 0.083);
-        pixel(g, j < 3 ? '#ffb943bb' : '#ff954774', x + nx * tail, height + ny * tail - j * 0.42);
-      }
-      if (lit === 0 && i % 4 === 0 && age < 1.1) glint(g, px, py, 1, '#ffde60');
-      else pixel(g, lit === 1 ? '#ffb546' : light, px, py);
-    }
-    g.globalAlpha = 1;
-  }
-
-  function paint(g, art, t, still, events) {
-    const tick = Math.floor(t * 12);
-    g.drawImage(art.back, 0, 0);
-    for (const [x, y, n] of art.stars) {
-      if ((tick + n) % 40 < 3) glint(g, x, y, 1, '#aaddff');
-    }
-    for (const [x, y, w, color, n] of art.ripples) {
-      const phase = (tick + n) % 19;
-      if (phase > w) continue;
-      pixel(g, color, x + phase, y, Math.max(1, w - phase));
-    }
-    // The lens sweeps a slowly widening fan across the night sky.
-    const reach = 160 + 58 * Math.cos(t * 0.66),
-      tilt = -0.08 + 0.21 * Math.sin(0.72 * t);
-    const strength = 0.68 + 0.32 * Math.min(1, t * 0.65);
-    const beam = g.createLinearGradient(lanternX - reach, 0, lanternX, 0);
-    beam.addColorStop(0, '#ffc45800');
-    beam.addColorStop(1, '#ffc95e80');
-    g.globalAlpha = strength;
-    for (let j = 0; j < reach; j++) {
-      const height = 3 + Math.floor(j * 0.107);
-      pixel(g, beam, lanternX - j, lanternY + tilt * j - height, 1, height * 2);
-    }
-    g.globalAlpha = 1;
-    burst(g, 191, 45, 29, (t + 0.48) % 7.5, 0);
-    burst(g, 239, 30, 16, (t + 0.3) % 7.5, 1);
-    burst(g, 262, 70, 19, (t + 4.8) % 7.5, 2);
-    burst(g, 48, 72, 16, (t + 2.8) % 7.5, 3);
-    for (const event of events) burst(g, event.x, event.y, 22, t - event.time + 0.1, event.x);
-    g.drawImage(art.headland, 0, 0);
-    for (const [x, y, n] of art.fireflies) {
-      if ((n + tick) % 42 < 14) pixel(g, '#fff696', x + Math.sin(t + n) * 2, y + Math.cos(t + n) * 2);
-    }
-    const flare = strength * (0.8 + 0.2 * Math.cos(0.66 * t));
-    g.globalAlpha = flare;
-    glow(g, lanternX, lanternY, 43, '#ffa117bd');
-    glow(g, lanternX, lanternY, 22, '#ffe355de');
-    pixel(g, '#ffec90aa', lanternX - 31, lanternY, 62);
-    pixel(g, '#ffffdf', lanternX - 4, lanternY - 2, 9, 5);
-    g.globalAlpha = 1;
-    fleet.forEach((course, i) => sail(g, course, t, i, still));
+    return { headland };
   }
 
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
-  let landscape;
+  const { PI, sin, cos, abs, min, max, sqrt, floor, round: R, exp, pow } = Math;
+  const W = 960,
+    H = 540,
+    TAU = PI * 2;
+  function pad(w = W, h = H) {
+    const layer = document.createElement('canvas');
+    layer.width = w;
+    layer.height = h;
+    const g = layer.getContext('2d');
+    g.imageSmoothingEnabled = false;
+    return g;
+  }
+  const sat = (x, l = 0, h = 1) => max(l, min(h, x)),
+    lerp = (a, b, u) => a + (b - a) * u;
+  function ease(l, h, t) {
+    const u = sat((t - l) / (h - l));
+    return u * u * (3 - 2 * u);
+  }
+  function rnd(seed) {
+    return (n) => ((seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 4294967296) * n;
+  }
+  const mix = (a, b, t) => {
+    a = parseInt(a.slice(1), 16);
+    b = parseInt(b.slice(1), 16);
+    return (
+      '#' +
+      [16, 8, 0]
+        .reduce((n, s) => n + (R(lerp((a >> s) & 255, (b >> s) & 255, sat(t))) << s), 0)
+        .toString(16)
+        .padStart(6, '0')
+    );
+  };
+  function alpha(g, x) {
+    g.globalAlpha = sat(x);
+  }
+  function box(g, color, x, y, w = 1, h = 1) {
+    g.fillStyle = color;
+    g.fillRect(R(x), R(y), R(w), R(h));
+  }
+  function oval(g, c, x, y, a, b = a) {
+    b = max(1, R(b));
+    for (let j = -b; j <= b; j++) {
+      const r = R(a * sqrt(1 - (j / (b + 0.3)) ** 2));
+      box(g, c, x - r, y + j, 2 * r + 1);
+    }
+  }
+  function line(g, c, x, y, u, v, n = 1) {
+    const len = Math.ceil(max(1, abs(u - x), abs(v - y)));
+    for (let i = 0; i <= len; i++) box(g, c, lerp(x, u, i / len), lerp(y, v, i / len), n, n);
+  }
+  function wash(g, t, b, colors) {
+    const grad = g.createLinearGradient(0, t, 0, b);
+    colors.forEach((c, i) => grad.addColorStop(i / (colors.length - 1), c));
+    box(g, grad, 0, t, W, b - t);
+  }
+  function halo(g, x, y, r, color, opacity = 1) {
+    if (r < 1 || opacity <= 0) return;
+    const q = g.createRadialGradient(x, y, 0, x, y, r);
+    const base = g.globalAlpha;
+    alpha(g, opacity * base);
+    q.addColorStop(0, color + 'ff');
+    q.addColorStop(0.23, color + '9a');
+    q.addColorStop(0.55, color + '37');
+    q.addColorStop(1, color + '00');
+    box(g, q, x - r, y - r, r * 2, r * 2);
+    g.globalAlpha = base;
+  }
+  function diamond(g, x, y, r, c = '\x23fff7d5') {
+    r = R(r);
+    if (r <= 0) return;
+    for (let i = -r; i <= r; i++) {
+      const q = R(r * 0.5 * (1 - abs(i / r)) ** 2.75);
+      box(g, c, x - q, y + i, q * 2 + 1);
+    }
+    if (r > 4) box(g, '#fffcef', x - r, y, r * 2 + 1);
+  }
+  const pen = '#070f31';
+
+  function sourceCliff() {
+    const layer = paintBay().headland;
+    // A fold in the quayside, visible between the last bluff and the pier.
+    const base = layer.getContext('2d');
+    base.globalCompositeOperation = 'destination-over';
+    for (let x = 305; x < 352; x++) {
+      const y = 149 + Math.sin(x * 0.24) * 3;
+      box(base, x % 8 === 0 ? '#244465' : '#112346', x, y, 1, min(168 - y, 9 + (x - 305) * 0.4));
+    }
+    base.globalCompositeOperation = 'source-over';
+    return layer;
+  }
+  function relight(town, mode) {
+    const p = pad(480, 200);
+    const image = town.getContext('2d').getImageData(0, 0, 480, 200),
+      data = image.data;
+    for (let y = 0; y < 200; y++)
+      for (let x = 265; x < 480; x++) {
+        const pos = (y * 480 + x) * 4;
+        if (!data[pos + 3]) continue;
+        const r = data[pos],
+          G = data[pos + 1],
+          b = data[pos + 2];
+        const l = (r * 2 + G * 3 + b) / 6;
+        const lantern = x >= 381 && x <= 401 && y >= 32 && y <= 44;
+        if (mode === 'dark') {
+          data[pos] = lantern ? 11 : r * 0.35 + 3;
+          data[pos + 1] = lantern ? 24 : G * 0.43 + 9;
+          data[pos + 2] = lantern ? (x % 4 === 1 ? 82 : 52) : b * 0.64 + 26;
+        } else {
+          const edge = data[pos - 1] < 45 ? 1 : 0;
+          const sun = sat((l - 30) / 170) + edge * 0.47;
+          data[pos] = r * 1.1 + sun * 75 + 10;
+          data[pos + 1] = G * 0.97 + sun * 18 + 1;
+          data[pos + 2] = b * 0.77 + 20;
+        }
+      }
+    p.putImageData(image, 0, 0);
+    return p.canvas;
+  }
+  function camera(t) {
+    const drift = ease(-0.52, 2.9, t),
+      lift = ease(1.97, 4.42, t),
+      open = ease(3.5, 8.35, t);
+    const focus = 175 + 33 * drift + 242 * lift + 30 * open;
+    const k = 1.78 - 0.18 * drift - 0.44 * lift - 0.16 * open;
+    const h = R(128 + 103 * ease(-0.17, 1.9, t) + 26 * ease(2, 4.2, t) + 26 * open);
+    const horizon = h + R(1.6 * sin(2.4 * t) * (1 - open));
+    const x = (u) => W * 0.5 + (u - focus) * k;
+    const towerX = x(782),
+      towerY = horizon - 164 * k;
+    const moonX = 275 - 35 * drift - 93 * lift - 26 * open,
+      moonY = horizon - 150 - 48 * open;
+    const sunX = 580 + 22 * (1 - open),
+      sunY = horizon + 58 - 93 * ease(4.07, 7.95, t);
+    const dawn = ease(4.02, 6.7, t);
+    const pulse = t < 4 ? 0 : 0.48 + 0.52 * ease(4, 4.13, t);
+    const light = ease(0.08, 1.45, t);
+    return { t, k, h: horizon, x, towerX, towerY, moonX, moonY, sunX, sunY, light, dawn, pulse, open, focus };
+  }
+
+  // Cumulonimbus silhouettes with scalloped, stepped front faces. Pre-render
+  // two illuminated versions. The moving camera parallax is applied separately.
+  function cloudLayer(w, h, clusters, palette, seed) {
+    const ctx = pad(w, h),
+      rand = rnd(seed);
+    const plane = ctx.createImageData(w, h);
+    const pixels = new Uint32Array(plane.data.buffer);
+    const colors = palette.map((color) => {
+      const rgb = parseInt(color.slice(1), 16);
+      const sample = new Uint8ClampedArray([rgb >> 16, (rgb >> 8) & 255, rgb & 255, 255]);
+      return new Uint32Array(sample.buffer)[0];
+    });
+    // Fill the outlines by row in a scratch array. This skips a large number
+    // of tiny canvas operations on the first visit to the lighthouse.
+    function run(x, y, n, i) {
+      x = R(x);
+      y = R(y);
+      if (y < 0 || y >= h || x >= w || x + n <= 0) return;
+      pixels.fill(colors[i], y * w + max(x, 0), y * w + min(x + R(n), w));
+    }
+    function disc(x, y, r, index) {
+      const h = max(1, R(r * 0.76));
+      for (let j = -h; j <= h; j++) {
+        const half = R(r * sqrt(1 - (j / (h + 0.3)) ** 2));
+        run(x - half, y + j, half * 2 + 1, index);
+      }
+    }
+    function dab(x, y, r) {
+      x = R(x);
+      y = R(y);
+      r = R(r);
+      if (r < 2) return;
+      disc(x, y, r, 0);
+      disc(x + 1, y + 1, r - 0.5, 1);
+      disc(x + 2, y + r * 0.06 + 1, r - 0.5, 2);
+      disc(x + 4, y + r * 0.18 + 2, r - 0.5, 3);
+      disc(x + 6, y + r * 0.29 + 3, r - 1, 4);
+      for (let j = 0; j < 8; j++) {
+        const X = x + rand(2 * r) - r;
+        const Y = y - r * 0.75 * sqrt(1 - ((X - x) / r) ** 2);
+        run(X, Y - 1, 1 + rand(3), 0);
+      }
+    }
+    for (const [x, y, r] of clusters) {
+      dab(x, y, r);
+      for (let i = 0; i < 11; i++) {
+        const a = PI + rand(PI * 0.65);
+        dab(x + cos(a) * r * 0.9, y + sin(a) * r * 0.68, r * (0.1 + rand(0.18)));
+      }
+      for (let i = 0; i < 6; i++)
+        dab(x + rand(r * 1.6) - r * 0.75, y + rand(r * 0.72), r * (0.21 + rand(0.25)));
+    }
+    ctx.putImageData(plane, 0, 0);
+    return ctx.canvas;
+  }
+
+  function clouds() {
+    const rand = rnd(47),
+      back = [],
+      near = [];
+    for (let x = -20; x < 1560; x += 26) {
+      const hill = 42 * exp(-((x - 1130) ** 2) / 42553) + 55 * exp(-((x - 154) ** 2) / 48822);
+      back.push([x, 197 - hill - rand(14), 24 + rand(23)]);
+    }
+    for (let x = -50; x < 1600; x += 32) {
+      const hill = 94 * exp(-((x - 1120) ** 2) / 19803) + 28 * exp(-((x - 260) ** 2) / 12080);
+      near.push([x, 220 - hill - rand(27), 27 + rand(37)]);
+    }
+    for (let x = -50; x < 1600; x += 19) near.push([x, 226 - rand(19), 24 + rand(16)]);
+    return [
+      [
+        cloudLayer(1540, 240, back, ['#94daf1', '#52a3d3', '#3171bc', '#185199', '#173579'], 4321),
+        cloudLayer(1540, 240, back, ['#fff6c9', '#ffdb97', '#ffae78', '#f1767b', '#b3507f'], 4321),
+      ],
+      [
+        cloudLayer(1540, 240, near, ['#4ac0e6', '#2077ad', '#174886', '#132f67', '#091e53'], 3761),
+        cloudLayer(1540, 240, near, ['#ffdd9b', '#ff8d53', '#db635f', '#954477', '#4a3b79'], 3761),
+      ],
+    ];
+  }
+
+  function landscape() {
+    const random = rnd(1087);
+    const town = sourceCliff();
+    const darkCliff = relight(town, 'dark'),
+      sunCliff = relight(town, 'sun');
+    const skies = clouds();
+    const stars = Array.from({ length: 620 }, (_, i) => [
+      random(1150),
+      random(260),
+      random(TAU),
+      random(2),
+      i,
+    ]);
+    const nebula = pad(1220, 320);
+    for (let i = 0; i < 3700; i++) {
+      const x = random(1150),
+        y = 305 - x * 0.47 + random(95) - random(101);
+      box(nebula, ['#9fd8fc4c', '#7656e84a', '#21bbe337', '#286fed70'][i % 4], x, y, 1);
+    }
+    const ridges = pad(1340, 118);
+    for (let n = 0; n < 3; n++) {
+      for (let x = 0; x < 1340; x++) {
+        const y = R(
+          89 +
+            7 * n +
+            4 * sin(0.025 * x) +
+            3 * cos(0.097 * x) +
+            7 * sin(0.015 * x + n * 0.7) +
+            random(2) -
+            13 * cos(0.011 * x + n * 0.6) ** 5,
+        );
+        box(ridges, ['#2677a6', '#164682', '#10265c'][n], x, y, 1, 119 - y);
+        if (n === 2 && random(10) < 1) box(ridges, '#ffc68a', x, y + 2 + random(6), 1 + random(3));
+      }
+    }
+    for (let i = 0; i < 74; i++) {
+      const x = 25 + i * 4.4,
+        y = 111 + sin(i * 0.68) * 2 - random(8);
+      box(ridges, pen, x, y, 6, 118 - y);
+      box(ridges, '#23417c', x + 1, y + 1, 4, 115 - y);
+      box(ridges, i % 6 === 0 ? '#ff9253' : '#ffc88b', x + 1, y + 3, 2, 1);
+    }
+    const waves = Array.from({ length: 4300 }, (_, i) => [
+      random(1100),
+      random(1),
+      random(6.28),
+      random(1),
+      i % 5,
+    ]);
+
+    const hedge = foliage(waves);
+    return { town, darkCliff, sunCliff, skies, stars, nebula, ridges, waves, hedge };
+  }
+  function foliage(waves) {
+    const g = pad(260, 200);
+    for (let j = 0; j < 128; j++) {
+      const [u, v, , r] = waves[j];
+      const xx = R(17 + u * 0.19),
+        yy = R(210 - (93 * xx) / 200 + v * 53 - 17) - 100;
+      const q = R(7 + 8 * r);
+      oval(g, '#071735', xx, yy, q + 3, q + 3);
+      oval(g, '#104343', xx, yy - 3, q, q);
+      oval(g, '#20835f', xx - 2, yy - 7, q * 0.78, q * 0.76);
+    }
+    return g.canvas;
+  }
+
+  function renderer(g, { town, darkCliff, sunCliff, skies, stars, nebula, ridges, waves, hedge }) {
+    function sky(p) {
+      const { t, k, h, moonX: X, moonY: Y, light, dawn, sunX: sx, sunY: sy } = p;
+      const early = ['#02051a', '#03102e', '#041a3a', '#06244b', '#093863'];
+      const bright = ['#050b2e', '#0d1b5c', '#0d3486', '#1276bc', '#5dd1dc'];
+      const morning = ['#211e61', '#533783', '#c25a8c', '#ff9168', '#ffd58c'];
+      wash(
+        g,
+        0,
+        h,
+        early.map((c, i) => mix(mix(c, bright[i], light), morning[i], dawn)),
+      );
+      g.save();
+      g.beginPath();
+      g.rect(0, 0, W, h);
+      g.clip();
+      alpha(g, (1 - dawn * 0.82) * (0.27 + 0.73 * light));
+      g.drawImage(nebula.canvas, R(-p.focus * 0.12), h - 304);
+      for (const [x, y, a, r, i] of stars) {
+        const px = x - p.focus * 0.17,
+          py = y + h - 296;
+        if (py < 0 || py >= h) continue;
+        const intensity = 0.5 + 0.5 * sin(t * (1.1 + r) + a);
+        alpha(g, (0.3 + intensity * 0.7) * (0.18 + 0.74 * light) * (1 - 0.76 * dawn));
+        box(g, i % 4 === 0 ? '#5cdafa' : i % 3 === 0 ? '#a3b8ff' : '#fffad2', px, py);
+        if (i % 21 === 0 && intensity > 0.4) diamond(g, px, py, 1 + intensity * 1.8, '#9cdeff');
+      }
+      alpha(g, (1 - 0.76 * dawn) * light);
+      halo(g, X, Y, 102, '#57c8ff', 0.42);
+      halo(g, X, Y, 54, '#c1fcff', 0.32);
+      const m = 29 - p.open * 6;
+      for (let j = -R(m); j <= m; j++) {
+        for (let i = -R(m); i <= m; i++) {
+          if (i * i + j * j > m * m) continue;
+          if ((i + 8) ** 2 + (j + 6) ** 2 < m * m * 0.91) continue;
+          box(g, i * i + j * j > (m - 2) ** 2 ? '#ffe595' : '#fffae2', X + i, Y + j);
+        }
+      }
+      alpha(g, 1);
+      const drift = t <= 8 ? t : 8 + 12 * sin((t - 8) / 12);
+      for (let n = 0; n < 2; n++) {
+        const x = R(-25 - p.focus * (n ? 0.58 : 0.37) - drift * (n ? 1.92 : 1.2));
+        const y = h - 221;
+        alpha(g, 0.32 + 0.68 * light);
+        g.drawImage(skies[n][0], x, y);
+        if (dawn > 0) {
+          alpha(g, dawn);
+          g.drawImage(skies[n][1], x, y);
+        }
+      }
+      alpha(g, 0.45 + 0.55 * light);
+      g.drawImage(ridges.canvas, R(-p.focus * 0.71), h - 118);
+      if (dawn > 0.01) {
+        halo(g, sx, sy, 277, '#ff9229', dawn * 0.89);
+        halo(g, sx, sy, 135, '#ffd852', dawn);
+        for (let i = 0; i < 22; i++) {
+          const a = -PI + 0.178 * i + 0.035 * sin(t * 0.61 + i),
+            v = -182 - i * 2.3;
+          const ray = g.createLinearGradient(sx, sy, sx + cos(a) * v, sy + sin(a) * v);
+          ray.addColorStop(0, '#fff3a542');
+          ray.addColorStop(1, '#ffbd6000');
+          alpha(g, dawn * 0.88);
+          g.beginPath();
+          g.moveTo(sx, sy);
+          g.lineTo(sx + cos(a) * v, sy + sin(a) * v);
+          g.lineTo(sx + cos(a + 0.055) * v, sy + sin(a + 0.055) * v);
+          g.closePath();
+          g.fillStyle = ray;
+          g.fill();
+        }
+        alpha(g, dawn);
+        oval(g, '#ffe59d', sx, sy, 31);
+        oval(g, '#fffcdd', sx, sy, 29);
+        halo(g, sx, sy, 69, '#fff7bf', 0.9);
+        box(g, '#fff9c7aa', sx - 70, sy - 6, 143, 2);
+        box(g, '#ffe486bb', sx - 54, sy + 12, 111, 1);
+      }
+      g.restore();
+    }
+
+    // Use a single upload for the entire moving sea. Each wave or reflection
+    // is a short translucent span in the same RGBA buffer, never a DOM sprite.
+    const water = pad(W, H);
+    const ocean = water.createImageData(W, H);
+    const rgba = ocean.data;
+    const rows = new Uint32Array(rgba.buffer);
+    const sample = new Uint8ClampedArray([0, 0, 0, 255]);
+    const swatch = new Uint32Array(sample.buffer);
+    const dusk = ['#044d90', '#05336e', '#0b205b', '#041039', '#030923'];
+    const day = ['#ffbd8a', '#9f679b', '#40569a', '#224376', '#121e56'];
+    const pale = ['#1972bd', '#50d9ed', '#498fe7', '#051546', '#11124b'];
+    const warm = ['#ffa777', '#d57775', '#e2a0c7', '#32265d', '#101f54'];
+    function streak(x, y, width, height, color, amount) {
+      const a = R(amount * 255);
+      if (a < 1 || x > W || x + width < 0) return;
+      const srcR = color >> 16,
+        srcG = (color >> 8) & 255,
+        srcB = color & 255;
+      const left = max(0, R(x)),
+        right = min(W, R(x) + R(width)),
+        end = min(H, R(y) + R(height));
+      for (let j = max(0, R(y)); j < end; j++) {
+        const through = 4 * (j * W + right);
+        for (let p = 4 * (j * W + left); p < through; p += 4) {
+          rgba[p] += ((srcR - rgba[p]) * a + 128) >> 8;
+          rgba[p + 1] += ((srcG - rgba[p + 1]) * a + 128) >> 8;
+          rgba[p + 2] += ((srcB - rgba[p + 2]) * a + 128) >> 8;
+        }
+      }
+    }
+    function sea(p) {
+      const { h, t, dawn, moonX: M, sunX: S, light, focus } = p;
+      const colors = pale.map((c, i) => parseInt(mix(c, warm[i], dawn).slice(1), 16));
+      const gradient = dusk.map((c, i) => parseInt(mix(c, day[i], dawn).slice(1), 16));
+      for (let y = h; y < H; y++) {
+        const idx = ((y - h + 0.5) * 4) / (H - h),
+          n = floor(idx),
+          f = idx - n;
+        const lo = gradient[n],
+          hi = gradient[n + 1];
+        sample[0] = lerp(lo >> 16, hi >> 16, f);
+        sample[1] = lerp((lo >> 8) & 255, (hi >> 8) & 255, f);
+        sample[2] = lerp(lo & 255, hi & 255, f);
+        rows.fill(swatch[0], y * W, (y + 1) * W);
+      }
+      for (const [x0, d, phase, r, i] of waves) {
+        const a = d * d,
+          y = R(h + a * (H - h));
+        const x = (x0 - focus * (0.5 + a * 1.3) + 1100 + sin(t * (1.1 + r) + phase) * (3 + a * 19)) % 1100;
+        const field = 0.5 + 0.5 * cos(phase + t * 2.5 + y * 0.012);
+        const w = R((2 + a * 26) * (0.45 + r + field));
+        const o = sin(x * 0.03 + t + phase) * a * 4;
+        const amount = (0.1 + 0.42 * field) * (1 - 0.24 * a);
+        streak(x, y + o, w, i === 3 ? 1 + 3 * a : 1 + a * 1.5, colors[i], amount);
+        if (i === 1 && a > 0.38 && field > 0.77) {
+          streak(x + w * 0.6, y + o + 2, w * 0.7, 2, 0x1673be, amount);
+          streak(x - w * 0.6, y + o - 1, w * 0.7, 1, 0x1d66b3, amount);
+        }
+      }
+      for (const [center, strength, color, shine, n] of [
+        [M, light * (1 - 0.85 * dawn), 0x18c5ff, 0xe6fbff, 1],
+        [S, dawn, 0xffaf31, 0xfff2ad, 2],
+        [p.towerX - 115, p.pulse * 0.8, 0xff9918, 0xffea77, 4],
+      ]) {
+        if (strength < 0.01) continue;
+        for (let i = 0; i < 930; i++) {
+          const [x0, d, f, r] = waves[i * 3 + n];
+          const a = d * d,
+            y = h + a * (H - h);
+          const w = (35 + 106 * a) * (n === 2 ? 1.39 : 1);
+          const X = center + (x0 / 550 - 1) * w * (0.4 + 0.6 * r) + sin(t * 1.7 + f) * w * 0.14;
+          const A = 0.5 + 0.5 * sin(f + t * (1.6 + 2 * r));
+          const amount = strength * A * (0.82 - 0.32 * a) * (0.2 + 0.95 * sat(1 - abs(X - center) / w));
+          streak(
+            X,
+            y + sin(t * 2 + f) * 3,
+            2 + r * 7 + 13 * a,
+            A > 0.8 ? 2 : 1,
+            r > 0.42 ? color : shine,
+            amount,
+          );
+          if (i % 17 === 0 && A > 0.89) {
+            const radius = R(3 + r * 3);
+            streak(X - radius, y, radius * 2 + 1, 1, shine, amount);
+            streak(X, y - radius, 1, radius * 2 + 1, shine, amount);
+          }
+        }
+      }
+      water.putImageData(ocean, 0, 0, 0, h, W, H - h);
+      g.drawImage(water.canvas, 0, h, W, H - h, 0, h, W, H - h);
+      if (dawn > 0) halo(g, S, h, 116, '#ffbe3e', dawn * 0.77);
+    }
+
+    function cape(p) {
+      const { towerX: X, towerY: Y, k, t, pulse: L } = p;
+      if (X > W + 246 * k) return;
+      const x = R(X - 782 * k),
+        y = R(p.h - 240 * k),
+        width = R(960 * k),
+        height = R(400 * k);
+      // Harbour lamps above the water, lit sequentially in response.
+      g.drawImage(darkCliff, x, y, width, height);
+      if (L) {
+        alpha(g, L);
+        g.drawImage(town, x, y, width, height);
+        alpha(g, p.dawn * 0.98);
+        g.drawImage(sunCliff, x, y, width, height);
+      }
+      alpha(g, 1);
+
+      g.drawImage(hedge, R(X), R(p.h + 100 * k), R(260 * k), R(200 * k));
+      for (let i = 0; i < 108; i++) {
+        const [u, d, b, r] = waves[i * 2 + 27];
+        const a = R(X + (38 + u * 0.14) * k),
+          v = R(p.h + (178 - (61 * (a - X)) / (195 * k) + d * 90) * k);
+        const z = R(2 * sin(t * 2.8 + b));
+        line(g, '#064934', a, v + 20, a + z, v, 2);
+        if (i % 5 === 0) oval(g, '#5ba63d', a, v + 8, 5, 2);
+        alpha(g, 0.35 + 0.65 * L);
+        const petal = ['#ffd747', '#ff9074', '#f490ce', '#feffc3'][i % 4];
+        box(g, petal, a + z - 3, v - 1, 7, 3);
+        box(g, petal, a + z - 1, v - 3, 3, 7);
+        box(g, '#fff9bd', a + z, v, 2, 2);
+      }
+      alpha(g, 1);
+      if (L <= 0) return;
+      // A warm, slowly turning shaft. The leading edge sweeps the waves.
+      const flash = exp(-pow((t - 4.11) / 0.19, 2));
+      const fall = 0.07 + 0.185 * sin((t - 4.07) * 1.15);
+      const len = 728 + 137 * cos((t - 4) * 1.35);
+      const fan = g.createLinearGradient(X, Y, X - len, Y);
+      fan.addColorStop(0, '#fffc9fc8');
+      fan.addColorStop(0.38, '#ffbf5b69');
+      fan.addColorStop(1, '#ffcd5100');
+      alpha(g, L);
+      g.beginPath();
+      g.moveTo(X, Y - 5);
+      g.lineTo(X - len, Y + fall * len - (5 + len * 0.105));
+      g.lineTo(X - len, Y + fall * len + (5 + len * 0.105));
+      g.lineTo(X, Y + 5);
+      g.closePath();
+      g.fillStyle = fan;
+      g.fill();
+      halo(g, X, Y, 123 + 55 * flash, '#ff9115', L * 0.9);
+      halo(g, X, Y, 58 + 36 * flash, '#ffce31', L);
+      halo(g, X, Y, 28, '#fffead', 1);
+      diamond(g, X, Y, 14 + flash * 26);
+      box(g, '#ffffff', X - 11, Y - 4, 22, 8);
+      box(g, '#ffebb694', X - 84, Y, 168);
+      if (flash > 0.01) {
+        alpha(g, flash * 0.15);
+        box(g, '#ffdb8b', 0, 0, W, H);
+        alpha(g, flash);
+        box(g, '#fffabe', X - 212, Y, 424, 2);
+      }
+      alpha(g, 1);
+    }
+    // Final berths deliberately separated in depth so thirteen flags are readable.
+    const fleet = [
+      [82, 17, 19],
+      [208, 20, 18],
+      [336, 16, 15],
+      [485, 15, 20],
+      [160, 46, 33],
+      [282, 49, 31],
+      [416, 51, 34],
+      [539, 54, 33],
+      [85, 83, 48],
+      [359, 90, 55],
+      [602, 96, 48],
+      [234, 140, 72],
+      [492, 147, 81],
+    ];
+    const stripes = ['#ed4132', '#00afa7', '#ff5e20', '#117fc3'];
+    function boat(p, i) {
+      const { t, k, h, light, dawn } = p;
+      const [end, d, ht] = fleet[i];
+      const q = ease(3.45 + (i % 4) * 0.1, 8.6 + (i % 4) * 0.03, t),
+        signal = i === 2;
+      const far = end * 0.46 + 30;
+      const u = lerp(far, end, q) + 6 * min(1, t / 8) + 1.8 * sin((t - 8.6) * 0.52 + i) * ease(8.6, 11, t);
+      const x = R(p.x(u)),
+        y = R(h + lerp(d * 0.3, d, q) * (0.6 + 0.4 * k) + sin(t * 2.28 + i * 2) * (1 + ht * 0.021));
+      const H = R(lerp(6.4 + ht * 0.108, ht, q) * (0.67 + 0.33 * k)),
+        r = R(H * 0.7),
+        hh = max(3, R(H * 0.16));
+      const phase = t * 3 + i;
+      const l = t < 2 ? 0 : 0.51 + 0.49 * ease(2, 2.09, t),
+        answer = signal ? l * (1 - ease(3.0, 4.2, t)) : 0;
+      const vis = signal ? 0.65 + light * 0.35 : 0.08 + 0.27 * light + 0.65 * ease(3.6, 4.59 + i * 0.038, t);
+      if (x < -85 || x > 1010) return;
+      const fy = y - hh - H;
+
+      alpha(g, vis * 0.74);
+      for (let j = 0; j < 9 + H * 0.45; j++) {
+        const sh = R(sin(phase + j * 0.78) * r * 0.22);
+        box(
+          g,
+          j % 3 ? '#ffe8a8' : '#a7fcff',
+          x - r * 0.38 + sh,
+          y + 3 + j,
+          r * 0.84 * (1 - j / (9 + H * 0.45)),
+          1,
+        );
+        box(g, '#ff8b37', x + r * 0.48 + sh, y + j, r * 0.21, 1);
+      }
+      const wakeLen = R(H * (1.38 + q * 0.99) * (1 - 0.9 * ease(8, 11, t)));
+      for (const n of [-1, 1])
+        for (let j = 0; j < wakeLen; j++) {
+          const f = j / wakeLen;
+          const py = y + 1 + f * 7 + n * (1 + f * H * 0.17) + sin(j * 0.16 + t * 2 + i) * f * 1.5;
+          alpha(g, vis * sqrt(1 - f));
+          box(g, j % 7 === 0 ? '#ffedad' : '#7ce8f5', x - r * 0.25 - j, py, 1, n === 1 ? 3 : 2);
+          if (sin(j * 2.4 + t * 5) > 0) box(g, '#acf8ff', x - r * 0.5 - j, py + f * 4, 2);
+        }
+      alpha(g, vis);
+      const sail = lerp(0.38, 1, ease(3.77, 4.35, t)) + answer * 0.26;
+      const white = mix('#3c7aaa', '#fffbd9', sail),
+        shade = mix('#124079', '#ffad55', sail);
+      const low = mix('#27467b', '#78b4e0', sail);
+      const stripe = stripes[i % 4];
+      box(g, pen, x - 1, fy, 2, H + 1);
+      box(g, stripe, x - R(r * 0.45), fy - 1, R(r * 0.45) + 1, max(2, R(H * 0.065)));
+      if (H > 22) {
+        box(g, '#ff9b48', x - R(r * 0.45), fy - 1, R(r * 0.29), 1);
+        line(g, '#452944', x - 2, fy + 1, x - r, y - hh);
+        line(g, '#754a37', x, fy + 2, x + r * 0.87, y - hh);
+        box(g, '#ffe881', x - 2, fy - 2, 3, 2);
+      }
+      for (let j = 1; j < H - 1; j++) {
+        const f = j / H,
+          w = R((r - 0.8) * f + sin(f * PI) * H * 0.135);
+        if (w < 1) continue;
+        const bow = R(sin(f * PI) * (1 + 0.35 * sin(t * 3.2 + i)) * H * 0.026);
+        const l = x - w - 1 + bow;
+        box(g, low, l, fy + j, w);
+        box(g, white, l + 1, fy + j, max(1, R(w * 0.82)));
+        if (H > 22) {
+          box(g, '#d4e7f0', l + R(w * 0.64), fy + j, max(1, R(H * 0.04)));
+          if (j % 17 === 0 && j > 10) box(g, '#bbcce7', l + 1, fy + j, w - 1);
+          if (f > 0.78 && f < 0.83) box(g, stripe, l + 1, fy + j, w - 1);
+        }
+        if (f > 0.165) {
+          const b = R(w * 0.78);
+          box(g, shade, x + 1, fy + j, b);
+          box(g, '#ffe5ae', x + 1, fy + j, R(b * 0.72));
+          if (H > 25) box(g, white, x + 2, fy + j, R(b * 0.39));
+        }
+      }
+      for (let j = 0; j < hh; j++) {
+        const inset = R((j * r * 0.36) / hh);
+        box(g, pen, x - r + inset, y - hh + j, 2 * r - inset * 2);
+        if (j < hh * 0.63)
+          box(g, j === 0 ? '#fff6a1' : stripe, x - r + inset + 2, y - hh + j, 2 * r - inset * 2 - 4);
+        if (H > 29 && j === R(hh * 0.42)) {
+          box(g, pen, x - r + inset + 5, y - hh + j, 2 * r - inset * 2 - 12);
+          for (let n = 0; n < 3; n++) box(g, '#fff5ab', x + n * 6 - 5, y - hh + j, 2, 2);
+        }
+      }
+      box(g, white, x - r * 0.66, y, 1.42 * r);
+      if (H > 24) halo(g, x + r * 0.47, y - hh, 6, '#ffd234', 0.79);
+      alpha(g, 1);
+      if (answer > 0.01) {
+        const w = answer * (1 + 0.54 * exp(-((t - 2.14) ** 2) / 0.015));
+        halo(g, x, fy, 48 * w, '#ffb621', w * 0.92);
+        halo(g, x, fy, 21 * w, '#fff685', w);
+        diamond(g, x, fy, 12 * w, '#fff88e');
+        alpha(g, answer);
+        box(g, '#fff38f', x - 26, fy, 52);
+        for (let k = 0; k < 38; k++)
+          box(g, '#ffcf54b6', x + sin(k * 3.21 + t * 4) * (4 + k * 0.34), y + k * 1.4, 3 + sin(k * 4) * 3);
+        alpha(g, 1);
+      }
+    }
+
+    function burst(x, y, r, age, hue) {
+      if (age < 0 || age > 1.9) return;
+      const a = age,
+        power = 1 - exp(-2.5 * a),
+        fade = 1 - ease(0.81, 1.83, a);
+      halo(g, x, y, r * 1.75, hue, 0.41 * exp(-a * 3));
+      for (let i = 0; i < 64; i++) {
+        const angle = (i * TAU) / 64;
+        const len = r * (0.35 + (i % 3) * 0.295 + 0.075 * sin(i * 116));
+        const u = len * cos(angle),
+          v = len * sin(angle);
+        alpha(g, fade * (0.83 + 0.17 * sin(i * 45 + a * 14)));
+        for (let j = 1; j < 7; j++) {
+          const f = power * (1 - 0.027 * j);
+          box(g, j < 3 ? hue + 'cd' : hue + '8a', x + u * f, y + v * f + a * a * 17 - j * 0.8);
+        }
+        const px = x + u * power,
+          py = y + v * power + a * a * 17;
+        if (i % 6 === 0) diamond(g, px, py, 4, hue);
+        else box(g, i % 3 ? '#fffaac' : '#fff6ee', px, py, 2, 2);
+      }
+      alpha(g, 1);
+    }
+    function gull(x, y, h, phase, shade) {
+      const height = h * (0.42 * sin(phase) - 0.28),
+        spread = h * (1 - 0.14 * cos(phase));
+      for (const n of [-1, 1]) {
+        const elbow = y + height - h * 0.15;
+        line(g, shade, x, y, x + spread * 0.51 * n, elbow, max(1, R(h * 0.115)));
+        line(
+          g,
+          shade,
+          x + spread * 0.51 * n,
+          elbow,
+          x + spread * n,
+          elbow + h * (0.1 + 0.29 * cos(phase)),
+          max(1, R(h * 0.069)),
+        );
+      }
+      oval(g, shade, x, y, h * 0.15, h * 0.082);
+    }
+
+    return function draw(t, events, still) {
+      const p = camera(t);
+      sky(p);
+      sea(p);
+      cape(p);
+      for (let i = 0; i < 13; i++) boat(p, i);
+      if (t < 1.77) {
+        alpha(g, 0.79 * (1 - ease(-0.35, 1.8, t)));
+        box(g, '#030620', 0, 0, W, H);
+        alpha(g, 1);
+      }
+      burst(248, 83, 70, (t % 16) - 5.87, '#ffe851');
+      burst(424, 52, 48, (t % 16) - 6.42, '#fff090');
+      burst(335, 115, 74, (t % 16) - 7.13, '#ff9740');
+      for (let j = 0; j < 9; j++) {
+        const dt = (t % 19) - 4.46 - j * 0.043;
+        if (dt <= 0) continue;
+        const f = ease(0, 1.03, dt);
+        const x = 655 - 245 * dt + j * 22;
+        const y = 225 - 53 * f - sin(j * 3.93) * 32 * f + 17 * cos(t * 2 + j) - dt * 10;
+        if (x > -60) gull(x, y, 4 + dt * (0.83 + j * 0.39), dt * 6 + j * 3, '#fffddf');
+      }
+      if (t > 5.6)
+        for (let i = 0; i < 4; i++) {
+          const u = (t % 19) - 5.6 - i * 0.16;
+          if (u < 0) continue;
+          const x = 1035 - u * 516,
+            y = 259 + sin(u * 4.2 + i) * 36 - u * 62;
+          gull(x, y, 13 + u * 4, u * 6.2 + i, '#191636');
+        }
+
+      for (const e of events) burst(e.x, e.y, e.r, still ? 0.65 : t - e.time + 0.08, e.hue);
+    };
+  }
+  // Build the art only when the player actually reaches the light. It is the
+  // same immutable set on replay; clocks and firework positions are per player.
+  let scenery;
+  const stillTime = 7.78;
   window.Homecoming = class Homecoming {
     constructor(canvas, { motion = () => !reduced.matches } = {}) {
-      canvas.width = W;
-      canvas.height = H;
-      const g = canvas.getContext('2d', { alpha: false });
-      g.imageSmoothingEnabled = false;
-      landscape ??= paintBay();
-      const events = [];
-      let t = 0,
-        previous = performance.now(),
-        still = false,
-        last = -1;
       this.canvas = canvas;
+      this.motion = motion;
+      this.time = 0;
+      this.events = [];
+      this.visible = true;
+      this.listeners = new AbortController();
+      const { signal } = this.listeners;
       canvas.tabIndex = 0;
       canvas.setAttribute('role', 'button');
-      canvas.setAttribute('aria-label', window.site?.t?.('在夜空放烟花', 'Light a firework') || 'Light a firework');
+      canvas.setAttribute(
+        'aria-label',
+        window.site?.t?.('在夜空放烟花', 'Light a firework') || 'Light a firework',
+      );
+      canvas.width = W;
+      canvas.height = H;
+      this.context = canvas.getContext('2d', { alpha: false });
+      scenery ??= landscape();
+      this.draw = renderer(this.context, scenery);
       this.celebrate = (e) => {
-        const box = canvas.getBoundingClientRect();
-        const x = e.detail ? ((e.clientX - box.left) * W) / box.width : 207;
-        const y = Math.min(x > 315 ? 55 : 95, e.detail ? ((e.clientY - box.top) * H) / box.height : 43);
-        if (motion()) {
-          if (events.length >= 5) events.shift();
-          events.push({ x, y, time: t });
-        } else {
-          paint(g, landscape, 0, true, []);
-          burst(g, x, y, 22, 0.65, x);
-        }
+        if (this.suspended || this.destroyed) return;
+        const bounds = canvas.getBoundingClientRect();
+        const x =
+          e.detail && bounds.width ? sat(((e.clientX - bounds.left) * W) / bounds.width, 22, W - 22) : 414;
+        const y = e.detail && bounds.height ? ((e.clientY - bounds.top) * H) / bounds.height : 92;
+        const view = camera(this.time);
+        const ceiling = x > view.towerX - 115 ? min(view.h * 0.62, view.towerY + 12) : view.h * 0.8;
+        const colors = ['#ffad35', '#79f9ff', '#ff678f', '#ffe45b'];
+        if (this.still) this.events.length = 0;
+        if (this.events.length >= 5) this.events.shift();
+        this.events.push({
+          x,
+          y: sat(y, 18, ceiling),
+          time: this.time,
+          r: 44 + this.events.length * 3,
+          hue: colors[this.events.length % colors.length],
+        });
+        if (this.still) this.render();
         window.IslandTrips?.award?.('beacon-8');
       };
-      this.celebrateKey = (event) => {
-        if (event.repeat || !['Enter', ' '].includes(event.key)) return;
-        event.preventDefault();
+      this.celebrateKey = (e) => {
+        if (
+          e.repeat ||
+          e.isComposing ||
+          e.altKey ||
+          e.metaKey ||
+          e.ctrlKey ||
+          !['Enter', ' '].includes(e.key)
+        )
+          return;
+        e.preventDefault();
+        e.stopPropagation();
         canvas.click();
       };
-      canvas.addEventListener('click', this.celebrate);
-      canvas.addEventListener('keydown', this.celebrateKey);
-      const frame = (now) => {
-        const freeze = !motion();
-        if (!freeze && !document.hidden) t += Math.max(0, Math.min(0.1, (now - previous) / 1000));
-        previous = now;
-        const step = Math.floor(t * 24);
-        if (step !== last || freeze !== still) {
-          still = freeze;
-          last = step;
-          while (events.length && t - events[0].time > 1.8) events.shift();
-          paint(g, landscape, freeze ? 0 : t, freeze, freeze ? [] : events);
-        }
-        this.frame = requestAnimationFrame(frame);
+      canvas.addEventListener('click', this.celebrate, { signal });
+      canvas.addEventListener('keydown', this.celebrateKey, { signal });
+      const refresh = () => this.sync();
+      reduced.addEventListener('change', refresh, { signal });
+      document.addEventListener('visibilitychange', refresh, { signal });
+      this.inView = new IntersectionObserver(([entry]) => {
+        if (this.visible === entry.isIntersecting) return;
+        this.visible = entry.isIntersecting;
+        this.sync();
+      });
+      this.inView.observe(canvas);
+      this.layout = new ResizeObserver(() => {
+        if (!this.suspended && !this.destroyed && this.resize()) this.render();
+      });
+      this.layout.observe(canvas);
+      this.tick = (now) => {
+        this.frame = null;
+        if (this.suspended || this.destroyed) return;
+        if (document.hidden || !this.motion() || reduced.matches) return this.sync();
+        this.time += sat((now - (this.previous ?? now)) * 0.001, 0, 0.1);
+        this.previous = now;
+        while (this.events.length && this.time - this.events[0].time > 1.9) this.events.shift();
+        this.render();
+        this.frame = requestAnimationFrame(this.tick);
       };
-      frame(previous);
+      this.sync();
+    }
+    resize() {
+      const width = this.canvas.clientWidth * (window.devicePixelRatio || 1);
+      // Preserve the native 16:9 pixel grid. On a narrow display do not paint
+      // a larger backing surface than the screen can actually resolve.
+      const target = width > 0 && width <= 640 ? 640 : W;
+      if (this.canvas.width === target && this.ready) return false;
+      this.canvas.width = target;
+      this.canvas.height = (target * 9) / 16;
+      this.context.setTransform(target / W, 0, 0, target / W, 0, 0);
+      this.context.imageSmoothingEnabled = false;
+      this.ready = true;
+      return true;
+    }
+    render() {
+      this.draw(this.time, this.events, this.still);
+    }
+    sync() {
+      cancelAnimationFrame(this.frame);
+      this.frame = null;
+      this.previous = null;
+      this.suspended = this.destroyed || this.paused || document.hidden || !this.visible;
+      if (this.suspended) return;
+      const still = reduced.matches || !this.motion();
+      if (still !== this.still) {
+        this.events.length = 0;
+        if (still) this.time = stillTime;
+        this.still = still;
+      }
+      this.resize();
+      this.render();
+      if (!still) this.frame = requestAnimationFrame(this.tick);
+    }
+    pause(flag) {
+      this.paused = !!flag;
+      this.sync();
+    }
+    replay() {
+      if (this.destroyed) return;
+      this.time = this.still ? stillTime : 0;
+      this.events.length = 0;
+      this.sync();
     }
     destroy() {
-      cancelAnimationFrame(this.frame);
-      this.canvas.removeEventListener('click', this.celebrate);
-      this.canvas.removeEventListener('keydown', this.celebrateKey);
+      if (this.destroyed) return;
+      this.destroyed = true;
+      this.sync();
+      this.listeners.abort();
+      this.inView.disconnect();
+      this.layout.disconnect();
+      this.draw = null;
+      this.events.length = 0;
     }
   };
 })();

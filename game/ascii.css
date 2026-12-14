@@ -9,6 +9,13 @@
 .ascii-chart {
   position: relative;
   isolation: isolate;
+  overflow: hidden;
+  overflow: clip;
+  background: #030a19;
+}
+.ascii-camera {
+  position: relative;
+  transform-origin: 0 0;
 }
 .ascii-field {
   display: block;
@@ -18,9 +25,16 @@
   touch-action: manipulation;
   cursor: crosshair;
 }
-.ascii-field:focus-visible {
+.ascii-chart:has(.ascii-field:focus-visible)::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
   outline: 2px solid #68d8d6;
   outline-offset: -2px;
+}
+.ascii-field:focus-visible {
+  outline: none;
 }
 .ascii-mark {
   position: absolute;
@@ -101,8 +115,16 @@
   font-weight: 400;
   color: #ffd575;
 }
-.ascii-note {
+.ascii-note, .ascii-measure {
+  grid-area: 2 / 1;
   font-size: 16px;
+}
+.ascii-measure {
+  visibility: hidden;
+  pointer-events: none;
+}
+.ascii-sea:not([data-stage='2']):not([data-stage='3']) .ascii-measure {
+  display: none;
 }
 .ascii-controls {
   color: var(--ink);
@@ -139,6 +161,8 @@
   }
   .ascii-note,
   .ascii-note:lang(en),
+  .ascii-measure,
+  .ascii-measure:lang(en),
   .ascii-strip {
     font-size: 14px;
   }
@@ -205,7 +229,9 @@
     display: none;
   }
   .ascii-note,
-  .ascii-note:lang(en) {
+  .ascii-note:lang(en),
+  .ascii-measure,
+  .ascii-measure:lang(en) {
     font-size: 13px;
   }
   .ascii-controls {

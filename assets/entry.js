@@ -9423,29 +9423,25 @@ window.Legend = {
 };
 ;
 /* game/ending.js */
-// Bellport, after the storm. Two hand-painted canvas planes enclose the bay.
+// Bellport, after the storm. The camera travels from the smallest signal
+// to the lit headland. Thirteen boats stay in the bay after the sunrise.
 (() => {
   'use strict';
-  const W = 480,
-    H = 200,
-    horizon = 120,
-    lanternX = 391,
-    lanternY = 38;
-  const round = Math.round,
-    tau = Math.PI * 2;
+  const lanternX = 391;
+  const round = Math.round;
   const ink = '#090f34',
     light = '#fff5af';
   function sheet() {
     const canvas = document.createElement('canvas');
-    canvas.width = W;
-    canvas.height = H;
+    canvas.width = 480;
+    canvas.height = 200;
     return canvas;
   }
   function pixel(g, c, x, y, w = 1, h = 1) {
     g.fillStyle = c;
     g.fillRect(round(x), round(y), round(w), round(h));
   }
-  function oval(g, c, x, y, r, s = r) {
+  function smallOval(g, c, x, y, r, s = r) {
     for (let j = -s; j <= s; j++) {
       const half = round(r * Math.sqrt(1 - (j * j) / (s * s)));
       pixel(g, c, x - half, y + j, 2 * half + 1);
@@ -9458,133 +9454,20 @@ window.Legend = {
     lamp.addColorStop(1, color.slice(0, 7) + '00');
     pixel(g, lamp, x - r, y - r, 2 * r, 2 * r);
   }
-  function wash(g, from, to, colors) {
-    const grad = g.createLinearGradient(0, from, 0, to);
-    colors.forEach((c, i) => grad.addColorStop(i / (colors.length - 1), c));
-    pixel(g, grad, 0, from, W, to - from);
-  }
-  function glint(g, x, y, r, color) {
-    pixel(g, color, x - r, y, 2 * r + 1);
-    pixel(g, color, x, y - r, 1, 2 * r + 1);
-    pixel(g, '#fffde4', x, y);
-  }
 
+  // This is the same two-tier headland used in the original epilogue.
   function paintBay() {
-    const back = sheet(),
-      headland = sheet();
-    const stars = [],
-      ripples = [],
-      fireflies = [];
-    let g = back.getContext('2d'),
-      seed = 9512;
+    const headland = sheet();
+    const g = headland.getContext('2d', { willReadFrequently: true });
+    let seed = 2685804593;
     const pick = (n) => Math.floor(((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296) * n);
     const choose = (list) => list[pick(list.length)];
     const dot = (...args) => pixel(g, ...args);
 
-    wash(g, 0, horizon, ['#060b35', '#091654', '#101e73', '#123b91', '#1085be']);
-    glow(g, 100, 41, 49, '#3cb1ff55');
-    // A diagonal stream of fine stars and a warm crescent.
-    for (let i = 0; i < 1150; i++) {
-      const x = pick(360),
-        y = 102 - 0.41 * x + (pick(29) - pick(29));
-      dot(choose(['#aaaaef38', '#4fb4fa6a', '#53f4fa69', '#6118eb66']), x, y);
-    }
-    for (let i = 0; i < 285; i++) {
-      const x = pick(W),
-        y = pick(103);
-      dot(choose(['#a3d9ff', '#a6b0f8', '#5d80d7', '#b3e9e0']), x, y);
-      if (i % 5 === 0) stars.push([x, y, pick(68)]);
-      if (i % 10 === 0) glint(g, x, y, 1, '#b2e7ff');
-    }
-    glow(g, 99, 41, 24, '#fbc27468');
-    for (let y = -13; y <= 13; y++) {
-      for (let x = -13; x <= 13; x++) {
-        if (x * x + y * y <= 164 && (x + 5) ** 2 + (y + 3) ** 2 > 150) {
-          dot(x * x + y * y > 140 ? '#ffd587' : '#fffad2', 99 + x, 41 + y);
-        }
-      }
-    }
-    // Stacked cumulus contours. The moon strikes their upper-left edges.
-    function cloud(x, y, r) {
-      oval(g, '#2492ce', x - 1, y - 1, r, r);
-      oval(g, '#15559f', x, y, r, r);
-      oval(g, '#143985', x + 2, y + 2, r - 1, r - 1);
-      oval(g, '#0e2468', x + 3, y + 5, r - 2, r - 2);
-      if (r > 8) {
-        for (let j = 0; j < 8; j++) {
-          const a = 3.1 + j * 0.28;
-          const u = round(x + Math.cos(a) * (r - 1));
-          const v = round(y + Math.sin(a) * (r - 1));
-          const s = Math.max(2, round(r * (0.18 + 0.064 * Math.cos(a * 13))));
-          oval(g, '#238dca', u - 1, v - 1, s);
-          oval(g, '#1657a1', u, v, s);
-          oval(g, '#16377e', u + 1, v + 1, s - 1);
-          dot('#4fccec', u - 2, v - s, 2);
-        }
-      }
-      for (let j = 0; j < 6; j++) {
-        const a = pick(r) - r,
-          b = round(Math.sqrt(r * r - a * a));
-        dot('#49c4ec', x + a - 2, y - b, pick(3) + 1);
-      }
-    }
-    for (let i = 0; i < 40; i++) cloud(4 + i * 13, 117 + pick(4), 4 + pick(8));
-    for (let i = 0; i < 22; i++) {
-      const x = 230 + i * 13;
-      cloud(x, Math.min(118, 65 + Math.abs(x - 366) * 0.45) + pick(9), 10 + pick(16));
-    }
-    for (let i = 0; i < 17; i++) {
-      const x = 263 + i * 15;
-      cloud(x, Math.min(118, 92 + Math.abs(x - 396) * 0.34) + pick(8), 10 + pick(13));
-    }
-    for (let i = 0; i < 42; i++) {
-      const x = 252 + pick(232);
-      cloud(x, Math.min(120, 81 + Math.abs(x - 366) * 0.38) + pick(17), 4 + pick(6));
-    }
-    for (let x = 0; x < W; x++) {
-      const y = round(111 + 4 * Math.sin(x * 0.052) + 3 * Math.cos(x * 0.092) + pick(2));
-      dot('#125299', x, y, 1, 121 - y);
-      const front = round(114 + 3 * Math.sin(x * 0.075) + 2 * Math.cos(x * 0.12) + pick(2));
-      dot('#112e69', x, front, 1, 121 - front);
-      if (pick(8) === 0) dot('#fbe58d', x, front + 1, 1 + pick(2));
-    }
-    for (let j = 0; j < 11; j++) {
-      const x = 25 + j * 5;
-      const y = 113 + round(2 * Math.sin(1.23 * j));
-      dot('#0d2159', x, y, 6, horizon - y);
-      dot('#151b54', x + 1, y - 1, 4);
-      dot('#e4a376', x + 1, y + 1);
-      dot('#ffe6a6', x + 3, y + 2);
-    }
-
-    wash(g, horizon, H, ['#06235f', '#052060', '#034986', '#087e9c']);
-    for (let y = horizon; y < H; y++) {
-      const w = 3 + Math.floor((y - horizon) / 14);
-      for (let j = 0; j < 28; j++) {
-        const x = pick(W);
-        dot(choose(['#3ecde451', '#072459aa', '#a6f4ff46', '#0066bd92', '#0415459c']), x, y, w + pick(14));
-      }
-      // Two broken columns of light, one lunar and one from the town.
-      for (const [cx, colors] of [
-        [100, ['#9ffcff', '#19b6ef', '#a7e3cc', '#ffedc2']],
-        [337, ['#ff9626', '#d97749', '#ffdd7d', '#fff387']],
-      ]) {
-        const spread = w * 4;
-        for (let j = 0; j < 6; j++) {
-          const x = cx + pick(spread) - pick(spread);
-          const color = colors[pick(4)];
-          if (pick(3)) dot(color + '83', x, y, 1 + pick(6));
-          if (j === 0) ripples.push([x, y, w, color, pick(33)]);
-        }
-      }
-      for (let j = 0; j < 4; j++) ripples.push([pick(W), y, w, '#42c0eb', pick(30)]);
-    }
-
-    g = headland.getContext('2d');
     function leaves(x, y, r) {
-      oval(g, '#061c37', x, y, r, Math.max(2, r - 1));
-      oval(g, '#0e4c42', x - 1, y - 1, r - 1, Math.max(1, r - 2));
-      oval(g, '#128457', x - 2, y - 2, r - 2, Math.max(1, r - 3));
+      smallOval(g, '#061c37', x, y, r, Math.max(2, r - 1));
+      smallOval(g, '#0e4c42', x - 1, y - 1, r - 1, Math.max(1, r - 2));
+      smallOval(g, '#128457', x - 2, y - 2, r - 2, Math.max(1, r - 3));
       dot('#4dc858', x - r + 1, y - 3, 3);
       dot('#8fec67', x - 2, y - r, 2);
       for (let i = 0; i < r * 2; i++) {
@@ -9619,7 +9502,7 @@ window.Legend = {
     }
     function cottage(x, y, w) {
       const h = round(w * 0.52);
-      oval(g, '#08162ed9', x + Math.floor(w * 0.54), y + 1, Math.floor(w * 0.56), 2);
+      smallOval(g, '#08162ed9', x + Math.floor(w * 0.54), y + 1, Math.floor(w * 0.56), 2);
       dot(ink, x - 1, y - h - 1, w + 2, h + 2);
       dot('#7188be', x, y - h, w, h);
       dot('#b7d7ee', x, y - h, 3, h);
@@ -9777,191 +9660,866 @@ window.Legend = {
       dot(petal, x, y - 1, 1, 3);
       dot('#fffad9', x, y - 1);
     }
-    for (let j = 0; j < 22; j++) {
-      const x = 253 + pick(227);
-      fireflies.push([x, round(101 + Math.abs(x - 385) * 0.33 + pick(34)), pick(42)]);
-    }
-    return { back, headland, stars, ripples, fireflies };
-  }
 
-  // Staggered courses keep all thirteen sails visible at the quay.
-  const fleet = [
-    [30, 129, 210, 6],
-    [116, 130, 238, 7],
-    [204, 132, 265, 8],
-    [76, 145, 183, 9],
-    [159, 144, 224, 10],
-    [247, 146, 269, 10],
-    [13, 164, 166, 12],
-    [101, 161, 209, 12],
-    [192, 162, 255, 13],
-    [274, 162, 299, 14],
-    [48, 187, 229, 16],
-    [141, 184, 276, 16],
-    [235, 190, 336, 20],
-  ];
-  function sail(g, course, t, i, still) {
-    const [start, y0, finish, h] = course;
-    const progress = still ? 0.12 : Math.min(1, t / (17 + (i % 4)));
-    const x = round(start + (finish - start) * (1 - (1 - progress) ** 1.65));
-    const y = y0 + round(Math.sin(2.3 * t + i * 1.73));
-    const r = round(h * 0.7);
-    const d = (...args) => pixel(g, ...args);
-    for (let j = 0; j < 5; j++) {
-      const shift = round(3 * Math.sin(t * 4 + j * 4));
-      d('#75f6ff86', x - r - j + shift, y + j + 1, r);
-      d('#ffdf7eb6', x + shift, y + j + 2, Math.max(1, r - j - 2));
-      d('#fffeee64', x - j + shift, y + j + 2, 2);
-    }
-    d(ink, x - r, y - 3, r * 2, 3);
-    d(i % 4 === 1 ? '#12b8bb' : '#fc7043', x - r + 1, y - 3, 2 * r - 2, 1);
-    d('#f7ffc2', x - r, y - 4, 2 * r, 1);
-    d('#060e30', x - r, y - 2, 2, 2);
-    d('#060e30', x + r - 2, y - 2, 2, 2);
-    d('#fffbd1', x + r, y - 4, 1, 1);
-    d('#562b45', x - 1, y - h - 4, 1, h);
-    d('#ff5a43', x - 4, y - h - 5, 4);
-    for (let j = 1; j < h; j++) {
-      const w = round(((r - 1) * j) / h);
-      d('#94caf0', x - w - 1, y - h - 4 + j, w);
-      d('#edfaff', x - w - 1, y - h - 4 + j, Math.max(1, w - 2));
-      if (j === h - 1) d('#4279b5', x - w - 1, y - h - 4 + j, w);
-      const short = round(w * 0.76);
-      if (j > 1) d('#fff8d1', x + 1, y - h - 4 + j, Math.max(1, short));
-      if (j > 4) d('#ffcb87', x + short, y - h - 4 + j);
-    }
-    d('#ffd94f', x, y - 5, 2, 2);
-    d('#b6f8ff', x - r + 1, y, 2 * r - 2);
-  }
-
-  function burst(g, x, y, r, age, seed) {
-    if (age < 0 || age > 1.8) return;
-    const spread = 1 - Math.exp(-age * 2.1);
-    g.globalAlpha = Math.min(1, (1.8 - age) * 1.6);
-    if (age < 1) {
-      g.globalAlpha = 1 - age;
-      glow(g, x, y, r, '#ffa131bd');
-      g.globalAlpha = 1;
-    }
-    for (let i = 0; i < 32; i++) {
-      const angle = (i * tau) / 32 + seed;
-      const speed = (i % 3 === 0 ? 0.65 : 1) * r;
-      const nx = Math.cos(angle) * speed,
-        ny = Math.sin(angle) * speed;
-      const height = y + age * age * 5;
-      const px = x + nx * spread,
-        py = height + ny * spread;
-      const lit = (i + Math.floor(age * 14)) % 3;
-      for (let j = 1; j <= 5; j++) {
-        const tail = spread * (1 - j * 0.083);
-        pixel(g, j < 3 ? '#ffb943bb' : '#ff954774', x + nx * tail, height + ny * tail - j * 0.42);
-      }
-      if (lit === 0 && i % 4 === 0 && age < 1.1) glint(g, px, py, 1, '#ffde60');
-      else pixel(g, lit === 1 ? '#ffb546' : light, px, py);
-    }
-    g.globalAlpha = 1;
-  }
-
-  function paint(g, art, t, still, events) {
-    const tick = Math.floor(t * 12);
-    g.drawImage(art.back, 0, 0);
-    for (const [x, y, n] of art.stars) {
-      if ((tick + n) % 40 < 3) glint(g, x, y, 1, '#aaddff');
-    }
-    for (const [x, y, w, color, n] of art.ripples) {
-      const phase = (tick + n) % 19;
-      if (phase > w) continue;
-      pixel(g, color, x + phase, y, Math.max(1, w - phase));
-    }
-    // The lens sweeps a slowly widening fan across the night sky.
-    const reach = 160 + 58 * Math.cos(t * 0.66),
-      tilt = -0.08 + 0.21 * Math.sin(0.72 * t);
-    const strength = 0.68 + 0.32 * Math.min(1, t * 0.65);
-    const beam = g.createLinearGradient(lanternX - reach, 0, lanternX, 0);
-    beam.addColorStop(0, '#ffc45800');
-    beam.addColorStop(1, '#ffc95e80');
-    g.globalAlpha = strength;
-    for (let j = 0; j < reach; j++) {
-      const height = 3 + Math.floor(j * 0.107);
-      pixel(g, beam, lanternX - j, lanternY + tilt * j - height, 1, height * 2);
-    }
-    g.globalAlpha = 1;
-    burst(g, 191, 45, 29, (t + 0.48) % 7.5, 0);
-    burst(g, 239, 30, 16, (t + 0.3) % 7.5, 1);
-    burst(g, 262, 70, 19, (t + 4.8) % 7.5, 2);
-    burst(g, 48, 72, 16, (t + 2.8) % 7.5, 3);
-    for (const event of events) burst(g, event.x, event.y, 22, t - event.time + 0.1, event.x);
-    g.drawImage(art.headland, 0, 0);
-    for (const [x, y, n] of art.fireflies) {
-      if ((n + tick) % 42 < 14) pixel(g, '#fff696', x + Math.sin(t + n) * 2, y + Math.cos(t + n) * 2);
-    }
-    const flare = strength * (0.8 + 0.2 * Math.cos(0.66 * t));
-    g.globalAlpha = flare;
-    glow(g, lanternX, lanternY, 43, '#ffa117bd');
-    glow(g, lanternX, lanternY, 22, '#ffe355de');
-    pixel(g, '#ffec90aa', lanternX - 31, lanternY, 62);
-    pixel(g, '#ffffdf', lanternX - 4, lanternY - 2, 9, 5);
-    g.globalAlpha = 1;
-    fleet.forEach((course, i) => sail(g, course, t, i, still));
+    return { headland };
   }
 
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
-  let landscape;
+  const { PI, sin, cos, abs, min, max, sqrt, floor, round: R, exp, pow } = Math;
+  const W = 960,
+    H = 540,
+    TAU = PI * 2;
+  function pad(w = W, h = H) {
+    const layer = document.createElement('canvas');
+    layer.width = w;
+    layer.height = h;
+    const g = layer.getContext('2d');
+    g.imageSmoothingEnabled = false;
+    return g;
+  }
+  const sat = (x, l = 0, h = 1) => max(l, min(h, x)),
+    lerp = (a, b, u) => a + (b - a) * u;
+  function ease(l, h, t) {
+    const u = sat((t - l) / (h - l));
+    return u * u * (3 - 2 * u);
+  }
+  function rnd(seed) {
+    return (n) => ((seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 4294967296) * n;
+  }
+  const mix = (a, b, t) => {
+    a = parseInt(a.slice(1), 16);
+    b = parseInt(b.slice(1), 16);
+    return (
+      '#' +
+      [16, 8, 0]
+        .reduce((n, s) => n + (R(lerp((a >> s) & 255, (b >> s) & 255, sat(t))) << s), 0)
+        .toString(16)
+        .padStart(6, '0')
+    );
+  };
+  function alpha(g, x) {
+    g.globalAlpha = sat(x);
+  }
+  function box(g, color, x, y, w = 1, h = 1) {
+    g.fillStyle = color;
+    g.fillRect(R(x), R(y), R(w), R(h));
+  }
+  function oval(g, c, x, y, a, b = a) {
+    b = max(1, R(b));
+    for (let j = -b; j <= b; j++) {
+      const r = R(a * sqrt(1 - (j / (b + 0.3)) ** 2));
+      box(g, c, x - r, y + j, 2 * r + 1);
+    }
+  }
+  function line(g, c, x, y, u, v, n = 1) {
+    const len = Math.ceil(max(1, abs(u - x), abs(v - y)));
+    for (let i = 0; i <= len; i++) box(g, c, lerp(x, u, i / len), lerp(y, v, i / len), n, n);
+  }
+  function wash(g, t, b, colors) {
+    const grad = g.createLinearGradient(0, t, 0, b);
+    colors.forEach((c, i) => grad.addColorStop(i / (colors.length - 1), c));
+    box(g, grad, 0, t, W, b - t);
+  }
+  function halo(g, x, y, r, color, opacity = 1) {
+    if (r < 1 || opacity <= 0) return;
+    const q = g.createRadialGradient(x, y, 0, x, y, r);
+    const base = g.globalAlpha;
+    alpha(g, opacity * base);
+    q.addColorStop(0, color + 'ff');
+    q.addColorStop(0.23, color + '9a');
+    q.addColorStop(0.55, color + '37');
+    q.addColorStop(1, color + '00');
+    box(g, q, x - r, y - r, r * 2, r * 2);
+    g.globalAlpha = base;
+  }
+  function diamond(g, x, y, r, c = '\x23fff7d5') {
+    r = R(r);
+    if (r <= 0) return;
+    for (let i = -r; i <= r; i++) {
+      const q = R(r * 0.5 * (1 - abs(i / r)) ** 2.75);
+      box(g, c, x - q, y + i, q * 2 + 1);
+    }
+    if (r > 4) box(g, '#fffcef', x - r, y, r * 2 + 1);
+  }
+  const pen = '#070f31';
+
+  function sourceCliff() {
+    const layer = paintBay().headland;
+    // A fold in the quayside, visible between the last bluff and the pier.
+    const base = layer.getContext('2d');
+    base.globalCompositeOperation = 'destination-over';
+    for (let x = 305; x < 352; x++) {
+      const y = 149 + Math.sin(x * 0.24) * 3;
+      box(base, x % 8 === 0 ? '#244465' : '#112346', x, y, 1, min(168 - y, 9 + (x - 305) * 0.4));
+    }
+    base.globalCompositeOperation = 'source-over';
+    return layer;
+  }
+  function relight(town, mode) {
+    const p = pad(480, 200);
+    const image = town.getContext('2d').getImageData(0, 0, 480, 200),
+      data = image.data;
+    for (let y = 0; y < 200; y++)
+      for (let x = 265; x < 480; x++) {
+        const pos = (y * 480 + x) * 4;
+        if (!data[pos + 3]) continue;
+        const r = data[pos],
+          G = data[pos + 1],
+          b = data[pos + 2];
+        const l = (r * 2 + G * 3 + b) / 6;
+        const lantern = x >= 381 && x <= 401 && y >= 32 && y <= 44;
+        if (mode === 'dark') {
+          data[pos] = lantern ? 11 : r * 0.35 + 3;
+          data[pos + 1] = lantern ? 24 : G * 0.43 + 9;
+          data[pos + 2] = lantern ? (x % 4 === 1 ? 82 : 52) : b * 0.64 + 26;
+        } else {
+          const edge = data[pos - 1] < 45 ? 1 : 0;
+          const sun = sat((l - 30) / 170) + edge * 0.47;
+          data[pos] = r * 1.1 + sun * 75 + 10;
+          data[pos + 1] = G * 0.97 + sun * 18 + 1;
+          data[pos + 2] = b * 0.77 + 20;
+        }
+      }
+    p.putImageData(image, 0, 0);
+    return p.canvas;
+  }
+  function camera(t) {
+    const drift = ease(-0.52, 2.9, t),
+      lift = ease(1.97, 4.42, t),
+      open = ease(3.5, 8.35, t);
+    const focus = 175 + 33 * drift + 242 * lift + 30 * open;
+    const k = 1.78 - 0.18 * drift - 0.44 * lift - 0.16 * open;
+    const h = R(128 + 103 * ease(-0.17, 1.9, t) + 26 * ease(2, 4.2, t) + 26 * open);
+    const horizon = h + R(1.6 * sin(2.4 * t) * (1 - open));
+    const x = (u) => W * 0.5 + (u - focus) * k;
+    const towerX = x(782),
+      towerY = horizon - 164 * k;
+    const moonX = 275 - 35 * drift - 93 * lift - 26 * open,
+      moonY = horizon - 150 - 48 * open;
+    const sunX = 580 + 22 * (1 - open),
+      sunY = horizon + 58 - 93 * ease(4.07, 7.95, t);
+    const dawn = ease(4.02, 6.7, t);
+    const pulse = t < 4 ? 0 : 0.48 + 0.52 * ease(4, 4.13, t);
+    const light = ease(0.08, 1.45, t);
+    return { t, k, h: horizon, x, towerX, towerY, moonX, moonY, sunX, sunY, light, dawn, pulse, open, focus };
+  }
+
+  // Cumulonimbus silhouettes with scalloped, stepped front faces. Pre-render
+  // two illuminated versions. The moving camera parallax is applied separately.
+  function cloudLayer(w, h, clusters, palette, seed) {
+    const ctx = pad(w, h),
+      rand = rnd(seed);
+    const plane = ctx.createImageData(w, h);
+    const pixels = new Uint32Array(plane.data.buffer);
+    const colors = palette.map((color) => {
+      const rgb = parseInt(color.slice(1), 16);
+      const sample = new Uint8ClampedArray([rgb >> 16, (rgb >> 8) & 255, rgb & 255, 255]);
+      return new Uint32Array(sample.buffer)[0];
+    });
+    // Fill the outlines by row in a scratch array. This skips a large number
+    // of tiny canvas operations on the first visit to the lighthouse.
+    function run(x, y, n, i) {
+      x = R(x);
+      y = R(y);
+      if (y < 0 || y >= h || x >= w || x + n <= 0) return;
+      pixels.fill(colors[i], y * w + max(x, 0), y * w + min(x + R(n), w));
+    }
+    function disc(x, y, r, index) {
+      const h = max(1, R(r * 0.76));
+      for (let j = -h; j <= h; j++) {
+        const half = R(r * sqrt(1 - (j / (h + 0.3)) ** 2));
+        run(x - half, y + j, half * 2 + 1, index);
+      }
+    }
+    function dab(x, y, r) {
+      x = R(x);
+      y = R(y);
+      r = R(r);
+      if (r < 2) return;
+      disc(x, y, r, 0);
+      disc(x + 1, y + 1, r - 0.5, 1);
+      disc(x + 2, y + r * 0.06 + 1, r - 0.5, 2);
+      disc(x + 4, y + r * 0.18 + 2, r - 0.5, 3);
+      disc(x + 6, y + r * 0.29 + 3, r - 1, 4);
+      for (let j = 0; j < 8; j++) {
+        const X = x + rand(2 * r) - r;
+        const Y = y - r * 0.75 * sqrt(1 - ((X - x) / r) ** 2);
+        run(X, Y - 1, 1 + rand(3), 0);
+      }
+    }
+    for (const [x, y, r] of clusters) {
+      dab(x, y, r);
+      for (let i = 0; i < 11; i++) {
+        const a = PI + rand(PI * 0.65);
+        dab(x + cos(a) * r * 0.9, y + sin(a) * r * 0.68, r * (0.1 + rand(0.18)));
+      }
+      for (let i = 0; i < 6; i++)
+        dab(x + rand(r * 1.6) - r * 0.75, y + rand(r * 0.72), r * (0.21 + rand(0.25)));
+    }
+    ctx.putImageData(plane, 0, 0);
+    return ctx.canvas;
+  }
+
+  function clouds() {
+    const rand = rnd(47),
+      back = [],
+      near = [];
+    for (let x = -20; x < 1560; x += 26) {
+      const hill = 42 * exp(-((x - 1130) ** 2) / 42553) + 55 * exp(-((x - 154) ** 2) / 48822);
+      back.push([x, 197 - hill - rand(14), 24 + rand(23)]);
+    }
+    for (let x = -50; x < 1600; x += 32) {
+      const hill = 94 * exp(-((x - 1120) ** 2) / 19803) + 28 * exp(-((x - 260) ** 2) / 12080);
+      near.push([x, 220 - hill - rand(27), 27 + rand(37)]);
+    }
+    for (let x = -50; x < 1600; x += 19) near.push([x, 226 - rand(19), 24 + rand(16)]);
+    return [
+      [
+        cloudLayer(1540, 240, back, ['#94daf1', '#52a3d3', '#3171bc', '#185199', '#173579'], 4321),
+        cloudLayer(1540, 240, back, ['#fff6c9', '#ffdb97', '#ffae78', '#f1767b', '#b3507f'], 4321),
+      ],
+      [
+        cloudLayer(1540, 240, near, ['#4ac0e6', '#2077ad', '#174886', '#132f67', '#091e53'], 3761),
+        cloudLayer(1540, 240, near, ['#ffdd9b', '#ff8d53', '#db635f', '#954477', '#4a3b79'], 3761),
+      ],
+    ];
+  }
+
+  function landscape() {
+    const random = rnd(1087);
+    const town = sourceCliff();
+    const darkCliff = relight(town, 'dark'),
+      sunCliff = relight(town, 'sun');
+    const skies = clouds();
+    const stars = Array.from({ length: 620 }, (_, i) => [
+      random(1150),
+      random(260),
+      random(TAU),
+      random(2),
+      i,
+    ]);
+    const nebula = pad(1220, 320);
+    for (let i = 0; i < 3700; i++) {
+      const x = random(1150),
+        y = 305 - x * 0.47 + random(95) - random(101);
+      box(nebula, ['#9fd8fc4c', '#7656e84a', '#21bbe337', '#286fed70'][i % 4], x, y, 1);
+    }
+    const ridges = pad(1340, 118);
+    for (let n = 0; n < 3; n++) {
+      for (let x = 0; x < 1340; x++) {
+        const y = R(
+          89 +
+            7 * n +
+            4 * sin(0.025 * x) +
+            3 * cos(0.097 * x) +
+            7 * sin(0.015 * x + n * 0.7) +
+            random(2) -
+            13 * cos(0.011 * x + n * 0.6) ** 5,
+        );
+        box(ridges, ['#2677a6', '#164682', '#10265c'][n], x, y, 1, 119 - y);
+        if (n === 2 && random(10) < 1) box(ridges, '#ffc68a', x, y + 2 + random(6), 1 + random(3));
+      }
+    }
+    for (let i = 0; i < 74; i++) {
+      const x = 25 + i * 4.4,
+        y = 111 + sin(i * 0.68) * 2 - random(8);
+      box(ridges, pen, x, y, 6, 118 - y);
+      box(ridges, '#23417c', x + 1, y + 1, 4, 115 - y);
+      box(ridges, i % 6 === 0 ? '#ff9253' : '#ffc88b', x + 1, y + 3, 2, 1);
+    }
+    const waves = Array.from({ length: 4300 }, (_, i) => [
+      random(1100),
+      random(1),
+      random(6.28),
+      random(1),
+      i % 5,
+    ]);
+
+    const hedge = foliage(waves);
+    return { town, darkCliff, sunCliff, skies, stars, nebula, ridges, waves, hedge };
+  }
+  function foliage(waves) {
+    const g = pad(260, 200);
+    for (let j = 0; j < 128; j++) {
+      const [u, v, , r] = waves[j];
+      const xx = R(17 + u * 0.19),
+        yy = R(210 - (93 * xx) / 200 + v * 53 - 17) - 100;
+      const q = R(7 + 8 * r);
+      oval(g, '#071735', xx, yy, q + 3, q + 3);
+      oval(g, '#104343', xx, yy - 3, q, q);
+      oval(g, '#20835f', xx - 2, yy - 7, q * 0.78, q * 0.76);
+    }
+    return g.canvas;
+  }
+
+  function renderer(g, { town, darkCliff, sunCliff, skies, stars, nebula, ridges, waves, hedge }) {
+    function sky(p) {
+      const { t, k, h, moonX: X, moonY: Y, light, dawn, sunX: sx, sunY: sy } = p;
+      const early = ['#02051a', '#03102e', '#041a3a', '#06244b', '#093863'];
+      const bright = ['#050b2e', '#0d1b5c', '#0d3486', '#1276bc', '#5dd1dc'];
+      const morning = ['#211e61', '#533783', '#c25a8c', '#ff9168', '#ffd58c'];
+      wash(
+        g,
+        0,
+        h,
+        early.map((c, i) => mix(mix(c, bright[i], light), morning[i], dawn)),
+      );
+      g.save();
+      g.beginPath();
+      g.rect(0, 0, W, h);
+      g.clip();
+      alpha(g, (1 - dawn * 0.82) * (0.27 + 0.73 * light));
+      g.drawImage(nebula.canvas, R(-p.focus * 0.12), h - 304);
+      for (const [x, y, a, r, i] of stars) {
+        const px = x - p.focus * 0.17,
+          py = y + h - 296;
+        if (py < 0 || py >= h) continue;
+        const intensity = 0.5 + 0.5 * sin(t * (1.1 + r) + a);
+        alpha(g, (0.3 + intensity * 0.7) * (0.18 + 0.74 * light) * (1 - 0.76 * dawn));
+        box(g, i % 4 === 0 ? '#5cdafa' : i % 3 === 0 ? '#a3b8ff' : '#fffad2', px, py);
+        if (i % 21 === 0 && intensity > 0.4) diamond(g, px, py, 1 + intensity * 1.8, '#9cdeff');
+      }
+      alpha(g, (1 - 0.76 * dawn) * light);
+      halo(g, X, Y, 102, '#57c8ff', 0.42);
+      halo(g, X, Y, 54, '#c1fcff', 0.32);
+      const m = 29 - p.open * 6;
+      for (let j = -R(m); j <= m; j++) {
+        for (let i = -R(m); i <= m; i++) {
+          if (i * i + j * j > m * m) continue;
+          if ((i + 8) ** 2 + (j + 6) ** 2 < m * m * 0.91) continue;
+          box(g, i * i + j * j > (m - 2) ** 2 ? '#ffe595' : '#fffae2', X + i, Y + j);
+        }
+      }
+      alpha(g, 1);
+      const drift = t <= 8 ? t : 8 + 12 * sin((t - 8) / 12);
+      for (let n = 0; n < 2; n++) {
+        const x = R(-25 - p.focus * (n ? 0.58 : 0.37) - drift * (n ? 1.92 : 1.2));
+        const y = h - 221;
+        alpha(g, 0.32 + 0.68 * light);
+        g.drawImage(skies[n][0], x, y);
+        if (dawn > 0) {
+          alpha(g, dawn);
+          g.drawImage(skies[n][1], x, y);
+        }
+      }
+      alpha(g, 0.45 + 0.55 * light);
+      g.drawImage(ridges.canvas, R(-p.focus * 0.71), h - 118);
+      if (dawn > 0.01) {
+        halo(g, sx, sy, 277, '#ff9229', dawn * 0.89);
+        halo(g, sx, sy, 135, '#ffd852', dawn);
+        for (let i = 0; i < 22; i++) {
+          const a = -PI + 0.178 * i + 0.035 * sin(t * 0.61 + i),
+            v = -182 - i * 2.3;
+          const ray = g.createLinearGradient(sx, sy, sx + cos(a) * v, sy + sin(a) * v);
+          ray.addColorStop(0, '#fff3a542');
+          ray.addColorStop(1, '#ffbd6000');
+          alpha(g, dawn * 0.88);
+          g.beginPath();
+          g.moveTo(sx, sy);
+          g.lineTo(sx + cos(a) * v, sy + sin(a) * v);
+          g.lineTo(sx + cos(a + 0.055) * v, sy + sin(a + 0.055) * v);
+          g.closePath();
+          g.fillStyle = ray;
+          g.fill();
+        }
+        alpha(g, dawn);
+        oval(g, '#ffe59d', sx, sy, 31);
+        oval(g, '#fffcdd', sx, sy, 29);
+        halo(g, sx, sy, 69, '#fff7bf', 0.9);
+        box(g, '#fff9c7aa', sx - 70, sy - 6, 143, 2);
+        box(g, '#ffe486bb', sx - 54, sy + 12, 111, 1);
+      }
+      g.restore();
+    }
+
+    // Use a single upload for the entire moving sea. Each wave or reflection
+    // is a short translucent span in the same RGBA buffer, never a DOM sprite.
+    const water = pad(W, H);
+    const ocean = water.createImageData(W, H);
+    const rgba = ocean.data;
+    const rows = new Uint32Array(rgba.buffer);
+    const sample = new Uint8ClampedArray([0, 0, 0, 255]);
+    const swatch = new Uint32Array(sample.buffer);
+    const dusk = ['#044d90', '#05336e', '#0b205b', '#041039', '#030923'];
+    const day = ['#ffbd8a', '#9f679b', '#40569a', '#224376', '#121e56'];
+    const pale = ['#1972bd', '#50d9ed', '#498fe7', '#051546', '#11124b'];
+    const warm = ['#ffa777', '#d57775', '#e2a0c7', '#32265d', '#101f54'];
+    function streak(x, y, width, height, color, amount) {
+      const a = R(amount * 255);
+      if (a < 1 || x > W || x + width < 0) return;
+      const srcR = color >> 16,
+        srcG = (color >> 8) & 255,
+        srcB = color & 255;
+      const left = max(0, R(x)),
+        right = min(W, R(x) + R(width)),
+        end = min(H, R(y) + R(height));
+      for (let j = max(0, R(y)); j < end; j++) {
+        const through = 4 * (j * W + right);
+        for (let p = 4 * (j * W + left); p < through; p += 4) {
+          rgba[p] += ((srcR - rgba[p]) * a + 128) >> 8;
+          rgba[p + 1] += ((srcG - rgba[p + 1]) * a + 128) >> 8;
+          rgba[p + 2] += ((srcB - rgba[p + 2]) * a + 128) >> 8;
+        }
+      }
+    }
+    function sea(p) {
+      const { h, t, dawn, moonX: M, sunX: S, light, focus } = p;
+      const colors = pale.map((c, i) => parseInt(mix(c, warm[i], dawn).slice(1), 16));
+      const gradient = dusk.map((c, i) => parseInt(mix(c, day[i], dawn).slice(1), 16));
+      for (let y = h; y < H; y++) {
+        const idx = ((y - h + 0.5) * 4) / (H - h),
+          n = floor(idx),
+          f = idx - n;
+        const lo = gradient[n],
+          hi = gradient[n + 1];
+        sample[0] = lerp(lo >> 16, hi >> 16, f);
+        sample[1] = lerp((lo >> 8) & 255, (hi >> 8) & 255, f);
+        sample[2] = lerp(lo & 255, hi & 255, f);
+        rows.fill(swatch[0], y * W, (y + 1) * W);
+      }
+      for (const [x0, d, phase, r, i] of waves) {
+        const a = d * d,
+          y = R(h + a * (H - h));
+        const x = (x0 - focus * (0.5 + a * 1.3) + 1100 + sin(t * (1.1 + r) + phase) * (3 + a * 19)) % 1100;
+        const field = 0.5 + 0.5 * cos(phase + t * 2.5 + y * 0.012);
+        const w = R((2 + a * 26) * (0.45 + r + field));
+        const o = sin(x * 0.03 + t + phase) * a * 4;
+        const amount = (0.1 + 0.42 * field) * (1 - 0.24 * a);
+        streak(x, y + o, w, i === 3 ? 1 + 3 * a : 1 + a * 1.5, colors[i], amount);
+        if (i === 1 && a > 0.38 && field > 0.77) {
+          streak(x + w * 0.6, y + o + 2, w * 0.7, 2, 0x1673be, amount);
+          streak(x - w * 0.6, y + o - 1, w * 0.7, 1, 0x1d66b3, amount);
+        }
+      }
+      for (const [center, strength, color, shine, n] of [
+        [M, light * (1 - 0.85 * dawn), 0x18c5ff, 0xe6fbff, 1],
+        [S, dawn, 0xffaf31, 0xfff2ad, 2],
+        [p.towerX - 115, p.pulse * 0.8, 0xff9918, 0xffea77, 4],
+      ]) {
+        if (strength < 0.01) continue;
+        for (let i = 0; i < 930; i++) {
+          const [x0, d, f, r] = waves[i * 3 + n];
+          const a = d * d,
+            y = h + a * (H - h);
+          const w = (35 + 106 * a) * (n === 2 ? 1.39 : 1);
+          const X = center + (x0 / 550 - 1) * w * (0.4 + 0.6 * r) + sin(t * 1.7 + f) * w * 0.14;
+          const A = 0.5 + 0.5 * sin(f + t * (1.6 + 2 * r));
+          const amount = strength * A * (0.82 - 0.32 * a) * (0.2 + 0.95 * sat(1 - abs(X - center) / w));
+          streak(
+            X,
+            y + sin(t * 2 + f) * 3,
+            2 + r * 7 + 13 * a,
+            A > 0.8 ? 2 : 1,
+            r > 0.42 ? color : shine,
+            amount,
+          );
+          if (i % 17 === 0 && A > 0.89) {
+            const radius = R(3 + r * 3);
+            streak(X - radius, y, radius * 2 + 1, 1, shine, amount);
+            streak(X, y - radius, 1, radius * 2 + 1, shine, amount);
+          }
+        }
+      }
+      water.putImageData(ocean, 0, 0, 0, h, W, H - h);
+      g.drawImage(water.canvas, 0, h, W, H - h, 0, h, W, H - h);
+      if (dawn > 0) halo(g, S, h, 116, '#ffbe3e', dawn * 0.77);
+    }
+
+    function cape(p) {
+      const { towerX: X, towerY: Y, k, t, pulse: L } = p;
+      if (X > W + 246 * k) return;
+      const x = R(X - 782 * k),
+        y = R(p.h - 240 * k),
+        width = R(960 * k),
+        height = R(400 * k);
+      // Harbour lamps above the water, lit sequentially in response.
+      g.drawImage(darkCliff, x, y, width, height);
+      if (L) {
+        alpha(g, L);
+        g.drawImage(town, x, y, width, height);
+        alpha(g, p.dawn * 0.98);
+        g.drawImage(sunCliff, x, y, width, height);
+      }
+      alpha(g, 1);
+
+      g.drawImage(hedge, R(X), R(p.h + 100 * k), R(260 * k), R(200 * k));
+      for (let i = 0; i < 108; i++) {
+        const [u, d, b, r] = waves[i * 2 + 27];
+        const a = R(X + (38 + u * 0.14) * k),
+          v = R(p.h + (178 - (61 * (a - X)) / (195 * k) + d * 90) * k);
+        const z = R(2 * sin(t * 2.8 + b));
+        line(g, '#064934', a, v + 20, a + z, v, 2);
+        if (i % 5 === 0) oval(g, '#5ba63d', a, v + 8, 5, 2);
+        alpha(g, 0.35 + 0.65 * L);
+        const petal = ['#ffd747', '#ff9074', '#f490ce', '#feffc3'][i % 4];
+        box(g, petal, a + z - 3, v - 1, 7, 3);
+        box(g, petal, a + z - 1, v - 3, 3, 7);
+        box(g, '#fff9bd', a + z, v, 2, 2);
+      }
+      alpha(g, 1);
+      if (L <= 0) return;
+      // A warm, slowly turning shaft. The leading edge sweeps the waves.
+      const flash = exp(-pow((t - 4.11) / 0.19, 2));
+      const fall = 0.07 + 0.185 * sin((t - 4.07) * 1.15);
+      const len = 728 + 137 * cos((t - 4) * 1.35);
+      const fan = g.createLinearGradient(X, Y, X - len, Y);
+      fan.addColorStop(0, '#fffc9fc8');
+      fan.addColorStop(0.38, '#ffbf5b69');
+      fan.addColorStop(1, '#ffcd5100');
+      alpha(g, L);
+      g.beginPath();
+      g.moveTo(X, Y - 5);
+      g.lineTo(X - len, Y + fall * len - (5 + len * 0.105));
+      g.lineTo(X - len, Y + fall * len + (5 + len * 0.105));
+      g.lineTo(X, Y + 5);
+      g.closePath();
+      g.fillStyle = fan;
+      g.fill();
+      halo(g, X, Y, 123 + 55 * flash, '#ff9115', L * 0.9);
+      halo(g, X, Y, 58 + 36 * flash, '#ffce31', L);
+      halo(g, X, Y, 28, '#fffead', 1);
+      diamond(g, X, Y, 14 + flash * 26);
+      box(g, '#ffffff', X - 11, Y - 4, 22, 8);
+      box(g, '#ffebb694', X - 84, Y, 168);
+      if (flash > 0.01) {
+        alpha(g, flash * 0.15);
+        box(g, '#ffdb8b', 0, 0, W, H);
+        alpha(g, flash);
+        box(g, '#fffabe', X - 212, Y, 424, 2);
+      }
+      alpha(g, 1);
+    }
+    // Final berths deliberately separated in depth so thirteen flags are readable.
+    const fleet = [
+      [82, 17, 19],
+      [208, 20, 18],
+      [336, 16, 15],
+      [485, 15, 20],
+      [160, 46, 33],
+      [282, 49, 31],
+      [416, 51, 34],
+      [539, 54, 33],
+      [85, 83, 48],
+      [359, 90, 55],
+      [602, 96, 48],
+      [234, 140, 72],
+      [492, 147, 81],
+    ];
+    const stripes = ['#ed4132', '#00afa7', '#ff5e20', '#117fc3'];
+    function boat(p, i) {
+      const { t, k, h, light, dawn } = p;
+      const [end, d, ht] = fleet[i];
+      const q = ease(3.45 + (i % 4) * 0.1, 8.6 + (i % 4) * 0.03, t),
+        signal = i === 2;
+      const far = end * 0.46 + 30;
+      const u = lerp(far, end, q) + 6 * min(1, t / 8) + 1.8 * sin((t - 8.6) * 0.52 + i) * ease(8.6, 11, t);
+      const x = R(p.x(u)),
+        y = R(h + lerp(d * 0.3, d, q) * (0.6 + 0.4 * k) + sin(t * 2.28 + i * 2) * (1 + ht * 0.021));
+      const H = R(lerp(6.4 + ht * 0.108, ht, q) * (0.67 + 0.33 * k)),
+        r = R(H * 0.7),
+        hh = max(3, R(H * 0.16));
+      const phase = t * 3 + i;
+      const l = t < 2 ? 0 : 0.51 + 0.49 * ease(2, 2.09, t),
+        answer = signal ? l * (1 - ease(3.0, 4.2, t)) : 0;
+      const vis = signal ? 0.65 + light * 0.35 : 0.08 + 0.27 * light + 0.65 * ease(3.6, 4.59 + i * 0.038, t);
+      if (x < -85 || x > 1010) return;
+      const fy = y - hh - H;
+
+      alpha(g, vis * 0.74);
+      for (let j = 0; j < 9 + H * 0.45; j++) {
+        const sh = R(sin(phase + j * 0.78) * r * 0.22);
+        box(
+          g,
+          j % 3 ? '#ffe8a8' : '#a7fcff',
+          x - r * 0.38 + sh,
+          y + 3 + j,
+          r * 0.84 * (1 - j / (9 + H * 0.45)),
+          1,
+        );
+        box(g, '#ff8b37', x + r * 0.48 + sh, y + j, r * 0.21, 1);
+      }
+      const wakeLen = R(H * (1.38 + q * 0.99) * (1 - 0.9 * ease(8, 11, t)));
+      for (const n of [-1, 1])
+        for (let j = 0; j < wakeLen; j++) {
+          const f = j / wakeLen;
+          const py = y + 1 + f * 7 + n * (1 + f * H * 0.17) + sin(j * 0.16 + t * 2 + i) * f * 1.5;
+          alpha(g, vis * sqrt(1 - f));
+          box(g, j % 7 === 0 ? '#ffedad' : '#7ce8f5', x - r * 0.25 - j, py, 1, n === 1 ? 3 : 2);
+          if (sin(j * 2.4 + t * 5) > 0) box(g, '#acf8ff', x - r * 0.5 - j, py + f * 4, 2);
+        }
+      alpha(g, vis);
+      const sail = lerp(0.38, 1, ease(3.77, 4.35, t)) + answer * 0.26;
+      const white = mix('#3c7aaa', '#fffbd9', sail),
+        shade = mix('#124079', '#ffad55', sail);
+      const low = mix('#27467b', '#78b4e0', sail);
+      const stripe = stripes[i % 4];
+      box(g, pen, x - 1, fy, 2, H + 1);
+      box(g, stripe, x - R(r * 0.45), fy - 1, R(r * 0.45) + 1, max(2, R(H * 0.065)));
+      if (H > 22) {
+        box(g, '#ff9b48', x - R(r * 0.45), fy - 1, R(r * 0.29), 1);
+        line(g, '#452944', x - 2, fy + 1, x - r, y - hh);
+        line(g, '#754a37', x, fy + 2, x + r * 0.87, y - hh);
+        box(g, '#ffe881', x - 2, fy - 2, 3, 2);
+      }
+      for (let j = 1; j < H - 1; j++) {
+        const f = j / H,
+          w = R((r - 0.8) * f + sin(f * PI) * H * 0.135);
+        if (w < 1) continue;
+        const bow = R(sin(f * PI) * (1 + 0.35 * sin(t * 3.2 + i)) * H * 0.026);
+        const l = x - w - 1 + bow;
+        box(g, low, l, fy + j, w);
+        box(g, white, l + 1, fy + j, max(1, R(w * 0.82)));
+        if (H > 22) {
+          box(g, '#d4e7f0', l + R(w * 0.64), fy + j, max(1, R(H * 0.04)));
+          if (j % 17 === 0 && j > 10) box(g, '#bbcce7', l + 1, fy + j, w - 1);
+          if (f > 0.78 && f < 0.83) box(g, stripe, l + 1, fy + j, w - 1);
+        }
+        if (f > 0.165) {
+          const b = R(w * 0.78);
+          box(g, shade, x + 1, fy + j, b);
+          box(g, '#ffe5ae', x + 1, fy + j, R(b * 0.72));
+          if (H > 25) box(g, white, x + 2, fy + j, R(b * 0.39));
+        }
+      }
+      for (let j = 0; j < hh; j++) {
+        const inset = R((j * r * 0.36) / hh);
+        box(g, pen, x - r + inset, y - hh + j, 2 * r - inset * 2);
+        if (j < hh * 0.63)
+          box(g, j === 0 ? '#fff6a1' : stripe, x - r + inset + 2, y - hh + j, 2 * r - inset * 2 - 4);
+        if (H > 29 && j === R(hh * 0.42)) {
+          box(g, pen, x - r + inset + 5, y - hh + j, 2 * r - inset * 2 - 12);
+          for (let n = 0; n < 3; n++) box(g, '#fff5ab', x + n * 6 - 5, y - hh + j, 2, 2);
+        }
+      }
+      box(g, white, x - r * 0.66, y, 1.42 * r);
+      if (H > 24) halo(g, x + r * 0.47, y - hh, 6, '#ffd234', 0.79);
+      alpha(g, 1);
+      if (answer > 0.01) {
+        const w = answer * (1 + 0.54 * exp(-((t - 2.14) ** 2) / 0.015));
+        halo(g, x, fy, 48 * w, '#ffb621', w * 0.92);
+        halo(g, x, fy, 21 * w, '#fff685', w);
+        diamond(g, x, fy, 12 * w, '#fff88e');
+        alpha(g, answer);
+        box(g, '#fff38f', x - 26, fy, 52);
+        for (let k = 0; k < 38; k++)
+          box(g, '#ffcf54b6', x + sin(k * 3.21 + t * 4) * (4 + k * 0.34), y + k * 1.4, 3 + sin(k * 4) * 3);
+        alpha(g, 1);
+      }
+    }
+
+    function burst(x, y, r, age, hue) {
+      if (age < 0 || age > 1.9) return;
+      const a = age,
+        power = 1 - exp(-2.5 * a),
+        fade = 1 - ease(0.81, 1.83, a);
+      halo(g, x, y, r * 1.75, hue, 0.41 * exp(-a * 3));
+      for (let i = 0; i < 64; i++) {
+        const angle = (i * TAU) / 64;
+        const len = r * (0.35 + (i % 3) * 0.295 + 0.075 * sin(i * 116));
+        const u = len * cos(angle),
+          v = len * sin(angle);
+        alpha(g, fade * (0.83 + 0.17 * sin(i * 45 + a * 14)));
+        for (let j = 1; j < 7; j++) {
+          const f = power * (1 - 0.027 * j);
+          box(g, j < 3 ? hue + 'cd' : hue + '8a', x + u * f, y + v * f + a * a * 17 - j * 0.8);
+        }
+        const px = x + u * power,
+          py = y + v * power + a * a * 17;
+        if (i % 6 === 0) diamond(g, px, py, 4, hue);
+        else box(g, i % 3 ? '#fffaac' : '#fff6ee', px, py, 2, 2);
+      }
+      alpha(g, 1);
+    }
+    function gull(x, y, h, phase, shade) {
+      const height = h * (0.42 * sin(phase) - 0.28),
+        spread = h * (1 - 0.14 * cos(phase));
+      for (const n of [-1, 1]) {
+        const elbow = y + height - h * 0.15;
+        line(g, shade, x, y, x + spread * 0.51 * n, elbow, max(1, R(h * 0.115)));
+        line(
+          g,
+          shade,
+          x + spread * 0.51 * n,
+          elbow,
+          x + spread * n,
+          elbow + h * (0.1 + 0.29 * cos(phase)),
+          max(1, R(h * 0.069)),
+        );
+      }
+      oval(g, shade, x, y, h * 0.15, h * 0.082);
+    }
+
+    return function draw(t, events, still) {
+      const p = camera(t);
+      sky(p);
+      sea(p);
+      cape(p);
+      for (let i = 0; i < 13; i++) boat(p, i);
+      if (t < 1.77) {
+        alpha(g, 0.79 * (1 - ease(-0.35, 1.8, t)));
+        box(g, '#030620', 0, 0, W, H);
+        alpha(g, 1);
+      }
+      burst(248, 83, 70, (t % 16) - 5.87, '#ffe851');
+      burst(424, 52, 48, (t % 16) - 6.42, '#fff090');
+      burst(335, 115, 74, (t % 16) - 7.13, '#ff9740');
+      for (let j = 0; j < 9; j++) {
+        const dt = (t % 19) - 4.46 - j * 0.043;
+        if (dt <= 0) continue;
+        const f = ease(0, 1.03, dt);
+        const x = 655 - 245 * dt + j * 22;
+        const y = 225 - 53 * f - sin(j * 3.93) * 32 * f + 17 * cos(t * 2 + j) - dt * 10;
+        if (x > -60) gull(x, y, 4 + dt * (0.83 + j * 0.39), dt * 6 + j * 3, '#fffddf');
+      }
+      if (t > 5.6)
+        for (let i = 0; i < 4; i++) {
+          const u = (t % 19) - 5.6 - i * 0.16;
+          if (u < 0) continue;
+          const x = 1035 - u * 516,
+            y = 259 + sin(u * 4.2 + i) * 36 - u * 62;
+          gull(x, y, 13 + u * 4, u * 6.2 + i, '#191636');
+        }
+
+      for (const e of events) burst(e.x, e.y, e.r, still ? 0.65 : t - e.time + 0.08, e.hue);
+    };
+  }
+  // Build the art only when the player actually reaches the light. It is the
+  // same immutable set on replay; clocks and firework positions are per player.
+  let scenery;
+  const stillTime = 7.78;
   window.Homecoming = class Homecoming {
     constructor(canvas, { motion = () => !reduced.matches } = {}) {
-      canvas.width = W;
-      canvas.height = H;
-      const g = canvas.getContext('2d', { alpha: false });
-      g.imageSmoothingEnabled = false;
-      landscape ??= paintBay();
-      const events = [];
-      let t = 0,
-        previous = performance.now(),
-        still = false,
-        last = -1;
       this.canvas = canvas;
+      this.motion = motion;
+      this.time = 0;
+      this.events = [];
+      this.visible = true;
+      this.listeners = new AbortController();
+      const { signal } = this.listeners;
       canvas.tabIndex = 0;
       canvas.setAttribute('role', 'button');
-      canvas.setAttribute('aria-label', window.site?.t?.('在夜空放烟花', 'Light a firework') || 'Light a firework');
+      canvas.setAttribute(
+        'aria-label',
+        window.site?.t?.('在夜空放烟花', 'Light a firework') || 'Light a firework',
+      );
+      canvas.width = W;
+      canvas.height = H;
+      this.context = canvas.getContext('2d', { alpha: false });
+      scenery ??= landscape();
+      this.draw = renderer(this.context, scenery);
       this.celebrate = (e) => {
-        const box = canvas.getBoundingClientRect();
-        const x = e.detail ? ((e.clientX - box.left) * W) / box.width : 207;
-        const y = Math.min(x > 315 ? 55 : 95, e.detail ? ((e.clientY - box.top) * H) / box.height : 43);
-        if (motion()) {
-          if (events.length >= 5) events.shift();
-          events.push({ x, y, time: t });
-        } else {
-          paint(g, landscape, 0, true, []);
-          burst(g, x, y, 22, 0.65, x);
-        }
+        if (this.suspended || this.destroyed) return;
+        const bounds = canvas.getBoundingClientRect();
+        const x =
+          e.detail && bounds.width ? sat(((e.clientX - bounds.left) * W) / bounds.width, 22, W - 22) : 414;
+        const y = e.detail && bounds.height ? ((e.clientY - bounds.top) * H) / bounds.height : 92;
+        const view = camera(this.time);
+        const ceiling = x > view.towerX - 115 ? min(view.h * 0.62, view.towerY + 12) : view.h * 0.8;
+        const colors = ['#ffad35', '#79f9ff', '#ff678f', '#ffe45b'];
+        if (this.still) this.events.length = 0;
+        if (this.events.length >= 5) this.events.shift();
+        this.events.push({
+          x,
+          y: sat(y, 18, ceiling),
+          time: this.time,
+          r: 44 + this.events.length * 3,
+          hue: colors[this.events.length % colors.length],
+        });
+        if (this.still) this.render();
         window.IslandTrips?.award?.('beacon-8');
       };
-      this.celebrateKey = (event) => {
-        if (event.repeat || !['Enter', ' '].includes(event.key)) return;
-        event.preventDefault();
+      this.celebrateKey = (e) => {
+        if (
+          e.repeat ||
+          e.isComposing ||
+          e.altKey ||
+          e.metaKey ||
+          e.ctrlKey ||
+          !['Enter', ' '].includes(e.key)
+        )
+          return;
+        e.preventDefault();
+        e.stopPropagation();
         canvas.click();
       };
-      canvas.addEventListener('click', this.celebrate);
-      canvas.addEventListener('keydown', this.celebrateKey);
-      const frame = (now) => {
-        const freeze = !motion();
-        if (!freeze && !document.hidden) t += Math.max(0, Math.min(0.1, (now - previous) / 1000));
-        previous = now;
-        const step = Math.floor(t * 24);
-        if (step !== last || freeze !== still) {
-          still = freeze;
-          last = step;
-          while (events.length && t - events[0].time > 1.8) events.shift();
-          paint(g, landscape, freeze ? 0 : t, freeze, freeze ? [] : events);
-        }
-        this.frame = requestAnimationFrame(frame);
+      canvas.addEventListener('click', this.celebrate, { signal });
+      canvas.addEventListener('keydown', this.celebrateKey, { signal });
+      const refresh = () => this.sync();
+      reduced.addEventListener('change', refresh, { signal });
+      document.addEventListener('visibilitychange', refresh, { signal });
+      this.inView = new IntersectionObserver(([entry]) => {
+        if (this.visible === entry.isIntersecting) return;
+        this.visible = entry.isIntersecting;
+        this.sync();
+      });
+      this.inView.observe(canvas);
+      this.layout = new ResizeObserver(() => {
+        if (!this.suspended && !this.destroyed && this.resize()) this.render();
+      });
+      this.layout.observe(canvas);
+      this.tick = (now) => {
+        this.frame = null;
+        if (this.suspended || this.destroyed) return;
+        if (document.hidden || !this.motion() || reduced.matches) return this.sync();
+        this.time += sat((now - (this.previous ?? now)) * 0.001, 0, 0.1);
+        this.previous = now;
+        while (this.events.length && this.time - this.events[0].time > 1.9) this.events.shift();
+        this.render();
+        this.frame = requestAnimationFrame(this.tick);
       };
-      frame(previous);
+      this.sync();
+    }
+    resize() {
+      const width = this.canvas.clientWidth * (window.devicePixelRatio || 1);
+      // Preserve the native 16:9 pixel grid. On a narrow display do not paint
+      // a larger backing surface than the screen can actually resolve.
+      const target = width > 0 && width <= 640 ? 640 : W;
+      if (this.canvas.width === target && this.ready) return false;
+      this.canvas.width = target;
+      this.canvas.height = (target * 9) / 16;
+      this.context.setTransform(target / W, 0, 0, target / W, 0, 0);
+      this.context.imageSmoothingEnabled = false;
+      this.ready = true;
+      return true;
+    }
+    render() {
+      this.draw(this.time, this.events, this.still);
+    }
+    sync() {
+      cancelAnimationFrame(this.frame);
+      this.frame = null;
+      this.previous = null;
+      this.suspended = this.destroyed || this.paused || document.hidden || !this.visible;
+      if (this.suspended) return;
+      const still = reduced.matches || !this.motion();
+      if (still !== this.still) {
+        this.events.length = 0;
+        if (still) this.time = stillTime;
+        this.still = still;
+      }
+      this.resize();
+      this.render();
+      if (!still) this.frame = requestAnimationFrame(this.tick);
+    }
+    pause(flag) {
+      this.paused = !!flag;
+      this.sync();
+    }
+    replay() {
+      if (this.destroyed) return;
+      this.time = this.still ? stillTime : 0;
+      this.events.length = 0;
+      this.sync();
     }
     destroy() {
-      cancelAnimationFrame(this.frame);
-      this.canvas.removeEventListener('click', this.celebrate);
-      this.canvas.removeEventListener('keydown', this.celebrateKey);
+      if (this.destroyed) return;
+      this.destroyed = true;
+      this.sync();
+      this.listeners.abort();
+      this.inView.disconnect();
+      this.layout.disconnect();
+      this.draw = null;
+      this.events.length = 0;
     }
   };
 })();
@@ -14892,6 +15450,7 @@ window.CourierRoutes = [
   }
   const actions = {
     profiles: () => IslandProfiles.open(),
+    pv: () => IslandCinema.open(),
     trips: () => IslandTrips.open(),
     album: () => IslandAlbum.open(),
     records: () => IslandTrips.go('music'),
@@ -15722,7 +16281,9 @@ window.CourierRoutes = [
   function arrive() {
     if (site.top()) return;
     const id = location.hash.slice(1);
-    if (id === 'trips') open();
+    if (id === 'pv') IslandCinema.open();
+    else if (id === 'iris' || id === 'whale') IslandCinema.vision(id === 'iris' ? 'oracle' : 'eclipse');
+    else if (id === 'trips') open();
     else if (id === 'nightfall') open(2);
     else if (id === 'profiles') IslandProfiles.open();
     else if (id === 'album' || factories.has(id)) {
@@ -30729,6 +31290,2861 @@ xoooooooooooooooooooox.
   });
 })();
 ;
+/* game/iris.js */
+// The Hushed Deep · 缄海
+// A deterministic 960 × 540 insert. The host supplies the clock, including pauses and seeks.
+(() => {
+  'use strict';
+  const W = 960,
+    H = 540,
+    PI = Math.PI,
+    TAU = 2 * PI;
+  const { sin, cos, abs, pow, sqrt, min, max, round, floor } = Math;
+  const clamp = (x) => min(1, max(0, x));
+  function ease(a, b, x) {
+    const f = clamp((x - a) / (b - a));
+    return f * f * (3 - 2 * f);
+  }
+  function random(seed) {
+    return () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+  }
+  const ice = '#8cf9ff',
+    gold = '#ffd476',
+    white = '#fff5dc',
+    night = '#040817';
+  // The same five-bit strokes used in the grimoire, with a few extra ornaments.
+  const font = {
+    '.': [0, 0, 0, 0, 0, 4, 0],
+    ':': [0, 4, 0, 0, 0, 4, 0],
+    '-': [0, 0, 0, 14, 0, 0, 0],
+    '~': [0, 0, 0, 9, 22, 0, 0],
+    '=': [0, 0, 31, 0, 31, 0, 0],
+    '+': [0, 4, 4, 31, 4, 4, 0],
+    '*': [0, 21, 14, 31, 14, 21, 0],
+    '>': [0, 16, 8, 4, 8, 16, 0],
+    '<': [0, 1, 2, 4, 2, 1, 0],
+    '|': [4, 4, 4, 4, 4, 4, 4],
+    '/': [1, 1, 2, 4, 8, 16, 16],
+    '\\': [16, 16, 8, 4, 2, 1, 1],
+    '#': [10, 31, 10, 10, 31, 10, 0],
+    '%': [17, 2, 2, 4, 8, 8, 17],
+    '^': [4, 10, 17, 0, 0, 0, 0],
+    '@': [14, 17, 23, 21, 23, 16, 15],
+    o: [0, 0, 14, 17, 17, 17, 14],
+    O: [14, 17, 17, 17, 17, 17, 14],
+    v: [0, 0, 0, 17, 10, 4, 4],
+    i: [4, 0, 12, 4, 4, 4, 14],
+    x: [0, 0, 17, 10, 4, 10, 17],
+    '[': [14, 8, 8, 8, 8, 8, 14],
+    ']': [14, 2, 2, 2, 2, 2, 14],
+    X: [17, 17, 10, 4, 10, 17, 17],
+    M: [17, 27, 21, 21, 17, 17, 17],
+    W: [17, 17, 17, 21, 21, 27, 17],
+    V: [17, 17, 17, 17, 17, 10, 4],
+    A: [14, 17, 17, 31, 17, 17, 17],
+    8: [14, 17, 17, 14, 17, 17, 14],
+    S: [15, 16, 16, 14, 1, 1, 30],
+    Y: [17, 17, 10, 4, 4, 4, 4],
+    T: [31, 4, 4, 4, 4, 4, 4],
+    U: [17, 17, 17, 17, 17, 17, 14],
+    0: [14, 17, 19, 21, 25, 17, 14],
+    '{': [6, 4, 4, 8, 4, 4, 6],
+    '}': [12, 4, 4, 2, 4, 4, 12],
+  };
+  const colors = [
+    night,
+    '#191638',
+    '#343571',
+    '#674ca5',
+    '#9863e5',
+    '#d596ff',
+    '#eae1ff',
+    '#ff547a',
+    '#ffc754',
+    '#fff4bf',
+    '#fafbff',
+    '#77eeff',
+    '#adffd2',
+    '#f878bc',
+    '#4966af',
+    '#1a507c',
+    '#266daf',
+    '#32b5df',
+    '#b57137',
+    '#f09a4e',
+    '#563751',
+    '#5c3d85',
+    '#292354',
+    '#110e28',
+  ];
+  const runes = 'O^XA+MV~*8YoS@V+';
+  const polar = (a, r) => [cos(a) * r, sin(a) * r];
+  function poly(c, color, vertices) {
+    c.fillStyle = color;
+    c.beginPath();
+    for (const [x, y] of vertices) c.lineTo(x, y);
+    c.closePath();
+    c.fill();
+  }
+  function ring(c, r, color, line = 1, start = 0, end = TAU) {
+    c.beginPath();
+    c.arc(0, 0, r, start, end);
+    c.lineWidth = line;
+    c.strokeStyle = color;
+    c.stroke();
+  }
+  function disc(c, x, y, r, color) {
+    c.fillStyle = color;
+    c.beginPath();
+    c.arc(x, y, r, 0, TAU);
+    c.fill();
+  }
+  function haze(c, x, y, r, tint) {
+    const fill = c.createRadialGradient(x, y, 0, x, y, r);
+    fill.addColorStop(0, tint + 'c8');
+    fill.addColorStop(0.22, tint + '64');
+    fill.addColorStop(0.54, tint + '26');
+    fill.addColorStop(1, tint + '00');
+    c.fillStyle = fill;
+    c.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  function layer(w, h, paint) {
+    const surface = document.createElement('canvas');
+    surface.width = w;
+    surface.height = h;
+    const g = surface.getContext('2d');
+    g.imageSmoothingEnabled = false;
+    paint(g);
+    return surface;
+  }
+  function alphabet() {
+    const cells = {},
+      chars = Object.keys(font);
+    const atlas = layer(8 * chars.length, 9 * colors.length, (c) => {
+      chars.forEach((letter, i) => {
+        cells[letter] = 8 * i;
+        colors.forEach((color, j) => {
+          c.fillStyle = color;
+          font[letter].forEach((bits, row) => {
+            for (let col = 0; col < 5; col++)
+              if (bits & (16 >> col)) c.fillRect(8 * i + col + 1, 9 * j + row + 1, 1, 1);
+          });
+        });
+      });
+    });
+    return (c, x, y, ch, tone, scale = 1) => {
+      c.drawImage(atlas, cells[ch], tone * 9, 7, 9, x - scale * 3.5, y - scale * 4.5, scale * 7, scale * 9);
+    };
+  }
+  function heavens(glyph) {
+    const rng = random(7327);
+    return layer(W, H, (g) => {
+      const sky = g.createLinearGradient(0, 0, 0, H);
+      for (const [p, tint] of [
+        [0, '#020418'],
+        [0.33, '#0e1232'],
+        [0.65, '#30215e'],
+        [0.85, '#131e50'],
+        [1, night],
+      ])
+        sky.addColorStop(p, tint);
+      g.fillStyle = sky;
+      g.fillRect(0, 0, W, H);
+      haze(g, 474, 317, 383, '#564a9c');
+      for (let j = 0; j < 52; j++)
+        for (let k = 0; k < 155; k++) {
+          const x = k * 6 + 4,
+            y = j * 9 + 2;
+          const a =
+            sin(x * 0.013 - y * 0.018) +
+            sin(y * 0.049 + 1.6 * cos(x * 0.021)) +
+            0.6 * sin(x * 0.078 + y * 0.031);
+          if (a > 1.15) {
+            g.globalAlpha = 0.2 + 0.34 * rng();
+            glyph(g, x, y, a > 1.8 ? ':' : '.', a > 2 ? 14 : 4);
+            g.globalAlpha = 1;
+          } else if (rng() > 0.917)
+            glyph(g, x, y + floor(rng() * 4), rng() > 0.953 ? '+' : '.', rng() > 0.8 ? 6 : 14);
+        }
+      // Distant basalt needles and the two banks of inscribed gateposts.
+      for (let i = 0; i < 112; i++) {
+        const x = i * 9,
+          flank = abs(x - 480) / 480;
+        const roof = round(330 - flank ** 2 * 130 + rng() * 55 + sin(x * 0.08) * 17);
+        g.fillStyle = '#0b102a';
+        g.fillRect(x, roof, 9, H - roof);
+        for (let y = roof + 5; y < 470; y += 10)
+          glyph(g, x + 4, y, y < roof + 12 ? '^' : rng() > 0.37 ? '#' : '%', rng() > 0.84 ? 3 : 2);
+      }
+      for (const s of [-1, 1])
+        for (let i = 0; i < 4; i++) {
+          const x = 480 + s * (295 + i * 54),
+            top = 164 - i * 32 + rng() * 57,
+            width = 9 + i * 2;
+          const shade = 2 + (i % 2);
+          g.fillStyle = '#0a0b28';
+          g.fillRect(x - width, top, 2 * width, 498 - top);
+          for (let y = top; y < 500; y += 9) {
+            glyph(g, x - width, y, '|', shade);
+            glyph(g, x + width, y, '|', shade);
+            glyph(g, x, y, runes[floor(rng() * runes.length)], rng() > 0.73 ? 4 : 2);
+            if ((y - top) % 63 < 1) for (let a = -2; a <= 2; a++) glyph(g, x + 6 * a, y, '=', 4);
+          }
+          for (let a = -3; a <= 3; a++) glyph(g, x + 6 * a, top, '=', 4);
+          for (let j = 1; j <= 3; j++)
+            for (const b of [-1, 1]) glyph(g, x + b * 5 * j, top - 27 + j * 6, b > 0 ? '\\' : '/', 4);
+          haze(g, x, top - 27, 17, '#0074a6');
+          glyph(g, x, top - 27, '*', 11, 1.25);
+        }
+      const shade = g.createRadialGradient(480, 270, 235, 480, 270, 548);
+      shade.addColorStop(0, '#01021a00');
+      shade.addColorStop(1, '#010118ab');
+      g.fillStyle = shade;
+      g.fillRect(0, 0, W, H);
+    });
+  }
+  // Inscribed bronze and crystal instrument. The two plates counter-rotate.
+  function seal(glyph, outer) {
+    const S = outer ? 916 : 740;
+    return layer(S, S, (g) => {
+      g.translate(S / 2, S / 2);
+      const r = S / 2 - 24,
+        main = outer ? '#cf8bfe' : '#64eeff';
+      for (const [off, c, w] of [
+        [0, main, 1],
+        [6, main + '70', 2],
+        [16, main, 0.65],
+        [51, main + 'c0', 1.6],
+        [58, main + '60', 0.8],
+      ])
+        ring(g, r - off, c, w);
+      const count = outer ? 24 : 16;
+      for (let j = 0; j < count; j++) {
+        g.save();
+        g.rotate((j * TAU) / count);
+        const mark = j % 4 === 0;
+        g.strokeStyle = mark ? gold : main;
+        g.lineWidth = 1.35;
+        const interval = TAU / count;
+        ring(g, r - 11, mark ? gold : main, mark ? 3 : 1, -PI / 2 + 0.017, -PI / 2 + interval - 0.017);
+        ring(g, r - 64, main + '75', 2, -PI / 2 + 0.05, -PI / 2 + interval / 2);
+        poly(g, mark ? gold : main, [
+          [0, -r - 16],
+          [6, -r],
+          [0, -r + 19],
+          [-6, -r],
+        ]);
+        poly(g, night, [
+          [0, -r - 8],
+          [3, -r],
+          [0, -r + 9],
+          [-3, -r],
+        ]);
+        for (let k = 0; k < 8; k++) {
+          g.save();
+          g.rotate((interval * (k + 0.5)) / 8);
+          g.fillStyle = k % 2 ? main : gold;
+          g.fillRect(-0.6, -r - 2, 1.5, k === 4 ? 15 : k % 2 ? 6 : 9);
+          g.restore();
+        }
+        for (let i = 0; i < 4; i++) {
+          g.save();
+          g.rotate((interval * (i + 0.5)) / 4);
+          glyph(
+            g,
+            0,
+            -r + 34,
+            runes[(j * 3 + i + 2) % runes.length],
+            mark ? 9 : i % 2 ? (outer ? 5 : 11) : 6,
+            i === 1 ? 2.6 : 1.45,
+          );
+          g.restore();
+        }
+        if (mark) {
+          const y = -r + 61;
+          poly(g, '#16112f', [
+            [0, y - 11],
+            [11, y],
+            [0, y + 25],
+            [-11, y],
+          ]);
+          poly(g, gold, [
+            [0, y - 9],
+            [6, y],
+            [0, y + 14],
+            [-6, y],
+          ]);
+          glyph(g, 0, y, '+', 10);
+        }
+        g.restore();
+      }
+    });
+  }
+  // Relief on the outer face is constructed from courses of lettered scales.
+  function carapace(glyph) {
+    const rng = random(279152);
+    return layer(912, 774, (g) => {
+      g.translate(456, 387);
+      g.scale(2.25, 2.25);
+      const fill = g.createRadialGradient(0, -45, 40, 0, 3, 174);
+      fill.addColorStop(0, '#2f1d64');
+      fill.addColorStop(0.6, '#180f36');
+      fill.addColorStop(0.94, '#42216b');
+      fill.addColorStop(1, '#120c2c');
+      g.beginPath();
+      g.ellipse(0, 0, 176, 145, 0, 0, TAU);
+      g.fillStyle = fill;
+      g.fill();
+      for (let j = 0; j < 16; j++) {
+        const rx = 182 - j * 4.8,
+          ry = 149 - j * 5.8;
+        const size = j === 0 || j === 4 || j === 7 ? 1.13 : 0.88;
+        const steps = j === 0 ? 122 : 132;
+        for (let i = 0; i < steps; i++) {
+          const a = ((i + (j % 2) * 0.5) * TAU) / steps,
+            x = cos(a) * rx,
+            y = sin(a) * ry;
+          const light = 2.3 + 1.46 * cos(a * 18 + j * 0.37) - 0.44 * sin(a) + rng() * 0.92;
+          const color = j === 0 ? 5 : j === 1 ? 3 : (clamp(light / 5) * 4 + 1) | 0;
+          glyph(g, x, y, j === 0 ? 'O' : j === 4 ? '@' : '%#8@X'[floor(rng() * 5)], color, size);
+        }
+      }
+      for (let i = 0; i < 36; i++) {
+        const a = (i * TAU) / 36,
+          c = cos(a),
+          s = sin(a),
+          k = i % 3 === 0;
+        const r = k ? 1.02 : 0.95;
+        const lt = [154 * cos(a - 0.073), 125 * sin(a - 0.073)],
+          rt = [154 * cos(a + 0.073), 125 * sin(a + 0.073)];
+        const tip = [184 * c * r, 153 * s * r],
+          base = [123 * c, 92 * s];
+        poly(g, '#110e2b', [tip, rt, base, lt]);
+        poly(g, k ? '#a671e8' : '#6558a7', [tip, lt, [151 * c, 121 * s]]);
+        poly(g, k ? '#664799' : '#463577', [tip, rt, [151 * c, 121 * s]]);
+        poly(g, '#2d1d52', [base, lt, [151 * c, 121 * s]]);
+        poly(g, '#191032', [base, rt, [151 * c, 121 * s]]);
+        glyph(g, 157 * c, 127 * s, runes[i % 16], k ? 9 : 5, 1.15);
+      }
+      // Deep ridges running from the corners of the lids toward the crown.
+      for (const s of [-1, 1])
+        for (const v of [-1, 1])
+          for (let k = 0; k < 6; k++) {
+            const path = new Path2D();
+            path.moveTo(s * (159 + k * 3), 0);
+            path.bezierCurveTo(
+              s * (135 + 5 * k),
+              v * (46 + k * 6),
+              s * (51 + k * 9),
+              v * (83 + k * 3),
+              s * k * 8,
+              v * (105 + k * 6),
+            );
+            g.lineWidth = 2.3;
+            g.strokeStyle = '#120d30';
+            g.stroke(path);
+            g.lineWidth = 0.8;
+            g.strokeStyle = k === 4 ? '#c88dff' : '#795dd1';
+            g.stroke(path);
+          }
+      for (const v of [-1, 1])
+        for (let j = 0; j < 4; j++) {
+          const y = v * (112 + j * 8);
+          for (let k = -j; k <= j; k++) glyph(g, k * 8, y, 'X@M8'[j], abs(k) === j ? 6 : 4, 1);
+        }
+      for (const s of [-1, 1]) {
+        for (let j = 0; j < 19; j++) {
+          const a = (j - 9) * 0.105;
+          glyph(g, s * 184 * cos(a), 154 * sin(a), 'o', j % 3 === 0 ? 11 : 5);
+        }
+      }
+    });
+  }
+
+  // Irregular polar tessellation. Neighboring crystal shards share edges.
+  function crystal(glyph) {
+    const rng = random(60713);
+    return layer(656, 656, (g) => {
+      g.translate(328, 328);
+      const n = 127;
+      const levels = [44, 72, 115, 158, 197, 242, 270, 288, 305, 314];
+      const spectra = [
+        ['#823736', '#ffd67a', '#8e4132', '#ffecaa', '#ddb04f'],
+        ['#8d4537', '#ecc371', '#f8bc69', '#884235', '#fce987'],
+        ['#472951', '#fd9970', '#bd5b60', '#ffdb8b', '#9c4b64'],
+        ['#352260', '#ab64dd', '#7442b5', '#ed9ce5', '#513da1'],
+        ['#1e3292', '#4772da', '#78deff', '#8b8df1', '#412766'],
+        ['#18377b', '#346dee', '#3da5fc', '#97fff4', '#4545b3'],
+        ['#531f85', '#a05dff', '#723fc2', '#e6adff', '#a787ff'],
+        ['#231543', '#7459c2', '#4261aa', '#729adf', '#441c76'],
+        ['#19366b', '#5ae9f8', '#bfffee', '#3069c2', '#609bef'],
+      ];
+      disc(g, 0, 0, 320, '#0b0c32');
+      const knots = levels.map((r, j) =>
+        Array.from({ length: n }, (_, i) => {
+          const a = (TAU * i) / n;
+          const bend = 0.05 * sin(a * 7 + j * 0.8) + 0.08 * cos(j * 0.6);
+          const noise = j >= 7 ? 2 : 15;
+          return polar(
+            a + bend + (rng() - 0.5) * 0.024,
+            r + (rng() - 0.5) * noise * 2 + sin(a * 23) * noise * 0.39,
+          );
+        }),
+      );
+      for (let j = 0; j < levels.length - 1; j++) {
+        const pal = spectra[j];
+        for (let i = 0; i < n; i++) {
+          const a = knots[j][i],
+            b = knots[j + 1][i],
+            c = knots[j + 1][(i + 1) % n],
+            d = knots[j][(i + 1) % n];
+          const split = polar(
+            (TAU * (i + 0.4)) / n + 0.018 * cos(i * 3.3),
+            (levels[j] + levels[j + 1]) * 0.5,
+          );
+          const intensity = rng() * 0.9 + sin(((i * TAU) / n) * 5 + j * 0.2) * 0.26;
+          poly(g, pal[0], [a, b, c, d]);
+          poly(g, pal[(clamp(intensity) * 4) | 0], [a, b, c]);
+          poly(g, pal[1 + floor(rng() * 4)], [a, c, d]);
+          if (rng() > 0.45 && j === 3) poly(g, '#feceb38c', [a, b, split]);
+          if (i % 3 === 0) {
+            g.strokeStyle = rng() > 0.5 ? '#fff9dca6' : '#291947b8';
+            g.lineWidth = 1 + rng();
+            g.beginPath();
+            g.moveTo(...a);
+            g.lineTo(...b);
+            g.stroke();
+          }
+        }
+      }
+      for (let i = 0; i < 660; i++) {
+        const a = TAU * rng(),
+          r = 109 + 146 * rng();
+        const point = polar(a, r);
+        g.beginPath();
+        g.moveTo(...point);
+        g.lineTo(...polar(a + 0.003 * rng(), r + 8 + rng() ** 3 * 54));
+        g.strokeStyle = ['#130f3f7e', '#efffff5e', '#ffe57b8e', '#27206491'][i % 4];
+        g.lineWidth = 0.42 + rng() * 1.4;
+        g.stroke();
+      }
+      for (let i = 0; i < 840; i++) {
+        const a = TAU * rng(),
+          r = 100 + 199 * rng();
+        glyph(g, ...polar(a, r), '%x:*+.'[i % 6], i % 3 === 0 ? 6 : 11, 0.4 + rng() * 0.66);
+      }
+      // Fine ticks and seals stand proud of the mineral facets.
+      for (let i = 0; i < 90; i++) {
+        const a = (TAU * i) / 90;
+        g.save();
+        g.rotate(a);
+        g.fillStyle = i % 5 ? '#aafeff' : '#fff4bc';
+        g.fillRect(-1, 295, 2, i % 5 ? 7 : 14);
+        if (i % 5 === 0) glyph(g, 0, 280, runes[(i / 5) % 16], 9, 1.7);
+        g.restore();
+      }
+      ring(g, 319, '#bbfff9', 2);
+      ring(g, 312, '#6af4ee', 5);
+      ring(g, 300, '#9effff', 2);
+    });
+  }
+
+  function whites(glyph) {
+    return layer(840, 504, (g) => {
+      g.translate(420, 252);
+      g.scale(2.5, 2.5);
+      const base = g.createLinearGradient(0, -93, 0, 99);
+      base.addColorStop(0, '#0b0d2c');
+      base.addColorStop(0.39, '#302970');
+      base.addColorStop(0.58, '#284773');
+      base.addColorStop(1, '#101546');
+      g.fillStyle = base;
+      g.fillRect(-168, -100, 336, 200);
+      const rng = random(1492);
+      for (let j = -10; j <= 10; j++)
+        for (let i = -21; i <= 21; i++) {
+          const r = rng(),
+            x = i * 7.5,
+            y = j * 9 + cos(i * 0.32) * 3.5;
+          const polarDistance = sqrt(x * x + y * y);
+          const light = polarDistance < 105 ? 11 : polarDistance < 135 ? (r > 0.56 ? 8 : 6) : 5;
+          glyph(g, x, y, j < 0 ? '%' : '#', light, 0.76 + r * 0.34);
+        }
+      for (const s of [-1, 1])
+        for (let k = -8; k <= 8; k++) {
+          const p = k / 9,
+            y = p * 78;
+          const path = new Path2D();
+          path.moveTo(s * 147, -p * 9);
+          path.bezierCurveTo(s * 125, 6 + y * 0.49, s * 97, y * 0.9, s * (63 - 17 * abs(p)), y);
+          g.strokeStyle = '#261855c0';
+          g.lineWidth = 3;
+          g.stroke(path);
+          g.strokeStyle = '#93f9fc99';
+          g.lineWidth = 0.63;
+          g.stroke(path);
+        }
+    });
+  }
+  function cornea(glyph) {
+    return layer(624, 624, (g) => {
+      g.translate(312, 312);
+      const glass = g.createRadialGradient(-38, -48, 69, -38, -46, 333);
+      glass.addColorStop(0, '#a5e5ff00');
+      glass.addColorStop(0.55, '#efffff00');
+      glass.addColorStop(0.75, '#4284f519');
+      glass.addColorStop(0.84, '#7fdfff8e');
+      glass.addColorStop(1, '#e9ffff08');
+      disc(g, 0, 0, 306, glass);
+      g.rotate(-0.28);
+      g.beginPath();
+      g.moveTo(-273, -90);
+      g.bezierCurveTo(-213, -306, 138, -366, 254, -141);
+      g.bezierCurveTo(108, -231, -140, -214, -273, -90);
+      const top = g.createLinearGradient(0, -292, 0, -124);
+      top.addColorStop(0, '#ecffffb0');
+      top.addColorStop(0.47, '#cfefff45');
+      top.addColorStop(1, '#95cfff00');
+      g.fillStyle = top;
+      g.fill();
+      for (const [r, c, w, a, b] of [
+        [279, '#d6ffffd1', 4, 3.87, 4.39],
+        [285, '#ffffff65', 2, 4.42, 4.98],
+        [263, '#fff6dde1', 2, 1.41, 1.77],
+        [255, '#fff6dd8a', 4, 1.61, 1.74],
+        [286, '#efa1ffb8', 5, 0.37, 0.66],
+        [292, '#a9fffd', 3, 0.52, 0.82],
+      ])
+        ring(g, r, c, w, a, b);
+      for (let i = 0; i < 8; i++) glyph(g, ...polar(3.45 + i * 0.05, 276 + (i % 2) * 7), '+', 11, 0.82);
+    });
+  }
+  function pupil(glyph) {
+    return layer(366, 366, (g) => {
+      g.translate(183, 183);
+      const rng = random(866);
+      for (let i = 0; i < 136; i++) {
+        const a = (TAU * i) / 136;
+        const outer = 126 + rng() * 46;
+        poly(g, i % 2 ? '#80437c' : '#fad08a', [
+          polar(a - 0.032, 128),
+          polar(a, outer),
+          polar(a + 0.025, 129),
+        ]);
+        if (i % 4 === 0) glyph(g, ...polar(a, outer), '@', i % 3 ? 8 : 9, 0.91);
+      }
+      ring(g, 136, '#7b3257', 11);
+      ring(g, 134, '#ffc35c', 6);
+      ring(g, 128, '#fffcbb', 3);
+      ring(g, 125, '#ff9234', 4);
+      const shade = g.createRadialGradient(0, 0, 10, 0, 0, 125);
+      shade.addColorStop(0, '#010312');
+      shade.addColorStop(0.67, '#060b20');
+      shade.addColorStop(0.9, '#130e32');
+      shade.addColorStop(1, '#480f4e');
+      disc(g, 0, 0, 124, shade);
+      for (let i = 0; i < 217; i++) {
+        const a = i * 2.409,
+          r = 119 * sqrt(rng());
+        glyph(g, ...polar(a, r), i % 11 === 0 ? '+' : '.', i % 15 ? (i % 4 ? 14 : 4) : 6, rng() * 0.74 + 0.4);
+      }
+      for (let j = 0; j < 4; j++) {
+        ring(g, 108 + j * 3, '#3e1b66', 0.9, -1 + (j * PI) / 2, 0.38 + (j * PI) / 2);
+        ring(g, 115, '#a74777', 1.1, 0.56 + (j * PI) / 2, 0.86 + (j * PI) / 2);
+      }
+    });
+  }
+  function flareSheet() {
+    return layer(448, 254, (g) => {
+      g.translate(224, 127);
+      g.globalCompositeOperation = 'lighter';
+      haze(g, 0, 0, 115, '#317bd6');
+      haze(g, 0, 0, 55, '#b7efff');
+      for (let i = 0; i < 8; i++) {
+        const l = [201, 42, 88, 37][i % 4];
+        const stroke = g.createLinearGradient(0, 0, l, 0);
+        stroke.addColorStop(0, '#fffff7');
+        stroke.addColorStop(0.23, i % 4 ? '#ffe793c0' : '#98daffc1');
+        stroke.addColorStop(1, '#c3ffff00');
+        poly(g, stroke, [
+          [0, -7],
+          [11, -2],
+          [l, 0],
+          [11, 2],
+          [0, 7],
+        ]);
+        g.rotate(PI / 4);
+      }
+      disc(g, 0, 0, 7, '#ffffff');
+      for (let j = 0; j < 4; j++) ring(g, 54 + j * 6, j % 2 ? '#e77eff82' : '#82f8ff88', 1.35, 1.6, 2.6);
+    });
+  }
+
+  // Each arm has a fixed arc-length sampling table; paired limbs have distinct phase offsets.
+  const shapes = [
+    [
+      [46, -79],
+      [70, -201],
+      [200, -248],
+      [223, -172],
+      [246, -112],
+      [161, -109],
+      [184, -160],
+    ],
+    [
+      [75, -38],
+      [192, -83],
+      [367, -252],
+      [413, -158],
+      [454, -77],
+      [332, -75],
+      [359, -130],
+    ],
+    [
+      [71, -14],
+      [220, -8],
+      [440, -132],
+      [448, -3],
+      [450, 51],
+      [364, 20],
+      [414, -21],
+    ],
+    [
+      [82, 31],
+      [237, 7],
+      [248, 175],
+      [388, 124],
+      [476, 92],
+      [413, 26],
+      [367, 64],
+    ],
+    [
+      [65, 62],
+      [105, 128],
+      [242, 263],
+      [306, 182],
+      [355, 121],
+      [230, 87],
+      [262, 139],
+    ],
+    [
+      [37, 66],
+      [70, 145],
+      [20, 221],
+      [133, 221],
+      [200, 221],
+      [171, 137],
+      [121, 178],
+    ],
+  ];
+  function armPath(index, side) {
+    const pts = shapes[index];
+    const path = [];
+    let length = 0;
+    for (let n = 0; n <= 188; n++) {
+      const d = (n / 188) * 2,
+        offset = d > 1 ? 3 : 0,
+        t = d > 1 ? d - 1 : d,
+        u = 1 - t;
+      const curve = (k) =>
+        u ** 3 * pts[offset][k] +
+        3 * u * u * t * pts[offset + 1][k] +
+        3 * u * t * t * pts[offset + 2][k] +
+        t ** 3 * pts[offset + 3][k];
+      const x = curve(0) * side,
+        y = curve(1);
+      const last = path.at(-1);
+      if (last) length += Math.hypot(x - last.x, y - last.y);
+      path.push({ x, y, length });
+    }
+    const count = round(length / 6.5);
+    let k = 0;
+    return Array.from({ length: count + 1 }, (_, j) => {
+      const f = j / count;
+      while (path[k].length < length * f && k < path.length - 1) k++;
+      const { x, y } = path[k];
+      return {
+        x,
+        y,
+        nx: 0,
+        ny: 0,
+        tx: 0,
+        ty: 0,
+        u: f,
+        r: (30 + (index % 2) * 6) * (1 - f) ** 1.2 + 1.6,
+      };
+    });
+  }
+  function tendril(g, points, side, index, t, spread, glyph, focus) {
+    const phase = index * 1.761 + side * 1.21;
+    const { length: n } = points;
+    for (let j = 0; j < n; j++) {
+      const p = points[j],
+        q = p.u;
+      const sway = sin(t * 1.89 - phase + q * 6);
+      p.tx = p.x * (1 - 0.21 * (1 - spread) * q) + side * q * 14 * sway;
+      p.ty = p.y + q * (14 * cos(t * 2.5 + phase + q * 5) + 14 * sway + 56 * (1 - spread));
+    }
+    for (let j = 0; j < n; j++) {
+      const a = points[max(0, j - 1)],
+        b = points[min(n - 1, j + 1)];
+      const vx = b.tx - a.tx,
+        vy = b.ty - a.ty;
+      const factor = (side * points[j].r) / sqrt(vx * vx + vy * vy + 0.001);
+      points[j].nx = -vy * factor;
+      points[j].ny = vx * factor;
+    }
+    const close = index === 2 || index === 4;
+    // Nested tapered ribbons form the shaded, ridged back of each limb.
+    function ribbon(a, b, tone) {
+      g.beginPath();
+      for (let j = 0; j < n; j++) {
+        const p = points[j];
+        g.lineTo(p.tx + p.nx * a, p.ty + p.ny * a);
+      }
+      for (let j = n - 1; j >= 0; j--) {
+        const p = points[j];
+        g.lineTo(p.tx + p.nx * b, p.ty + p.ny * b);
+      }
+      g.closePath();
+      g.fillStyle = tone;
+      g.fill();
+    }
+    ribbon(-1.1, 1.14, '#050721');
+    ribbon(-1, 0.96, close ? '#7246be' : '#4c348b');
+    ribbon(-0.88, 0.89, close ? '#2e1a60' : '#201749');
+    ribbon(-0.55, 0.3, '#110e32');
+    ribbon(-0.79, -0.7, close ? '#c788ff' : '#7460c5');
+    for (let j = 2; j < n - 1; j++) {
+      const p = points[j];
+      if (focus > 0.82 && (abs(p.tx) > 232 || abs(p.ty) > 156)) continue;
+      const q = p.u;
+      const scale = min(1, p.r * 0.15);
+      const c = sin(q * 16 + t * 3 + phase);
+      if (j % 2 === 0) glyph(g, p.tx - 0.69 * p.nx, p.ty - 0.69 * p.ny, '#', close ? 5 : 4, scale);
+      if (p.r < 3) continue;
+      glyph(g, p.tx, p.ty, '#@%8'[j % 4], c > 0.65 ? 5 : 3, scale);
+      if (j % 3 === 1) {
+        const k = 0.64 + 0.13 * c;
+        const x = p.tx + k * p.nx,
+          y = p.ty + k * p.ny;
+        glyph(g, x, y, 'O', c > 0.68 ? 13 : 5, max(0.69, min(1.42, p.r / 13)));
+        if (p.r > 12) glyph(g, x, y, '.', 9, 0.8);
+      }
+      if (p.r > 14) glyph(g, p.tx + 0.33 * p.nx, p.ty + 0.33 * p.ny, 'v', 14, 0.85);
+    }
+    const tip = points[n - 1];
+    glyph(g, tip.tx, tip.ty, '*', 13, 1.2);
+  }
+
+  function satellite(g, x, y, a, scale, pink, opening, glyph) {
+    g.save();
+    g.translate(x, y);
+    g.rotate(a);
+    g.scale(scale, scale);
+    const color = pink ? '#fa8acc' : '#ffcf63';
+    g.beginPath();
+    g.ellipse(0, 0, 31, 20, 0, 0, TAU);
+    g.fillStyle = '#090720';
+    g.fill();
+    g.lineWidth = 2;
+    g.strokeStyle = '#6f477d';
+    g.stroke();
+    const h = 13 * opening + 1;
+    g.beginPath();
+    g.moveTo(-27, 0);
+    g.quadraticCurveTo(0, -2 * h, 27, 0);
+    g.quadraticCurveTo(0, 2 * h, -27, 0);
+    g.fillStyle = color;
+    g.fill();
+    g.save();
+    g.clip();
+    disc(g, 0, 0, 12, '#4f2b6f');
+    disc(g, 0, 0, 9, '#170c2d');
+    glyph(g, 1, -2, '*', 9, 0.82);
+    g.restore();
+    for (let i = 0; i < 12; i++) {
+      const a = (TAU * i) / 12;
+      glyph(g, 31 * cos(a), 20 * sin(a), i % 3 ? 'o' : '*', i % 3 ? (pink ? 13 : 8) : 6, i % 3 ? 0.75 : 1.0);
+    }
+    g.restore();
+  }
+
+  function aperture(open) {
+    const p = new Path2D();
+    // Moving lids are independent at the lash line. Never scale the eyeball flat.
+    const top = 124 * open,
+      bottom = 111 * open;
+    p.moveTo(-155, 1);
+    p.bezierCurveTo(-56, -top - 2, 60, -top - 2, 155, 1);
+    p.bezierCurveTo(61, bottom + 3, -61, bottom + 3, -155, 1);
+    p.closePath();
+    return p;
+  }
+  function eye(g, assets, t, open, focus) {
+    const { glyph } = assets;
+    const rim = aperture(open);
+    g.save();
+    g.clip(rim);
+    g.drawImage(assets.sclera, -168, -100.8, 336, 201.6);
+    const gazeX =
+      -17 * ease(0.42, 0.94, t) + 26 * ease(1.46, 1.7, t) - 9 * ease(2.08, 2.5, t) + 2.7 * sin(5.7 * t);
+    const gazeY = -5 + 3.4 * sin(t * 3.6) + 4 * ease(1.6, 2.1, t);
+    const pulse = sin(8.8 * t);
+    g.save();
+    g.translate(gazeX, gazeY);
+    disc(g, 0, 0, 94, '#060a22');
+    ring(g, 91.5, '#8cefff', 2.5);
+    const r = 89.2 + 0.55 * pulse;
+    g.save();
+    g.rotate(0.045 * sin(3.7 * t) + 0.22 * ease(0.8, 2.35, t));
+    g.drawImage(assets.iris, -r, -r, 2 * r, 2 * r);
+    g.restore();
+    // Sparsely scattered, individually phased glints on the moving facets.
+    for (let i = 0; i < 38; i++) {
+      const a = i * 2.399 + t * 0.105;
+      const f = sin(i * 96.15 + t * 5);
+      if (f < 0.48) continue;
+      const r = 50 + ((i * 13) % 34);
+      glyph(g, r * cos(a), r * sin(a), i % 2 ? '+' : '*', i % 3 ? 10 : 9, 0.2 + (f - 0.48) * 1.27);
+    }
+    const pupilY = 42 + 3.2 * pulse + 9 * ease(0.47, 1.45, t) - 10 * ease(1.7, 2.24, t);
+    const dilation = 0.21 + 0.74 * ease(0.87, 1.53, t) + 0.05 * sin(11 * t);
+    const pupils = (183 * pupilY) / 124;
+    g.drawImage(assets.void, -pupils * dilation, -pupils, 2 * pupils * dilation, pupils * 2);
+    // As the lens recedes the engraved cyan alphabet resolves into the combat iris.
+    const iceLight = ease(2.22, 2.98, t);
+    if (iceLight > 0) {
+      g.save();
+      g.scale(dilation, 1);
+      g.globalAlpha = iceLight;
+      ring(g, pupilY * 1.08, '#192c63', pupilY * 0.28);
+      ring(g, pupilY * 1.13, '#42dfec', pupilY * 0.23);
+      ring(g, pupilY, '#f0ffff', 1.75);
+      ring(g, pupilY * 1.26, '#005c9c', 1.9);
+      for (let i = 0; i < 38; i++) {
+        const a = (i * TAU) / 38 - 0.25 * t;
+        glyph(g, ...polar(a, pupilY * 1.13), '@', 15, 0.93);
+        glyph(g, ...polar(a + 0.07, pupilY * 1.52), i % 3 ? '@' : 'O', 11, 1.04);
+      }
+      g.restore();
+    }
+    const beat = 0.57 + 0.17 * sin(6.8 * t) + 0.24 * focus + 0.18 * iceLight;
+    g.save();
+    g.globalCompositeOperation = 'lighter';
+    g.globalAlpha = beat;
+    g.drawImage(assets.flare, -14 - 9 * iceLight, -10 - 5 * iceLight, 28 + 18 * iceLight, 16 + 10 * iceLight);
+    if (iceLight > 0.4) glyph(g, 0, -1, '*', 10, 1.1);
+    g.restore();
+    g.drawImage(assets.glass, -88, -88, 176, 176);
+    // The main caustic is attached to the glass, not to the rotating iris.
+    const glint = pow(max(0, 1 - abs(t - 1.67) * 1.9), 2);
+    const lx = -40 - gazeX * 0.7 + 8 * sin(t * 3.1),
+      ly = -42 - 7 * cos(t * 2.3);
+    g.save();
+    g.translate(lx, ly);
+    g.rotate(-0.19 + 0.13 * sin(t * 3));
+    const flareScale = 0.12 + 0.36 * glint;
+    g.scale(flareScale, flareScale);
+    g.globalCompositeOperation = 'lighter';
+    g.drawImage(assets.flare, -224, -127);
+    g.restore();
+    g.globalAlpha = 0.6 + glint * 0.25;
+    disc(g, lx + 8, ly + 3, 1.7, white);
+    disc(g, lx - 4, ly + 11, 0.94, ice);
+    g.globalAlpha = 0.45 + glint * 0.4;
+    g.drawImage(assets.flare, 21, 29, 73, 42);
+    g.restore();
+    // The rim darkens the upper cornea and catches light along the lower edge.
+    const glassShadow = g.createLinearGradient(0, -96 * open - 2, 0, 90 * open + 1);
+    glassShadow.addColorStop(0, '#05030fcc');
+    glassShadow.addColorStop(0.2, '#1118430c');
+    glassShadow.addColorStop(0.72, '#3a288500');
+    glassShadow.addColorStop(1, '#8cd8ff4a');
+    g.fillStyle = glassShadow;
+    g.fillRect(-155, -100, 310, 203);
+    g.restore();
+    g.lineJoin = 'round';
+    for (const [width, color] of [
+      [12, '#090a25'],
+      [7, '#493684'],
+      [4, '#b467d6'],
+      [1.6, ice],
+    ]) {
+      g.strokeStyle = color;
+      g.lineWidth = width;
+      g.stroke(rim);
+    }
+    for (let side of [-1, 1])
+      for (let i = 0; i <= 39; i++) {
+        const a = (i + 0.6) / 40.2,
+          b = 1 - a;
+        const x = -154 * b * b * b - 168 * b * b * a + 180 * b * a * a + 154 * a * a * a;
+        const y = side * ((side < 0 ? 372 : 333) * a * b * open + 7);
+        glyph(g, x, y, side < 0 ? '^' : 'v', i % 5 === 0 ? 9 : i % 2 === 0 ? 6 : 5, 0.87);
+      }
+    if (open < 0.4) {
+      const energy = (1 - open / 0.4) * ease(0.16, 0.46, t);
+      if (energy > 0) {
+        g.save();
+        g.globalCompositeOperation = 'lighter';
+        g.globalAlpha = energy;
+        g.drawImage(assets.flare, -171, -37, 342, 74);
+        g.restore();
+      }
+    }
+  }
+
+  function waterImage(glyph) {
+    const rng = random(1816);
+    return layer(W, 210, (g) => {
+      const color = g.createLinearGradient(0, 0, 0, 210);
+      color.addColorStop(0, '#17164c');
+      color.addColorStop(0.23, '#0c1435');
+      color.addColorStop(1, '#030617');
+      g.fillStyle = color;
+      g.fillRect(0, 0, W, 210);
+      for (let j = 0; j < 25; j++)
+        for (let i = 0; i < 159; i++) {
+          const x = i * 6 + 4,
+            y = j * 8.5 + 2;
+          const level = sin(j * 0.87 + sin(x * 0.032)) + sin(x * 0.038 + j * 0.49) + rng() - 0.65;
+          if (level < -0.9) continue;
+          const reflecting = abs(x - 480) < 120 + level * 63;
+          const shade = level > 1.5 ? (reflecting ? 17 : 14) : level > 0.4 ? (reflecting ? 14 : 3) : 2;
+          glyph(g, x, y, level > 1 ? '~' : level > 0.4 ? '=' : level > -0.2 ? '-' : '.', shade);
+        }
+    });
+  }
+
+  function water(g, A, t, level) {
+    if (level >= H) return;
+    const h = H - level;
+    // Copy the visible strip once. Each row of the reflection has a different wave phase.
+    const reflected = A.reflection.getContext('2d');
+    reflected.drawImage(g.canvas, 0, level - h, W, h, 0, 0, W, h);
+    g.drawImage(A.water, 0, level);
+    g.save();
+    g.globalAlpha = 0.48;
+    g.translate(0, level + h);
+    g.scale(1, -1);
+    for (let y = 0; y < h; y += 4) {
+      const d = h - y;
+      const dx = round((4 + d * 0.09) * (sin(t * 4 + y * 0.33) + cos(t * 1.8 - y * 0.61)));
+      g.drawImage(A.reflection, 0, y, W, min(4, d), dx, y, W, min(4, d));
+    }
+    g.restore();
+    // Coherent wake, star foam and broken wave fronts.
+    for (let i = 0; i < 230; i++) {
+      const x = (i * 137 + t * 7) % W,
+        y = level + ((i * 29) % 151);
+      if (y > H) continue;
+      const light = sin(x * 0.07 + y * 0.31 - t * 3.2) + sin(y * 0.18 + x * 0.11 + t);
+      if (light > 0.25) A.glyph(g, x, y, i % 4 ? '~' : '=', light > 1.4 ? 11 : 14, 1.12);
+    }
+    for (let i = 0; i < 160; i++) {
+      const x = i * 6,
+        y = level + 3 * sin(x / 36 + t * 4);
+      const k = sin(x * 0.034 + 1.8 * t);
+      A.glyph(g, x, y, k < -0.3 ? '-' : '~', k > 0.63 ? 11 : k > 0.24 ? 17 : 14, 1);
+      if (k > 0.15) A.glyph(g, x, y + 7 + cos(i) * 2, '=', i % 2 ? 15 : 14);
+    }
+    for (let n = 0; n < 4; n++) {
+      const u = (t * 0.81 + n * 0.25) % 1;
+      g.save();
+      g.globalAlpha = (1 - u) * 0.8;
+      for (let j = 0; j < 45; j++) {
+        const a = (j / 44) * PI;
+        A.glyph(
+          g,
+          480 + (68 + u * 427) * cos(a),
+          level + sin(a) * (15 + u * 50),
+          j % 3 ? '~' : '-',
+          u < 0.45 ? 11 : 14,
+        );
+      }
+      g.restore();
+    }
+    for (const p of A.spray) {
+      const u = clamp((t - p.delay) * 1.2);
+      if (!u || u >= 1) continue;
+      const life = sin(u * PI);
+      const x = 480 + p.x * (1 + u * 0.75);
+      const y = level - life * p.h;
+      A.glyph(g, x, y, u > 0.5 ? 'i' : '+', life > 0.7 ? 11 : 17, p.s);
+    }
+  }
+
+  function create(canvas) {
+    canvas.width = W;
+    canvas.height = H;
+    const g = canvas.getContext('2d', { alpha: false });
+    g.imageSmoothingEnabled = true;
+    const rng = random(9673);
+    const glyph = alphabet();
+    const A = {
+      glyph,
+      back: heavens(glyph),
+      water: waterImage(glyph),
+      reflection: layer(W, 210, () => {}),
+      outer: seal(glyph, true),
+      inner: seal(glyph, false),
+      body: carapace(glyph),
+      iris: crystal(glyph),
+      sclera: whites(glyph),
+      glass: cornea(glyph),
+      void: pupil(glyph),
+      flare: flareSheet(),
+      arms: [],
+      dust: [],
+      spray: [],
+    };
+    for (let i = 0; i < 6; i++) for (const s of [-1, 1]) A.arms.push({ side: s, id: i, path: armPath(i, s) });
+    for (let i = 0; i < 290; i++) A.dust.push({ a: rng() * TAU, depth: rng(), r: 85 + rng() * 402 });
+    for (let i = 0; i < 120; i++)
+      A.spray.push({
+        delay: rng() * 0.42,
+        x: (rng() - 0.5) * 535,
+        h: 14 + rng() ** 3 * 118,
+        s: 0.52 + rng() * 0.91,
+      });
+    let disposed = false;
+    function plate(image, r, rot, alpha, squash = 1) {
+      if (alpha < 0.005 || r < 1) return;
+      g.save();
+      g.scale(1, squash);
+      g.rotate(rot);
+      g.globalAlpha = alpha;
+      g.drawImage(image, -r, -r, r * 2, r * 2);
+      g.restore();
+    }
+    function draw(seconds) {
+      if (disposed) return;
+      const t = clamp((Number(seconds) || 0) / 3.2) * 3.2;
+      const rise = ease(0, 0.72, t),
+        pull = ease(2.12, 3.04, t);
+      const focus = ease(0.66, 1.62, t) * (1 - pull);
+      const opening = ease(0.34, 0.96, t);
+      const s = 0.77 + 0.18 * rise + 1.78 * focus + 0.018 * sin(t * 5.18);
+      const cx = 480 + focus * (14 * sin(3.7 * t) - 8);
+      const cy = 423 - 193 * rise + 43 * ease(0.7, 1.55, t) + 2 * pull + 4 * sin(4 * t);
+      const spread = 0.4 + 0.4 * rise + 0.2 * pull;
+      const haloAlpha = 0.45 + 0.45 * opening;
+      g.drawImage(A.back, 0, 0);
+      g.save();
+      g.translate(cx, cy);
+      plate(A.outer, 270 + 60 * rise + 125 * focus, 0.21 * t, haloAlpha, 0.81);
+      plate(A.inner, 240 + 44 * rise + 177 * focus, -0.31 * t, 0.64, 0.86);
+      for (const particle of A.dust) {
+        const phase = (particle.depth + t * 0.126) % 1;
+        const a = particle.a + t * (0.03 + 0.05 * phase);
+        const radius = particle.r * (0.7 + phase * 0.36 + focus * 0.56);
+        const x = cos(a) * radius,
+          y = sin(a) * radius * 0.64;
+        if (abs(x) > 487 || abs(y) > 342) continue;
+        const shine = sin(phase * PI);
+        glyph(g, x, y, phase > 0.74 ? '*' : '+', shine > 0.81 ? 11 : shine > 0.5 ? 6 : 4, 0.4 + shine * 0.85);
+      }
+      g.scale(s, s);
+      g.rotate(0.022 * sin(t * 3.4) - 0.047 * focus);
+      for (const { side, id, path } of A.arms) tendril(g, path, side, id, t, spread, glyph, focus);
+      plate(A.outer, 211 + sin(t) * 3, -0.22 * t, 0.99, 0.88);
+      g.drawImage(A.body, -202.67, -172, 405.34, 344);
+      eye(g, A, t, opening, focus);
+      // Eight watchers on an inclined orbit reappear as the camera clears the crown.
+      if (focus < 0.82) {
+        for (let i = 0; i < 8; i++) {
+          const a = (TAU * i) / 8 + 0.12 * t - 0.32;
+          const x = 350 * cos(a),
+            y = 208 * sin(a);
+          const awake = ease(0.34 + (i % 3) * 0.14, 1.03 + (i % 3) * 0.14, t);
+          const blink = 1 - 0.86 * max(0, cos(t * 3 + i * 2.5)) ** 46;
+          satellite(
+            g,
+            x,
+            y,
+            0.22 * sin(a * 2 + 0.08 * t),
+            (0.69 + 0.32 * pull) * (1 - 0.14 * cos(a)),
+            i % 2,
+            awake * blink,
+            glyph,
+          );
+        }
+      }
+      g.restore();
+      const level = round(352 + 99 * rise + 134 * focus + 44 * pull);
+      water(g, A, t, level);
+      g.save();
+      g.translate(cx, cy);
+      // Project the front seals along the optical axis. They sweep past the lens,
+      // leaving the iris unobstructed at the center of the shot.
+      for (let j = 0; j < 2; j++) {
+        const u = clamp((t - 0.3 - j * 0.23) / 1.13);
+        const radius = 72 / max(0.085, 1 - u * 0.98);
+        const alpha = ease(0.01, 0.2, u) * (1 - ease(0.83, 0.997, u)) * 0.9;
+        const rotation = (j ? 0.32 : -0.37) * t + j * 0.7;
+        plate(j ? A.inner : A.outer, radius, rotation, alpha, 0.86 + 0.14 * u);
+        if (alpha > 0.005) {
+          g.save();
+          g.globalAlpha = alpha;
+          g.scale(1, 0.86 + 0.14 * u);
+          const a = j ? 8 : 12;
+          for (let i = 0; i < a; i++) {
+            const theta = rotation + (i * TAU) / a;
+            const r = radius * 0.865;
+            const q = radius / 215;
+            g.save();
+            g.translate(r * cos(theta), r * sin(theta));
+            g.rotate(theta + PI * 0.5);
+            g.scale(q, q);
+            poly(g, j ? '#6bdcf9' : '#f8d9a1', [
+              [0, -16],
+              [11, 0],
+              [0, 17],
+              [-11, 0],
+            ]);
+            poly(g, '#231448', [
+              [0, -13],
+              [9, 0],
+              [0, 14],
+              [-9, 0],
+            ]);
+            glyph(g, 0, 0, runes[(i + 5 * j) % 16], j ? 11 : 9, 1.6);
+            g.restore();
+          }
+          g.restore();
+        }
+      }
+      if (focus > 0.24) {
+        const a = ease(0.24, 0.88, focus);
+        const shine = pow(max(0, 1 - abs(t - 1.7) / 0.5), 2);
+        g.globalCompositeOperation = 'lighter';
+        g.globalAlpha = a * (0.31 + 0.4 * shine);
+        g.rotate(-0.16);
+        for (let i = 0; i < 7; i++) {
+          const x = -260 + i * 88;
+          const r = i % 2 ? 15 : 7;
+          ringAt(g, x, 65 + i * 3, r, i % 3 === 0 ? '#ffc07c80' : '#a588ff79');
+        }
+      }
+      g.restore();
+    }
+    function ringAt(ctx, x, y, r, color) {
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, TAU);
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = color;
+      ctx.stroke();
+    }
+    function destroy() {
+      if (disposed) return;
+      disposed = true;
+      for (const value of Object.values(A)) {
+        if (value instanceof HTMLCanvasElement) value.width = value.height = 0;
+        else if (Array.isArray(value)) value.length = 0;
+      }
+    }
+    return { draw, destroy };
+  }
+  window.IslandIris = { create };
+})();
+;
+/* game/leviathan.js */
+// The Lost Echo. All layers use the trailer's timeline, rendered live at 960 × 540.
+// The enclosing scene owns its clock. Replaying or seeking never starts another animation loop.
+(() => {
+  'use strict';
+  function create(canvas) {
+    const createCanvas = (w, h) => {
+      const el = document.createElement('canvas');
+      el.width = w;
+      el.height = h;
+      return el;
+    };
+    const { sin, cos, abs, floor, round, PI, min, max, exp } = Math;
+    const W = 960,
+      H = 540,
+      T = 2 * PI;
+    const layer = () => {
+      const g = createCanvas(W, H).getContext('2d');
+      g.imageSmoothingEnabled = false;
+      return g;
+    };
+    canvas.width = W;
+    canvas.height = H;
+    let out = canvas.getContext('2d');
+    out.imageSmoothingEnabled = false;
+    let fish = null,
+      scaleMap = null,
+      belly = null,
+      bellyInk = null;
+    const mountains = [];
+    const clamp = (x, l = 0, h = 1) => min(h, max(l, x)),
+      lerp = (a, b, f) => a + (b - a) * f;
+    const sm = (a, b, t) => {
+      const f = clamp((t - a) / (b - a));
+      return f * f * (3 - 2 * f);
+    };
+    const rcolor = ['#08071f', '#15215d', '#3169b0', '#56adca', '#6effff', '#f9fff0'];
+    const purple = ['#1f073e', '#3d106e', '#6927b9', '#a457ef', '#e69cff', '#fff2ff'];
+
+    const moon = '#fff6ff',
+      pink = '#ff66ca',
+      violet = '#aa65ff',
+      ultra = '#7437ec',
+      cyan = '#67eeff',
+      aqua = '#10b7f7',
+      gold = '#ffe498';
+    let seed = 934235;
+    const rand = () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    const arr = (n) =>
+      Array.from({ length: n }, (_, i) => ({
+        a: rand(),
+        b: rand(),
+        c: rand(),
+        d: rand(),
+        e: rand(),
+        f: rand(),
+        i,
+      }));
+    const stars = arr(580),
+      rays = arr(232),
+      clouds = arr(94),
+      waves = arr(750),
+      dust = arr(540),
+      drops = arr(400),
+      spots = arr(153);
+    function track(t, pts) {
+      let n = 0;
+      while (n + 2 < pts.length && pts[n + 1][0] < t) n++;
+      const [a, x] = pts[n],
+        [b, y] = pts[n + 1],
+        [c, u] = pts[max(0, n - 1)],
+        [d, v] = pts[min(n + 2, pts.length - 1)];
+      const f = clamp((t - a) / (b - a));
+      return (
+        lerp(x, y, f * f * (3 - 2 * f)) +
+        (b - a) * f * (1 - f) * (((1 - f) * (y - u)) / (b - c) - (f * (v - x)) / (d - a))
+      );
+    }
+    const bits = {
+      '.': [0, 0, 0, 0, 2],
+      ':': [0, 2, 0, 2, 0],
+      '-': [0, 0, 7, 0, 0],
+      '~': [0, 0, 5, 2, 0],
+      '+': [0, 2, 7, 2, 0],
+      '*': [0, 5, 2, 5, 0],
+      '=': [0, 7, 0, 7, 0],
+      '%': [4, 1, 2, 4, 1],
+      x: [0, 5, 2, 5, 0],
+      o: [0, 2, 5, 2, 0],
+      '#': [5, 7, 5, 7, 5],
+      '@': [7, 5, 7, 4, 7],
+      '/': [1, 1, 2, 4, 4],
+      '^': [2, 5, 0, 0, 0],
+      '|': [2, 2, 2, 2, 2],
+      v: [0, 0, 5, 5, 2],
+      _: [0, 0, 0, 0, 7],
+      O: [2, 5, 5, 5, 2],
+      '>': [0, 4, 2, 4, 0],
+      '<': [0, 1, 2, 1, 0],
+      '\\': [4, 4, 2, 1, 1],
+    };
+    const letters = Object.keys(bits),
+      inkMap = new Map(),
+      idx = Object.fromEntries(letters.map((ch, i) => [ch, 4 * i]));
+    function stamp(col) {
+      const cache = inkMap.get(col);
+      if (cache) return cache;
+      const sheet = createCanvas(letters.length * 4, 6),
+        p = sheet.getContext('2d');
+      p.fillStyle = col;
+      for (const [n, ch] of letters.entries())
+        for (let y = 0; y < 5; y++)
+          for (let x = 0; x < 3; x++) if (bits[ch][y] & (4 >> x)) p.fillRect(n * 4 + x, y, 1, 1);
+      inkMap.set(col, sheet);
+      return sheet;
+    }
+    function glyph(g, s, x, y, col, k = 1) {
+      g.drawImage(stamp(col), idx[s], 0, 3, 5, round(x), round(y), k * 3, k * 5);
+    }
+    function box(g, x, y, w, h, c) {
+      g.fillStyle = c;
+      g.fillRect(round(x), round(y), max(1, round(w)), max(1, round(h)));
+    }
+    function disc(g, x, y, r, c) {
+      g.beginPath();
+      g.arc(x, y, r, 0, T);
+      g.fillStyle = c;
+      g.fill();
+    }
+    function line(g, x, y, X, Y, col, w = 1) {
+      g.beginPath();
+      g.moveTo(x, y);
+      g.lineTo(X, Y);
+      g.strokeStyle = col;
+      g.lineWidth = w;
+      g.stroke();
+    }
+    function ring(g, x, y, r, col, w = 1, start = 0, end = T) {
+      if (r <= 0) return;
+      g.beginPath();
+      g.arc(x, y, r, start, end);
+      g.lineWidth = w;
+      g.strokeStyle = col;
+      g.stroke();
+    }
+    function poly(g, pts, col, w = 0) {
+      g.beginPath();
+      g.moveTo(...pts[0]);
+      for (const p of pts.slice(1)) g.lineTo(...p);
+      g.closePath();
+      if (w) {
+        g.lineWidth = w;
+        g.strokeStyle = col;
+        g.stroke();
+      } else {
+        g.fillStyle = col;
+        g.fill();
+      }
+    }
+    const lights = new Map();
+    function aura(g, x, y, r, col, a = 1, h = r) {
+      if (a <= 0 || r <= 0 || h <= 0) return;
+      if (!lights.has(col)) {
+        const lum = createCanvas(320, 320),
+          p = lum.getContext('2d'),
+          rad = p.createRadialGradient(160, 160, 0, 160, 160, 160);
+        for (const [v, b] of [
+          [0, 'ff'],
+          [0.14, 'a5'],
+          [0.37, '58'],
+          [0.64, '1a'],
+          [1, '00'],
+        ])
+          rad.addColorStop(v, col + b);
+        p.fillStyle = rad;
+        p.fillRect(0, 0, 320, 320);
+        lights.set(col, lum);
+      }
+      const alpha = g.globalAlpha;
+      g.globalAlpha = alpha * clamp(a);
+      g.drawImage(lights.get(col), x - r, y - h, 2 * r, 2 * h);
+      g.globalAlpha = alpha;
+    }
+    function gleam(g, x, y, r, col, scale = 1) {
+      if (r < 1) return;
+      aura(g, x, y, r * 2, col, 0.74);
+      for (const [u, v] of [
+        [r * scale, 0],
+        [0, r],
+      ]) {
+        const a = max(1, r * 0.125);
+        poly(
+          g,
+          [
+            [x - u, y - v],
+            [x + (v ? a : 0), y + (u ? a : 0)],
+            [x + u, y + v],
+            [x - (v ? a : 0), y - (u ? a : 0)],
+          ],
+          moon,
+        );
+      }
+      box(g, x - 1, y - 1, 3, 3, moon);
+    }
+    function frameParams(t) {
+      const blast = sm(3.01, 3.92, t),
+        crest = sm(1.18, 2.08, t) - sm(2.36, 2.98, t);
+      const shudder =
+        (sm(1.13, 1.41, t) - sm(1.45, 1.85, t)) * 2 + (sm(2.91, 3.08, t) - sm(3.15, 3.86, t)) * 4;
+      const x =
+        track(t, [
+          [0, 483],
+          [1.26, 466],
+          [1.98, 525],
+          [2.38, 500],
+          [2.94, 509],
+          [4, 503],
+        ]) +
+        sin(t * 72) * shudder;
+      const y =
+        track(t, [
+          [0, 203],
+          [1.31, 200],
+          [2.12, 211],
+          [2.8, 180],
+          [3.2, 203],
+          [4, 246],
+        ]) +
+        cos(t * 83) * shudder;
+      const r = track(t, [
+        [0, 63],
+        [0.43, 78],
+        [1.24, 94],
+        [1.42, 111],
+        [2.12, 128],
+        [2.83, 96],
+        [3.16, 86],
+        [4, 115],
+      ]);
+      const hz =
+        track(t, [
+          [0, 344],
+          [1.32, 365],
+          [2.2, 406],
+          [2.85, 341],
+          [3.16, 391],
+          [4, 465],
+        ]) +
+        shudder * cos(t * 53);
+      return {
+        t,
+        x,
+        y,
+        r,
+        hz,
+        crest,
+        blast,
+        drive: sm(0, 1.49, t),
+        angle: 0.18 * t + 0.75 * t * t + 2.1 * sm(0.72, 1.45, t),
+      };
+    }
+    function dome(g, P) {
+      const { x, y, t, hz, r, blast } = P;
+      const sky = g.createLinearGradient(0, 0, 0, hz);
+      sky.addColorStop(0, '#040622');
+      sky.addColorStop(0.44, '#160d40');
+      sky.addColorStop(0.84, '#432280');
+      sky.addColorStop(1, '#ba5baf');
+      g.fillStyle = sky;
+      g.fillRect(0, 0, W, H);
+      g.globalCompositeOperation = 'lighter';
+      aura(g, x, y, 540, '#5323af', 0.77);
+      aura(g, x, y, r * 2.8, '#9e247a', 0.62);
+      for (const s of clouds) {
+        const yy = hz - 36 - 210 * s.c + 17 * sin(7 * s.e + t * 0.92);
+        const xx = ((s.a * 1220 + 1320 - t * 16 * s.d) % 1220) - 130;
+        const gap = abs(xx - x);
+        if (gap < 160) continue;
+        aura(g, xx, yy, 42 + s.b * 160, s.i % 2 ? '#0964a5' : '#69228f', 0.065 + 0.2 * s.e, 3 + 28 * s.f);
+      }
+      for (const s of stars) {
+        const u = x + (s.a - 0.5) * 1190 * (0.93 + 0.08 * t * s.b + blast * s.b),
+          v = y + (s.c - 0.5) * 683 * (0.93 + 0.08 * t * s.b + blast * s.b),
+          near = abs(u - x);
+        if (u < 0 || v < 0 || u >= W || v > hz) continue;
+        const l = 0.5 + 0.5 * sin(t * 2 + s.i * 17);
+        if (s.f > 0.961) gleam(g, u, v, 1.4 + l * 3.8, s.e < 0.5 ? cyan : violet);
+        else if (s.e > 0.35)
+          glyph(
+            g,
+            s.b > 0.86 ? '+' : s.f > 0.44 ? '.' : ':',
+            u,
+            v,
+            [purple, rcolor][s.i % 2][1 + floor(l * 3)],
+          );
+        else box(g, u, v, 1, 1, near > 430 ? '#6882c0' : '#ac95dd');
+      }
+      for (let n = 0; n < 62; n++) {
+        const s = rays[n];
+        const u = ((s.a * 1360 + t * 53 * s.e) % 1360) - 120,
+          v = hz - 25 - s.b ** 3 * 230;
+        if (abs(u - x) < 145) continue;
+        g.globalAlpha = 0.2 * s.c;
+        line(g, u, v, u + 32 * s.d, v, s.i % 2 ? pink : cyan, 1);
+      }
+      g.globalAlpha = 1;
+      g.globalCompositeOperation = 'source-over';
+    }
+    function horizon(g, P) {
+      const { t, hz, x } = P;
+      // One cached silhouette per depth. The camera offset moves each band independently.
+      for (let band = 0; band < 3; band++) {
+        const k = 0.25 + 0.12 * band;
+        const scroll = round((x - 480) * k);
+        if (!mountains[band]) {
+          const strip = (mountains[band] = createCanvas(W + 56, 220));
+          const b = strip.getContext('2d');
+          const col = ['#3a1f73', '#13114d', '#090a31'][band];
+          for (let i = -27; i < W + 27; i += 3) {
+            const ridge =
+              sin(0.012 * i + band * 4) * 23 +
+              12 * sin(0.065 * i + band) +
+              15 * cos(0.025 * i) +
+              6 * sin(0.084 * i + band) +
+              2 * cos(0.46 * i);
+            const h = max(0, (35 + ridge) * (1 + (1.4 * abs(i - 480)) / 480) - band * 6);
+            box(b, i + 27, 212 - h, 3, h + 5, col);
+            if (h > 4 && i % 6 === 0)
+              glyph(b, i % 12 ? '^' : '/', i + 27, 210 - h, band ? '#6940bd' : '#ab64cb');
+            if (h > 10 && band === 2 && sin(i * 139) > 0.72) box(b, i + 27, 219 - h, 2, 2, gold);
+          }
+        }
+        g.drawImage(mountains[band], -27 - scroll, round(hz - 212));
+      }
+      // Slivers of the broken gate.
+      for (const s of [-1, 1]) {
+        for (let i = 0; i < 4; i++) {
+          const xx = x + s * (294 + i * 49 + sin(i * 3.21) * 15),
+            base = hz - 18 + i * 6;
+          const h = 42 + abs(cos(i * 7 + s)) * 83;
+          g.save();
+          g.translate(xx, base);
+          g.rotate(s * (0.06 + 0.1 * sin(i * 0.7)));
+          poly(
+            g,
+            [
+              [-12, 0],
+              [-11, -h],
+              [-9, -h + 9],
+              [4, -h - 4],
+              [6, -h - 18],
+              [11, -h - 10],
+              [15, 0],
+            ],
+            '#060820',
+          );
+          line(g, -s * 8, -h + 8, -s * 8, -4, s > 0 ? pink : cyan, 1);
+          for (let j = 24; j < h - 4; j += 11)
+            glyph(g, j % 3 ? '#' : 'x', -2, -j, j % 4 ? '#583a99' : '#bc7bef');
+          g.restore();
+        }
+      }
+    }
+
+    function sigil(g, r, a, n, k, thin, col) {
+      g.save();
+      g.rotate(a);
+      ring(g, 0, 0, r, col, thin);
+      ring(g, 0, 0, r - 6, col, 1);
+      for (let i = 0; i < n; i++) {
+        const q = (i / n) * T;
+        const l = r + (i % k ? 3 : 13);
+        line(g, (r - 3) * cos(q), (r - 3) * sin(q), l * cos(q), l * sin(q), col, i % k ? 0.7 : 2);
+        if (i % k === 0) {
+          const j = r + 21;
+          const dx = j * cos(q),
+            dy = j * sin(q);
+          poly(
+            g,
+            [
+              [dx, dy - 5],
+              [dx + 4, dy],
+              [dx, dy + 5],
+              [dx - 4, dy],
+            ],
+            col,
+            1.2,
+          );
+          if (i % (k * 2) === 0) gleam(g, dx, dy, 4, col);
+        }
+      }
+      for (let i = 0; i < 10; i++) ring(g, 0, 0, r + 7, col, 2, (i * T) / 10 + 0.035, (i * T) / 10 + 0.44);
+      g.restore();
+    }
+    function eclipse(g, P) {
+      const { t, x, y, r, drive, angle, crest } = P;
+      const charge = sm(0.5, 1.42, t),
+        fade = 1 - sm(3.02, 3.44, t);
+      g.save();
+      g.translate(x, y);
+      g.globalCompositeOperation = 'lighter';
+      aura(g, 0, 0, r * 3.25, ultra, 0.76);
+      aura(g, 0, 0, r * 1.84, pink, 0.65);
+      // Helium streamers and solar filaments.
+      for (const s of rays) {
+        const q = T * s.a + t * (s.d - 0.5) * 0.56;
+        const f = 0.48 + 0.5 * sin(t * 2.1 + s.f * 31);
+        const extent = (23 + f * 35 + 50 * s.c ** 5) * (1 + 0.5 * charge);
+        g.globalAlpha = 0.11 + 0.32 * s.b;
+        line(
+          g,
+          (r - 4) * cos(q),
+          (r - 4) * sin(q),
+          (r + extent) * cos(q),
+          (r + extent) * sin(q),
+          s.i % 3 ? pink : violet,
+          s.f * 2 + 0.3,
+        );
+      }
+      g.globalAlpha = fade;
+      for (let j = 0; j < 4; j++) {
+        g.beginPath();
+        for (let i = 0; i <= 300; i++) {
+          const a = (i / 300) * T;
+          const f0 =
+            r +
+            12 +
+            j * 1.6 +
+            (5 + j) * sin(5 * a + t * 2 + j) * cos(9 * a + j + t * 2.4) +
+            2.7 * sin(30 * a - t * 2) +
+            sin(52 * a + j) * 2;
+          g.lineTo(cos(a) * f0, sin(a) * f0);
+        }
+        g.strokeStyle = j % 2 ? '#a729ae' : '#8253bb';
+        g.lineWidth = 1.4;
+        g.stroke();
+      }
+      g.globalAlpha = clamp((0.62 - 0.3 * crest) * fade);
+      sigil(g, r + 42 + 9 * (1 - drive), angle * 0.77, 72, 6, 1.4, '#bc61ff');
+      g.globalAlpha = clamp((0.23 + 0.57 * sm(0, 0.54, t) - 0.49 * crest) * fade);
+      sigil(g, r + 87 + 10 * cos(t * 3), -0.36 - angle * 0.49, 96, 8, 1.25, '#639cee');
+      const outR = r + 111;
+      for (let j = 0; j < 3; j++) {
+        const pts = [];
+        for (let i = 0; i < 3; i++) {
+          const q = angle * 0.42 + (T * i) / 3 + (j * T) / 9;
+          pts.push([outR * cos(q), outR * sin(q)]);
+        }
+        poly(g, pts, j === 0 ? '#aa5798' : '#7725a7', 1);
+      }
+      g.globalAlpha = clamp((0.12 + 0.51 * sm(0.32, 1.19, t) - 0.39 * crest) * fade);
+      g.save();
+      g.rotate(-0.28 + 0.08 * sin(t));
+      g.scale(1, 0.42 + 0.12 * cos(1.92 * t));
+      sigil(g, r * 2.8 + 5 * sin(t * 7), -angle * 0.55 + 2, 90, 9, 2, '#dc53d6');
+      g.restore();
+      // Outer runes keep a constant grid, orbiting the eclipse without interpolating their pixels.
+      g.globalAlpha = clamp((0.56 + 0.32 * drive - 0.53 * crest) * fade);
+      for (let i = 0; i < 82; i++) {
+        const q = (T * i) / 82 - angle * 0.48;
+        const radius = r + (0.5 + 0.5 * sin((i * Math.PI) / 2)) * 0.5 + 68;
+        glyph(
+          g,
+          '|x+%@*/=o'[i % 9],
+          radius * cos(q),
+          radius * sin(q),
+          i % 7 === 0 ? gold : rcolor[4],
+          i % 7 === 0 ? 2 : 1,
+        );
+      }
+      g.globalCompositeOperation = 'source-over';
+      g.globalAlpha = 1;
+      // Eclipse occultation remains nearly black until the beam punctures the disc.
+      disc(g, 0, 0, r + 2, '#040519');
+      const inner = g.createRadialGradient(0, 0, 0, 0, 0, r);
+      inner.addColorStop(0, '#020413');
+      inner.addColorStop(0.74, '#06041d');
+      inner.addColorStop(0.93, '#190936');
+      inner.addColorStop(1, '#581c6a');
+      disc(g, 0, 0, r, inner);
+      g.globalCompositeOperation = 'lighter';
+      ring(g, 0, 0, r + 4, '#8a235c', 12);
+      ring(g, 0, 0, r + 2, '#c64bc3', 5);
+      ring(g, 0, 0, r + 1, '#fe91b4', 2);
+      for (let i = 0; i < 16; i++) {
+        const q = angle * 0.51 + (i * T) / 16;
+        ring(
+          g,
+          0,
+          0,
+          r + 8 + 0.5 * sin(i * 13),
+          i % 2 ? gold : '#7034bf',
+          i % 2 ? 1 : 2,
+          q,
+          q + 0.11 + 0.08 * sin(7 * i + t),
+        );
+      }
+      for (let j = 0; j < 3; j++) {
+        const a = (j * T) / 3 + angle * 0.51 - 0.67;
+        const xx = r * cos(a),
+          yy = r * sin(a);
+        gleam(g, xx, yy, j ? 6 : 12 + 5 * sin(t * 6), j ? pink : gold, j ? 1 : 2.8);
+        aura(g, xx, yy, j ? 44 : 106, j ? pink : '#fa557f', 0.7);
+      }
+
+      const e = sm(0.6, 1.33, t) * (1 - sm(1.36, 1.76, t));
+      if (e > 0) {
+        g.globalAlpha = e * 0.8;
+        sigil(g, r * 0.6 * e + 2, angle * 0.7, 36, 6, 0.9, '#6641ad');
+        gleam(g, 0, 0, 3 + e * 10, violet, 2);
+        aura(g, 0, 0, 86, violet, 0.35);
+      }
+      g.restore();
+    }
+
+    // Small ocean passes cover many cells. Rasterize their stepped crests in memory, then
+    // composite one strip at its native pixel size instead of thousands of Canvas calls.
+    const top = 228;
+    const seaCanvas = createCanvas(W, H - top),
+      foreCanvas = createCanvas(W, H - top);
+    const fgCtx = foreCanvas.getContext('2d');
+    const seaCtx = seaCanvas.getContext('2d');
+    let seaLayer = seaCtx.createImageData(W, H - top);
+    let rgb = new Uint32Array(seaLayer.data.buffer);
+    const little = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
+    function rgba(hex) {
+      const v = Number.parseInt(hex.slice(1), 16);
+      return little ? 0xff000000 | (v >>> 16) | (v & 0xff00) | ((v & 255) << 16) : (v << 8) | 255;
+    }
+    const marks = Object.fromEntries(
+      Object.entries(bits).map(([ch, rows]) => {
+        const offsets = [];
+        rows.forEach((r, y) => {
+          for (let x = 0; x < 3; x++) if (r & (4 >> x)) offsets.push(y * W + x);
+        });
+        return [ch, offsets];
+      }),
+    );
+    const depths = ['#060726', '#101340', '#101d4d', '#0a2771', '#27338a', '#453480'].map(rgba);
+    const caustic = purple.map(rgba),
+      rim = rcolor.map(rgba),
+      dark = rgba('#050821'),
+      edge = rgba('#102567');
+    function seaBox(x, y, h, color) {
+      const end = min(H, y + h);
+      for (let i = (y - top) * W + x; y < end; y++, i += W)
+        rgb[i] = rgb[i + 1] = rgb[i + 2] = rgb[i + 3] = color;
+    }
+    function seaChar(what, x, y, color) {
+      const pixel = (y - top) * W + x;
+      const dots = marks[what];
+      for (let k = 0; k < dots.length; k++) rgb[pixel + dots[k]] = color;
+    }
+    function ocean(g, P, fore) {
+      const { t, x, hz, r } = P;
+      const h = fore ? hz + 85 : hz;
+      if (h >= H) return;
+      if (!fore) {
+        const deep = g.createLinearGradient(0, h, 0, H);
+        deep.addColorStop(0, '#2c1a57');
+        deep.addColorStop(0.37, '#121542');
+        deep.addColorStop(1, '#040921');
+        g.fillStyle = deep;
+        g.fillRect(0, h, W, H - h);
+      }
+      const impact = sm(1.19, 1.52, t) - sm(1.62, 2.76, t) + sm(2.66, 3.05, t) - sm(3.08, 3.84, t);
+      const spot = lerp(227, 691, sm(1.72, 2.88, t));
+      const n = fore ? 5 : 14;
+      rgb.fill(0);
+      const speed = t * (fore ? 3.75 : 3);
+      for (let j = 0; j < n; j++) {
+        const z = j / n,
+          mid = fore ? h + z * 135 : h + z * 163;
+        if (mid > H + 66) continue;
+        const base = x + sin(j * 18 + t * 4) * 35,
+          inv = 1 / (r * (0.72 + 1.48 * z));
+        for (let i = 0; i < W; i += 4) {
+          const beam = max(0, 1 - abs(i - base) * inv);
+          const peak =
+            0.83 * sin(i * 0.031 + speed + j * 2 + 1.55 * sin(i * 0.012 + j)) +
+            cos(i * 0.093 - speed * 1.45 + j * 0.72) * 0.36 +
+            0.18 * sin(i * 0.21 + j * 7 + t * 2);
+          const flare = impact ? impact * exp(-(((i - spot) / (102 + 60 * z)) ** 2)) * 21 : 0;
+          const v = round(mid - (fore ? 14 : 2 + 7 * z) * peak - flare * (0.75 + peak));
+          if (v > H + 4) continue;
+          if (fore) {
+            seaBox(i, v, 76, dark);
+            seaBox(i, v, 2, edge);
+          } else {
+            const l = clamp(beam * (0.7 + peak * 0.35) + 0.33 * z + 0.21 * peak);
+            seaBox(i, v, round(13 + abs(peak)), depths[floor(l * 5)]);
+          }
+          if (beam > 0.17) seaBox(i, v, 2, caustic[clamp(floor((1 + peak) * 1.6 * beam) + 1, 0, 5)]);
+          if (peak > 0.5 && (i + j * 3) % 31 < 22)
+            seaChar(peak > 0.95 ? '#' : '+', i, v - 3, fore ? rim[3] : beam > 0.27 ? caustic[5] : rim[4]);
+          else if (!fore && peak > -0.25) seaChar('~', i, v + 2, beam > 0.5 ? caustic[4] : rim[2]);
+        }
+      }
+      (fore ? fgCtx : seaCtx).putImageData(seaLayer, 0, 0);
+      g.drawImage(fore ? foreCanvas : seaCanvas, 0, top);
+      g.globalCompositeOperation = 'lighter';
+      if (!fore) aura(g, x, hz + 42, 242, '#952cce', 0.5, 87);
+      for (const q of waves) {
+        const v = hz + q.b * (H - hz),
+          u = ((q.a * 1120 + t * q.d * 28) % 1120) - 80;
+        if (fore !== (v > h + 4 && v > hz + 96)) continue;
+        const intensity = sin(t * 4 + q.c * 19) + cos(q.f + v * 0.27 + u * 0.071) + 0.4;
+        if (intensity < 0.17) continue;
+        const near = abs(u - x) < r * 1.9;
+        const col = near ? purple : rcolor;
+        const light = clamp(floor(intensity * (near ? 2.4 : 1.9) + 0.8), 1, 5);
+        glyph(g, intensity > 1.4 ? '=' : '-', u, v, col[light]);
+        if (q.d > 0.72) box(g, u + 4, v + 2, 3 + q.f * 14, 1, col[max(0, light - 1)]);
+      }
+      g.globalCompositeOperation = 'source-over';
+    }
+
+    function whale(g, P) {
+      const { t } = P;
+      if (t < 1.14 || t > 3.23) return;
+      const X = track(t, [
+        [1, 159],
+        [1.38, 268],
+        [1.64, 352],
+        [1.96, 425],
+        [2.32, 518],
+        [2.61, 605],
+        [2.88, 690],
+        [3.35, 816],
+      ]);
+      const Y = track(t, [
+        [1, 995],
+        [1.36, 554],
+        [1.64, 379],
+        [1.98, 219],
+        [2.3, 183],
+        [2.55, 226],
+        [2.9, 457],
+        [3.35, 918],
+      ]);
+      const pitch =
+        (track(t, [
+          [1, -61],
+          [1.44, -48],
+          [1.76, -38],
+          [2.03, -24],
+          [2.23, -10],
+          [2.43, 2],
+          [2.65, 21],
+          [2.91, 47],
+          [3.35, 64],
+        ]) *
+          PI) /
+        180;
+      const size = 1.04 + 0.11 * sm(1.33, 2.28, t) - 0.18 * sm(2.5, 3.11, t);
+      const kick = sin((t - 1.63) * 6.34),
+        flap = sin((t - 1.24) * 3.69);
+      const bend = (u) => clamp((250 - u) / 250, 0, 1.34) ** 2 * (21 + 34 * kick);
+      const point = (u, v) => {
+        const px = (u - 231) * size,
+          py = (v + bend(u)) * size;
+        return [X + px * cos(pitch) - py * sin(pitch), Y + px * sin(pitch) + py * cos(pitch)];
+      };
+      const p = (fish ??= layer());
+      p.clearRect(0, 0, W, H);
+      function path(commands, fill, stroke, n = 1) {
+        p.beginPath();
+        for (let a = 0; a < commands.length; a++) {
+          const q = commands[a];
+          if (!a) p.moveTo(...point(...q));
+          else if (q.length === 6)
+            p.bezierCurveTo(...point(q[0], q[1]), ...point(q[2], q[3]), ...point(q[4], q[5]));
+          else p.lineTo(...point(...q));
+        }
+        if (fill) {
+          p.fillStyle = fill;
+          p.fill();
+        }
+        if (stroke) {
+          p.lineWidth = n;
+          p.strokeStyle = stroke;
+          p.stroke();
+        }
+      }
+      const black = '#040c2c',
+        trim = '#b1dfff';
+      // Far flipper, back fin, the two live lobes of the fluke.
+      path(
+        [
+          [364, 8],
+          [393, 32, 447, 103 - flap * 24, 450, 138 - flap * 28],
+          [409, 129, 353, 104, 324, 39],
+        ],
+        '#131742',
+        '#49b5f4',
+        2,
+      );
+      path(
+        [
+          [110, -35],
+          [129, -45, 115, -56, 105, -72],
+          [130, -73, 149, -69, 176, -41],
+        ],
+        '#171045',
+        trim,
+        2,
+      );
+      const tip = -128 + kick * 13;
+      path(
+        [
+          [12, 1],
+          [-35, -2, -29, -68, tip, -84],
+          [tip + 8, -69, tip + 14, -35, -68, -14],
+          [-76, -8, -63, -6, -45, 4],
+          [-80, 13, -106, 38, tip - 7, 86],
+          [tip + 9, 82, -80, 77, -53, 54],
+          [-41, 48, -49, 34, -27, 31],
+          [-14, 24, 3, 14, 12, 12],
+        ],
+        '#0a1642',
+        '#8ee5fc',
+        3,
+      );
+      path(
+        [
+          [-7, 6],
+          [-44, 5, -45, -47, tip, -84],
+          [-63, -76, -30, -37, -20, -28],
+          [4, 2],
+        ],
+        '#394597',
+      );
+      path(
+        [
+          [12, 1],
+          [-35, -2, -29, -68, tip, -84],
+        ],
+        null,
+        '#85ddff',
+        2.15,
+      );
+      path(
+        [
+          [-6, 6],
+          [-50, 24, -70, 70, tip - 7, 86],
+          [-102, 56, -56, 13, -29, 1],
+        ],
+        '#205a85',
+      );
+      path(
+        [
+          [-72, -14],
+          [-58, -7, -24, 0, -14, 4],
+          [-57, 16, -88, 59, tip - 5, 85],
+        ],
+        null,
+        '#65fbe6',
+        2,
+      );
+      const hull = [
+        [-13, -5],
+        [21, -5, 99, -34, 160, -50],
+        [188, -58, 196, -58, 228, -67],
+        [295, -90, 356, -103, 419, -83],
+        [459, -71, 512, -62, 545, -36],
+        [570, -16, 549, 15, 531, 29],
+        [505, 55, 439, 72, 382, 76],
+        [291, 81, 197, 59, 139, 39],
+        [75, 17, 36, 13, -13, 14],
+        [-8, 6, -12, 2, -13, -5],
+      ];
+      const grad = p.createLinearGradient(...point(340, -92), ...point(340, 80));
+      grad.addColorStop(0, '#7557c4');
+      grad.addColorStop(0.18, '#31358c');
+      grad.addColorStop(0.65, '#08153c');
+      grad.addColorStop(1, '#143562');
+      path(hull, grad, black, 9);
+      path(hull, null, trim, 3);
+      p.save();
+      p.clip();
+      path(
+        [
+          [-15, 8],
+          [84, 6, 125, 40, 224, 25],
+          [277, 18, 370, -1, 446, 6],
+          [505, 12, 555, -12, 563, -18],
+          [537, 65, 466, 90, 365, 93],
+          [235, 90, 95, 31, -15, 15],
+        ],
+        '#1b77a1',
+      );
+      path(
+        [
+          [19, 11],
+          [168, 20, 273, 98, 431, 31],
+          [472, 9, 522, 13, 558, -5],
+          [535, 64, 436, 94, 327, 78],
+          [242, 68, 54, 37, 19, 11],
+        ],
+        '#49bdcb',
+      );
+      if (!belly) {
+        belly = createCanvas(18, 16);
+        const stamp = belly.getContext('2d');
+        for (let j = 0; j < 2; j++)
+          for (let i = 0; i < 3; i++) glyph(stamp, (i + j) % 3 === 0 ? '=' : '/', i * 6, j * 8, '#95fbf3');
+        bellyInk = p.createPattern(belly, 'repeat');
+      }
+      p.save();
+      p.globalAlpha = 0.51;
+      path(
+        [
+          [-15, 8],
+          [84, 6, 125, 40, 224, 25],
+          [277, 18, 370, -1, 446, 6],
+          [505, 12, 555, -12, 563, -18],
+          [537, 65, 466, 90, 365, 93],
+          [235, 90, 95, 31, -15, 15],
+        ],
+        bellyInk,
+      );
+      p.restore();
+      for (let i = 0; i < 10; i++) {
+        const u = 175 + 16 * i,
+          v = 551 - 8 * i;
+        path(
+          [
+            [u, 39],
+            [257 + 11 * i, 93 + i * 3, v - 76, 68 + 2 * i, v, 2 + i * 1.3],
+          ],
+          null,
+          i % 3 === 0 ? '#9ff2eb' : '#143d7e',
+          2.1,
+        );
+      }
+      path(
+        [
+          [306, -36],
+          [379, -39, 423, -87, 529, -38],
+          [485, -34, 456, -49, 420, -26],
+          [365, -9, 329, -9, 306, -36],
+        ],
+        '#1c2564',
+      );
+      path(
+        [
+          [59, -19],
+          [167, -47, 282, -107, 420, -79],
+          [371, -81, 290, -71, 260, -57],
+          [184, -41, 94, -28, 59, -19],
+        ],
+        '#53449e',
+      );
+      path(
+        [
+          [193, 24],
+          [257, 20, 340, -17, 419, -4],
+          [379, 1, 358, 20, 297, 21],
+          [248, 25, 231, 27, 193, 24],
+        ],
+        '#164d7c',
+      );
+      path(
+        [
+          [441, 2],
+          [460, 20, 520, 4, 561, -17],
+        ],
+        null,
+        '#060f39',
+        6,
+      );
+      path(
+        [
+          [451, 9],
+          [485, 16, 533, 1, 561, -16],
+        ],
+        null,
+        '#ddffed',
+        1.5,
+      );
+      for (const q of spots) {
+        const u = 20 + q.a * 545,
+          v = -88 + q.b * 147;
+        const [x, y] = point(u, v);
+        if (v < 0 && q.c > 0.22) glyph(p, '.:+*'[q.i % 4], x, y, q.c > 0.85 ? '#bceaff' : '#4994c3');
+        if (q.c > 0.65 && u > 432) disc(p, x, y, 1.7, q.d > 0.6 ? '#93b9e4' : '#14386d');
+      }
+      p.restore();
+      // Seamless rim over the caudal peduncle.
+      const base = point(-4, 4);
+      p.save();
+      p.translate(...base);
+      p.rotate(pitch - 0.12 * kick);
+      poly(
+        p,
+        [
+          [-28, -16],
+          [20, -12],
+          [20, 8],
+          [-22, 16],
+          [-18, 0],
+        ],
+        '#122357',
+      );
+      line(p, -25, 17, 21, 8, '#69d9ef', 2);
+      p.restore();
+      path(hull.slice(0, -1), null, '#5f9ce9', 2.0);
+      path(hull.slice(0, 5), null, '#f5e4ff', 3);
+      path(
+        [
+          [391, 76],
+          [479, 66, 532, 43, 550, 8],
+        ],
+        null,
+        '#adfbff',
+        2.8,
+      );
+      // Bioluminescent pectoral flipper, hinged at the leading edge of the ribcage.
+      const tipX = 182 + 23 * flap,
+        tipY = 148 + 31 * flap;
+      const flapShape = [
+        [370, 16],
+        [349, 18, 306, 46, 292, 71],
+        [264, 106, tipX + 22, tipY - 28, tipX, tipY],
+        [tipX + 19, tipY + 5, tipX + 47, tipY - 5, tipX + 74, tipY - 18],
+        [tipX + 98, tipY - 35, 357, 91, 370, 16],
+      ];
+      path(flapShape, '#081536', '#8cf5fa', 3);
+      path(
+        [
+          [367, 30],
+          [326, 43, 297, 108, tipX + 5, tipY - 1],
+          [tipX + 73, tipY - 21, 337, 82, 367, 30],
+        ],
+        '#18558f',
+      );
+      path(
+        [
+          [350, 63],
+          [318, 120, tipX + 52, tipY - 17, tipX, tipY],
+        ],
+        null,
+        '#227fbc',
+        3,
+      );
+      for (let i = 0; i < 13; i++) {
+        const a = i / 13;
+        const [xx, yy] = point(355 - 154 * a, 28 + (tipY - 33) * a);
+        glyph(p, i % 3 === 0 ? '*' : '+', xx, yy, cyan);
+      }
+      // Tint the whale with its own clipped glyph texture. No GPU readback or per-frame image allocation.
+      if (!scaleMap) {
+        scaleMap = createCanvas(W + 180, H + 40);
+        const tex = scaleMap.getContext('2d');
+        for (let j = 1; j < H + 40; j += 8)
+          for (let i = 0; i < W + 180; i += 6) {
+            const n = sin(i * 0.031 + j * 0.073) + cos(j * 0.15 - i * 0.018),
+              a = ((i * 573 + j * 791) & 255) / 255;
+            if (n + a <= -0.19) continue;
+            glyph(
+              tex,
+              '..:-+%#@'[clamp(floor((n + a + 1) * 2), 0, 7)],
+              i,
+              j,
+              n > 0.8 ? '#7b8fea' : '#4d8de8',
+            );
+          }
+      }
+      const u = round(t * 48),
+        v = round(t * 5.76);
+      p.save();
+      p.globalCompositeOperation = 'source-atop';
+      p.globalAlpha = 0.41;
+      p.drawImage(scaleMap, u, v, W, H, 0, 0, W, H);
+      p.restore();
+      // The constellation passes along the flank toward an amber eye.
+      const chain = [
+        [41, -1],
+        [82, -17],
+        [110, 1],
+        [165, -27],
+        [189, -10],
+        [231, -38],
+        [264, -19],
+        [300, -54],
+        [334, -31],
+        [385, -58],
+        [405, -28],
+      ];
+      for (let i = 0; i < chain.length; i++) {
+        const [xx, yy] = point(...chain[i]);
+        if (i) line(p, ...point(...chain[i - 1]), xx, yy, '#69cbff', 0.8);
+        gleam(p, xx, yy, 2 + 2.4 * (0.5 + 0.5 * sin(t * 6 - i * 0.52)), cyan);
+      }
+      const [eyeX, eyeY] = point(433, -7);
+      disc(p, eyeX, eyeY, 7, black);
+      disc(p, eyeX, eyeY, 4, gold);
+      disc(p, eyeX + 1, eyeY, 2, '#742451');
+      gleam(p, eyeX, eyeY, 4, gold, 2.7);
+      aura(p, eyeX, eyeY, 17, '#ffae34', 0.5);
+      path(
+        [
+          [423, -16],
+          [429, -18, 437, -20, 451, -16],
+        ],
+        null,
+        cyan,
+        2,
+      );
+      g.save();
+      g.beginPath();
+      g.rect(0, 0, W, P.hz + 24);
+      g.clip();
+      g.drawImage(p.canvas, 0, 0);
+      // Two glissading contrails linger behind the live fluke and the near flipper.
+      g.globalCompositeOperation = 'lighter';
+      for (const [u, v, col, f] of [
+        [tip, -84, cyan, -1],
+        [tip - 7, 86, violet, 1],
+        [tipX, tipY, cyan, 1],
+      ]) {
+        const [xx, yy] = point(u, v);
+        const h = sm(1.42, 2.09, t) * (1 - sm(2.55, 2.95, t));
+        aura(g, xx, yy, 58, col, 0.55 * h);
+        for (let k = 0; k < 3; k++) {
+          let bx = xx,
+            by = yy;
+          for (let j = 1; j < 39; j++) {
+            const a = j / 39;
+            const tx = xx - a * (160 + 48 * k);
+            const ty = yy + (40 - k * 12) * f * sin(a * 3.2) + a * 41 * sin(3.51 * t + k * 0.34) + 47 * a * a;
+            g.globalAlpha = h * (1 - a) * (0.45 - 0.09 * k);
+            line(g, bx, by, tx, ty, col, k === 0 ? 1.9 : 1);
+            if ((j + k) % 6 === 0) glyph(g, '+', tx, ty - 5, col);
+            bx = tx;
+            by = ty;
+          }
+        }
+        g.globalAlpha = 1;
+      }
+      g.restore();
+    }
+
+    function spray(g, P, near) {
+      const { t, hz } = P;
+      for (const [sx, stime, power] of [
+        [224, 1.18, 1],
+        [653, 2.47, 0.87],
+        [459, 2.82, 1.25],
+      ]) {
+        const d = t - stime;
+        if (d < 0 || d > 1.95) continue;
+        const height = sm(0, 0.22, d) * (1 - sm(0.24, 1.18, d));
+        for (const q of drops) {
+          if (q.b < 0.48 !== near) continue;
+          const age = d - q.c * 0.43;
+          if (age < 0) continue;
+          const sign = q.i % 2 ? 1 : -1;
+          const vy = (120 + q.d ** 1.6 * 510) * power;
+          const vx = sign * (24 + 180 * q.a ** 2) * power;
+          const x = sx + vx * age + sign * q.f * 83,
+            y = hz + 9 + age * (-vy + 365 * age);
+          if (y > hz + 35 || y < 0 || x > W || x < 0) continue;
+          const col = q.e > 0.71 ? moon : q.f > 0.5 ? cyan : aqua;
+          const tail = near ? 0.033 : 0.017;
+          if (q.a > 0.61) {
+            line(g, x, y, x - vx * tail, y + tail * (vy - 730 * age), col, near ? 1.8 : 1);
+            box(g, x, y, 1 + q.c * 2, 2, moon);
+          } else glyph(g, q.f > 0.6 ? '*' : '+', x, y, col);
+          if (q.f > 0.92) gleam(g, x, y, 6.2 * q.b, cyan);
+        }
+        if (height <= 0.03) continue;
+        g.save();
+        g.globalAlpha = clamp((height - 0.03) / 0.26);
+        for (let k = 0; k < 7; k++)
+          for (const side of [-1, 1]) {
+            const x = sx + side * (20 + k * 16 + d * 36);
+            const base = hz + (near ? 18 : -8);
+            const amplitude = (0.6 + 0.39 * sin(k * 57 + side + t * 5)) * height * (near ? 53 : 94) * power;
+            const thick = near ? 56 : 38;
+            const tipX = x + side * (16 + (37 * k) / 7) * height;
+            const tipY = base - amplitude;
+            // Each crest consists of a bending column of water, separated globs and a thin vapor lip.
+            const tilt = side * (48 + k * 5 + d * 28) * height;
+            for (let n = 0; n <= 30; n++) {
+              const a = n / 30;
+              const m = cos(k * 43 + side * 7 + n * 0.8 + t * 11);
+              const dx = lerp(tipX, x, a) + tilt * (1 - a) ** 3 + 2 * m * height;
+              const dy = lerp(tipY, base, a ** 1.6) + 3 * m + 6 * sin(k * 45 + side * 3 + t * 7);
+              const w = (1 + thick * a * a * 0.67 + (0.4 + 0.6 * m) * 6) * height;
+              if (a > 0.27 || m > 0.02) box(g, dx - w, dy, w * 2, 3 + a * 4, near ? '#1565bd' : '#5048ae');
+              if (a > 0.1 && m > -0.9)
+                box(g, dx - 0.35 * w, dy, 1 + w * 0.9, 3 + a * 2, near ? '#67def8' : '#219aeb');
+              if (a < 0.53 && n % 3 > 0)
+                glyph(g, n % 2 ? '*' : '#', dx + w * m * 2, dy - 4, near ? moon : '#a9d3ff');
+              if (a < 0.44 && n % 2 === 0) box(g, dx - 4 * m, dy + 3, 3, 2, '#eeffff');
+              if (a < 0.34 && k % 3 === 0) box(g, dx + k * m * 4, dy - 16 + 8 * m, 2, 3, cyan);
+            }
+          }
+        g.restore();
+      }
+    }
+    function strike(g, P) {
+      const { t, x, y, blast } = P;
+      if (t < 2.65) return;
+      const prep = sm(2.65, 2.97, t),
+        penetrate = sm(2.97, 3.12, t),
+        sun = sm(3.045, 3.25, t),
+        tail = sm(3.14, 3.78, t);
+      const rise = x - 140,
+        base = H + 219;
+      g.save();
+      g.globalCompositeOperation = 'lighter';
+      aura(g, rise + 46, P.hz, 188, cyan, prep * 0.9);
+      for (let i = 0; i < 46; i++) {
+        const q = rays[i],
+          h = (q.a * 1.3 + t * 0.96) % 1;
+        const rad = (1 - h) * (55 + 117 * q.c) * prep;
+        const u = rise + 35 + cos(i * 12) * rad,
+          v = P.hz - 67 * h + sin(i * 12) * rad * 0.6;
+        g.globalAlpha = prep * min(1, (1 - h) * 8);
+        line(g, u, v, u + (rise + 24 - u) * 0.2, v + (P.hz - 42 - v) * 0.12, cyan, 1.5);
+      }
+      g.globalAlpha = 1;
+      const apex = y + 102 - (y + 225) * penetrate;
+      const head = lerp(P.hz + 100, apex, sm(2.84, 3.035, t));
+      const xx = lerp(x, rise, (head - y) / (base - y));
+      const settle = sm(3.34, 3.98, t);
+      const spread = (4 + 17 * sun + 13 * tail) * sm(2.81, 3.1, t) * (1 - 0.985 * settle);
+      if (head < base) {
+        for (const [w, c, a] of [
+          [5.3, violet, 0.17],
+          [3.6, cyan, 0.22],
+          [2.1, aqua, 0.6],
+          [1.4, '#91fbff', 0.76],
+          [0.83, moon, 1],
+        ]) {
+          g.globalAlpha = a * (1 - settle);
+          const width = spread * w;
+          poly(
+            g,
+            [
+              [rise - width, base],
+              [xx - width * 0.29, head],
+              [xx + width * 0.29, head],
+              [rise + width, base],
+            ],
+            c,
+          );
+        }
+        g.globalAlpha = 1 - settle;
+        gleam(g, xx, head, 20, cyan, 4.4);
+        for (let i = 0; i < 23; i++) {
+          const q = rays[i],
+            u = (q.a + t * 1.86) % 1;
+          const xc = lerp(rise, xx, u) + (q.b - 0.5) * spread * 3.6;
+          line(
+            g,
+            xc,
+            lerp(base, head, u),
+            xc + 6,
+            lerp(base, head, u) - 23 - q.d * 83,
+            q.i % 2 ? cyan : '#ffe8fd',
+            1,
+          );
+        }
+      }
+      if (!sun) {
+        g.restore();
+        return;
+      }
+      // This central blaze builds without full-frame white flash cuts.
+      const age = t - 3.045;
+      aura(g, x, y, 170 + 315 * blast, '#b430bd', sun * (1 - 0.85 * settle));
+      aura(g, x, y, 135 + 250 * blast, '#3963ff', sun * (1 - 0.82 * settle));
+      aura(g, x, y, 70 + 94 * tail, '#ffe4a6', sun * (1 - settle));
+      for (let i = 0; i < 3; i++) {
+        const f = age - 0.12 * i;
+        if (f <= 0) continue;
+        const rr = f * (970 - 265 * f);
+        ring(g, x, y, rr, i === 0 ? moon : i === 1 ? pink : cyan, 1.6 + 2.8 * (1 - f));
+        ring(g, x, y, rr + 7, violet, 4);
+        for (let j = 0; j < 48; j++) {
+          const a = (j * T) / 48 + 0.52 * i;
+          const end = rr + 4 + 25 * cos(j * 32);
+          line(
+            g,
+            x + rr * cos(a),
+            y + rr * sin(a),
+            x + end * cos(a),
+            y + end * sin(a),
+            i === 1 ? pink : cyan,
+            1.5,
+          );
+        }
+      }
+      for (const q of dust) {
+        const a = q.a * T,
+          depth = 1.22 - q.b;
+        const elapsed = (age + q.f * 0.14) * (1.1 + q.e * 0.6);
+        if (elapsed <= 0) continue;
+        const scale = (elapsed ** 1.33 * 225) / depth;
+        const srcX = x + cos(a) * scale * 1.4,
+          srcY = y + sin(a) * scale;
+        if (srcX < -70 || srcX > W + 70 || srcY < -80 || srcY > H + 80) continue;
+        const k = scale * (0.037 + 0.24 * q.c) + 3;
+        const col = [cyan, violet, pink, gold, moon][q.i % 5];
+        const width = clamp((scale / 140) * q.d, 1, 4.5);
+        const bx = srcX - k * 1.4 * cos(a),
+          by = srcY - k * sin(a);
+        g.globalAlpha = 0.18 + 0.65 * q.c;
+        if (q.d > 0.69)
+          poly(
+            g,
+            [
+              [srcX - 2 * width * sin(a), srcY + width * cos(a)],
+              [bx, by],
+              [srcX + width * sin(a), srcY - width * cos(a)],
+            ],
+            col,
+          );
+        else line(g, srcX, srcY, bx, by, col, width * 0.61);
+        g.globalAlpha = 0.94;
+        if (q.c > 0.91) gleam(g, srcX, srcY, width * 3, col);
+        else if (width > 1.2) glyph(g, '+@*#'[q.i % 4], srcX, srcY, col, ceilScale(width));
+        else box(g, srcX, srcY, 2, 2, col);
+      }
+      g.globalAlpha = 1;
+      for (let n = 0; n < 153; n++) {
+        const q = dust[n];
+        const u = (q.e + age * (0.57 + 0.72 * q.d)) % 1;
+        const a = q.a * T;
+        const s = 52 + u * u * 647;
+        const xx = x + s * cos(a) * 1.46,
+          yy = y + s * sin(a);
+        if (xx < 0 || yy < 0 || xx > W || yy > H) continue;
+        const hue = [violet, pink, gold, cyan][q.i % 4];
+        g.globalAlpha = 0.86 * sun * sm(0.05, 0.23, u) * (1 - sm(0.84, 1, u));
+        if (q.b > 0.58) {
+          const radius = (1 + 7 * q.c) * u;
+          gleam(g, xx, yy, radius, hue, 1.9);
+        } else {
+          glyph(g, '*#@+'[q.i % 4], xx, yy, hue, floor(1 + u * 3));
+          line(g, xx, yy, xx - 90 * u * cos(a), yy - 63 * u * sin(a), hue, 1.4 * u);
+        }
+      }
+      g.globalAlpha = 1;
+      gleam(g, x, y, (41 * sun + tail * 44) * (1 - 0.88 * settle), '#fffec9', 3.45);
+      aura(g, x, y, W * 0.82, cyan, 0.46 * sun * (1 - settle), 6 + tail * 9);
+      aura(g, x, y, 498 + 240 * tail, '#492196', 0.19 * sm(3.42, 4, t));
+      g.restore();
+    }
+    const ceilScale = (w) => (w > 2 ? 2 : 1);
+    function rush(g, P) {
+      const { t, x, y } = P;
+      const amount = 0.09 + 0.8 * sm(0.45, 1.41, t) - 0.72 * sm(1.39, 1.93, t) + sm(2.62, 3.26, t);
+      g.save();
+      g.globalCompositeOperation = 'lighter';
+      for (let n = 0; n < 177; n++) {
+        const q = dust[n];
+        const a = q.a * T;
+        const life = (t * (0.39 + q.c * 0.82) + q.e * 11) % 1;
+        const distance = 1.13 - life * 0.93;
+        const nx = 630 * cos(a),
+          ny = 380 * sin(a);
+        const flight = life * 0.23 * q.c * amount;
+        const alpha = clamp((distance - 0.32) * 2);
+        if (alpha < 0.1) continue;
+        const sx = x + nx * distance,
+          sy = y + ny * distance;
+        g.globalAlpha = min(0.9, q.f * amount * alpha);
+        const c = [violet, cyan, pink, moon][q.i % 4];
+        line(g, sx, sy, sx + nx * flight, sy + ny * flight, c, 1 + q.d);
+        if (q.d > 0.9) glyph(g, q.a > 0.5 ? '+' : '*', sx, sy, c, 1);
+      }
+      g.restore();
+    }
+
+    function draw(seconds) {
+      if (!out) return;
+      const t = Number.isFinite(seconds) ? clamp(seconds, 0, 3.999) : 0,
+        p = frameParams(t),
+        g = out;
+      g.save();
+      g.resetTransform();
+      g.globalCompositeOperation = 'source-over';
+      g.globalAlpha = 1;
+      g.imageSmoothingEnabled = false;
+      dome(g, p);
+      eclipse(g, p);
+      horizon(g, p);
+      ocean(g, p, false);
+      spray(g, p, false);
+      whale(g, p);
+      spray(g, p, true);
+      ocean(g, p, true);
+      rush(g, p);
+      strike(g, p);
+      g.restore();
+    }
+    function destroy() {
+      if (!out) return;
+      for (const image of [
+        ...inkMap.values(),
+        ...lights.values(),
+        fish?.canvas,
+        scaleMap,
+        seaCanvas,
+        foreCanvas,
+        ...mountains,
+        belly,
+      ]) {
+        if (image) image.width = 0;
+      }
+      inkMap.clear();
+      lights.clear();
+      mountains.length = 0;
+      fish = scaleMap = out = seaLayer = rgb = belly = bellyInk = null;
+    }
+    return { draw, destroy };
+  }
+  window.IslandLeviathan = { create };
+})();
+;
+/* game/cinema.js */
+// The film is an opt-in local stream. The game's two cinematics are real-time
+// canvas scenes and do not fetch, seek or decode any part of the movie.
+(() => {
+  'use strict';
+  const { t } = site;
+  function element(tag, name, text) {
+    const el = document.createElement(tag);
+    el.className = name;
+    if (text) el.textContent = text;
+    return el;
+  }
+  function button(name, label, click) {
+    const b = element('button', name, label);
+    b.type = 'button';
+    b.onclick = click;
+    return b;
+  }
+  const scenes = {
+    oracle: {
+      name: ['缄海 · 睁眼', 'The Hushed Deep'],
+      duration: 3.2,
+      still: 1.62,
+      engine: () => IslandIris,
+    },
+    eclipse: {
+      name: ['晦歌 · 蚀日', 'Eclipse Rising'],
+      duration: 4,
+      still: 2.24,
+      engine: () => IslandLeviathan,
+    },
+  };
+
+  function vision(id, inStory = false) {
+    if (!Object.hasOwn(scenes, id) || (inStory && !site.motion())) return;
+    const spec = scenes[id];
+    const label = t(...spec.name);
+    const canvas = element('canvas', 'vision-canvas');
+    canvas.setAttribute('role', 'img');
+    canvas.setAttribute('aria-label', label);
+    const d = site.open(label, 'spark', 'vision');
+    d.el.dataset.vision = id;
+    const bar = element('div', 'vision-bar');
+    const close = button('vision-exit', inStory ? t('跳过 ›', 'Skip ›') : t('返回', 'Back'), d.close);
+    const play = button('vision-toggle', '', toggle);
+    const rail = element('input', 'vision-rail');
+    rail.type = 'range';
+    rail.min = '0';
+    rail.max = String(spec.duration);
+    rail.step = '0.01';
+    rail.setAttribute('aria-label', t('演出进度', 'Scene position'));
+    bar.append(play, rail, close);
+    d.body.append(canvas, bar);
+    let paused = false,
+      playing = site.motion(),
+      disposed = false,
+      last = null,
+      request;
+    let clock = playing ? 0 : spec.still;
+    let renderer;
+    const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+    const events = new AbortController();
+
+    function controls() {
+      const title = playing
+        ? t('暂停', 'Pause')
+        : clock >= spec.duration
+          ? t('重播', 'Replay')
+          : t('播放', 'Play');
+      play.textContent = title;
+      d.el.dataset.playing = String(playing);
+    }
+    function paint() {
+      try {
+        renderer.draw(Math.min(clock, spec.duration - 0.001));
+        rail.value = clock;
+        rail.style.setProperty('--time', ((clock / spec.duration) * 100).toFixed(2) + '%');
+      } catch (error) {
+        // Rendering is optional. A failed effect must never take a save or
+        // an active battle with it.
+        console.warn('Scene unavailable', error);
+        d.close();
+      }
+    }
+    function tick(now) {
+      request = null;
+      if (disposed || paused || !playing || document.hidden) return;
+      const dt = last == null ? 0 : Math.max(0, Math.min(0.1, (now - last) / 1000));
+      const before = clock;
+      clock = Math.min(spec.duration, clock + dt);
+      last = now;
+      if (site.config.sfx) {
+        const beats =
+          id === 'oracle'
+            ? [
+                [0.18, 165],
+                [0.92, 330],
+                [1.65, 660],
+                [2.45, 220],
+              ]
+            : [
+                [0.22, 196],
+                [0.85, 293],
+                [1.65, 440],
+                [2.25, 587],
+                [3.04, 880],
+              ];
+        for (const [at, pitch] of beats) if (before < at && clock >= at) site.chime(pitch);
+      }
+      paint();
+      if (disposed) return;
+      if (clock >= spec.duration) {
+        if (inStory) return d.close();
+        playing = false;
+        controls();
+      } else request = requestAnimationFrame(tick);
+    }
+    function schedule() {
+      cancelAnimationFrame(request);
+      last = null;
+      if (playing && !paused && !disposed && !document.hidden) request = requestAnimationFrame(tick);
+    }
+    function toggle() {
+      if (clock >= spec.duration) clock = 0;
+      playing = !playing;
+      controls();
+      schedule();
+    }
+    rail.oninput = () => {
+      playing = false;
+      clock = rail.valueAsNumber;
+      controls();
+      schedule();
+      paint();
+    };
+    canvas.onclick = toggle;
+    d.el.addEventListener('keydown', (e) => {
+      if (e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
+      if (e.code === 'Space' && e.target !== close) {
+        e.preventDefault();
+        toggle();
+      }
+    });
+    reduce.addEventListener(
+      'change',
+      () => {
+        if (reduce.matches && playing) {
+          if (inStory) d.close();
+          else toggle();
+        }
+      },
+      { signal: events.signal },
+    );
+    d.pause = (value) => {
+      paused = value;
+      schedule();
+    };
+    d.destroy = () => {
+      disposed = true;
+      events.abort();
+      cancelAnimationFrame(request);
+      renderer?.destroy();
+      canvas.width = canvas.height = 0;
+    };
+    try {
+      renderer = spec.engine().create(canvas);
+      controls();
+      paint();
+      if (disposed) return;
+      play.focus({ preventScroll: true });
+      schedule();
+    } catch (error) {
+      console.warn('Could not open scene', error);
+      d.close();
+    }
+  }
+
+  function open() {
+    const title = t('第十三声船笛', 'The Thirteenth Foghorn');
+    const d = site.open(title, 'play', 'pv-room');
+    const cover = element('div', 'pv-screen');
+    const video = element('video', 'pv-film');
+    video.playsInline = true;
+    video.preload = 'none';
+    video.poster = 'assets/cinema/poster.jpg';
+    video.setAttribute('aria-label', 'Quetzal Islands · ' + title);
+    const play = button('pv-start', '', () => load(quality.value, position, true));
+    const notice = element('div', 'pv-notice');
+    notice.setAttribute('role', 'status');
+    notice.hidden = true;
+    const strip = element('div', 'pv-strip');
+    const footer = element('div', 'pv-footer');
+    const label = element('span', 'pv-label', t('实时演出', 'Live scenes'));
+    const quality = element('select', 'pv-quality');
+    quality.setAttribute('aria-label', t('清晰度', 'Video quality'));
+    quality.append(new Option('1080p · 60', '1080'), new Option('720p · 30', '720'));
+    const network = navigator.connection;
+    quality.value =
+      network?.saveData ||
+      ['slow-2g', '2g', '3g'].includes(network?.effectiveType) ||
+      (network?.downlink > 0 && network.downlink < 5) ||
+      innerWidth < 760
+        ? '720'
+        : '1080';
+    const duration = element('span', 'pv-duration', '01:04');
+    const badge = element('span', 'pv-badge', 'PV');
+    d.title.before(badge);
+    d.el.querySelector('.ruler').after(duration, quality);
+    const buttons = ['oracle', 'eclipse'].map((id, i) => {
+      const b = button('pv-reel', t(...scenes[id].name), () => vision(id));
+      b.dataset.reel = id;
+      b.prepend(element('i', '', i ? 'II' : 'I'));
+      return b;
+    });
+    const begin = button('pv-sail', t('去夜航 ›', 'Set sail ›'), () => {
+      d.close();
+      IslandTrips.go('ascii');
+    });
+    footer.append(label, ...buttons, begin);
+    cover.append(video, play, notice);
+    d.body.append(cover, strip, footer);
+    let dead = false,
+      revision = 0,
+      position = 0,
+      resumeTrack = -1,
+      slowTimer;
+    let request,
+      pendingSeek = null,
+      blocked = false,
+      playingBeforeScene = false;
+    const events = new AbortController();
+
+    function message(text) {
+      notice.hidden = !text;
+      notice.textContent = text || '';
+    }
+    function prompt(text, info) {
+      play.replaceChildren(element('span', 'pv-triangle', '▶'), element('span', '', text));
+      play.hidden = false;
+      message(info);
+    }
+    function slow() {
+      clearTimeout(slowTimer);
+      slowTimer = setTimeout(() => {
+        if (dead || video.paused || video.ended) return;
+        message(
+          quality.value === '1080'
+            ? t('正在缓冲，可切换至 720p。', 'Buffering. Try 720p.')
+            : t('正在缓冲…', 'Buffering…'),
+        );
+      }, 1800);
+    }
+    function quiet() {
+      if (airwaves.active && resumeTrack < 0) resumeTrack = airwaves.index;
+      if (airwaves.active || airwaves.video) airwaves.stop(true);
+    }
+    function restore() {
+      const track = resumeTrack;
+      resumeTrack = -1;
+      if (track >= 0 && !airwaves.active && !airwaves.video && airwaves.index === track) airwaves.play(track);
+    }
+    function fail() {
+      if (dead || blocked) return;
+      blocked = true;
+      clearTimeout(slowTimer);
+      video.pause();
+      video.controls = false;
+      restore();
+      prompt(
+        t('重试播放', 'Retry'),
+        navigator.onLine === false
+          ? t('网络已断开。重新联网后可继续。', 'Offline. Reconnect to continue.')
+          : t('暂时无法播放，请重试或切换清晰度。', 'Try again or change the quality.'),
+      );
+    }
+    function resume() {
+      const serial = revision;
+      quiet();
+      video.play().catch((error) => {
+        if (dead || revision !== serial || error.name === 'AbortError' || blocked) return;
+        if (error.name === 'NotAllowedError') {
+          restore();
+          prompt(t('继续播放', 'Play'));
+        } else fail();
+      });
+    }
+    function load(resolution, time, autoplay) {
+      if (dead) return;
+      request?.abort();
+      request = new AbortController();
+      const on = (type, fn) => video.addEventListener(type, fn, { signal: request.signal });
+      revision++;
+      blocked = false;
+      position = time;
+      pendingSeek = time;
+      clearTimeout(slowTimer);
+      message('');
+      play.hidden = true;
+      video.pause();
+      video.controls = true;
+      on('loadedmetadata', () => {
+        if (pendingSeek != null && pendingSeek > 0) video.currentTime = Math.min(pendingSeek, video.duration);
+        pendingSeek = null;
+      });
+      on('timeupdate', () => {
+        if (pendingSeek == null && !video.seeking && !blocked) position = video.currentTime;
+      });
+      on('waiting', slow);
+      on('playing', () => {
+        if (site.top() !== d || document.hidden) return video.pause();
+        play.hidden = true;
+        clearTimeout(slowTimer);
+        message('');
+      });
+      on('play', quiet);
+      on('canplay', () => {
+        clearTimeout(slowTimer);
+        message('');
+      });
+      on('error', fail);
+      on('ended', () => {
+        position = 0;
+        restore();
+        video.controls = false;
+        prompt(t('再看一遍', 'Replay'));
+      });
+      video.src = resolution === '1080' ? 'assets/cinema/flight-1080.mp4' : 'assets/cinema/flight-720.mp4';
+      if (autoplay) {
+        slow();
+        resume();
+      } else video.load();
+    }
+    quality.onchange = () => {
+      if (!video.hasAttribute('src') || video.ended || blocked) return;
+      load(quality.value, pendingSeek ?? video.currentTime, !video.paused);
+    };
+    d.pause = (paused) => {
+      if (paused) {
+        playingBeforeScene = playingBeforeScene || (!video.paused && !document.hidden);
+        video.pause();
+      } else if (playingBeforeScene) {
+        playingBeforeScene = false;
+        resume();
+      }
+    };
+    window.addEventListener(
+      'offline',
+      () => {
+        if (video.hasAttribute('src') && !video.paused && video.readyState < 3) fail();
+      },
+      { signal: events.signal },
+    );
+    d.destroy = () => {
+      dead = true;
+      revision++;
+      request?.abort();
+      events.abort();
+      clearTimeout(slowTimer);
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
+      restore();
+    };
+    prompt(t('播放预告', 'Play trailer'));
+    play.focus({ preventScroll: true });
+  }
+  window.IslandCinema = { open, vision };
+})();
+;
 /* game/spells.js */
 // Star Magic. All art is drawn with a small atlas of hand-lettered ASCII glyphs.
 (() => {
@@ -30810,19 +34226,34 @@ xoooooooooooooooooooox.
       '#f878bc',
       '#4966af',
       ...light,
+      // Deep and mid tones of the Hushed Deep’s two irises.
+      '#2583cc',
+      '#be3057',
+      '#3dd7de',
     ];
-    // Glyphs are cached once and blitted in one pass after all foreground occlusion.
+    // Render the dense oracle scene with one glyph-layer upload instead of
+    // thousands of per-glyph draw calls. The same bitmap masks and colours
+    // are used for both the atlas and this batched path.
+    const living = id === 'oracle' && seal == null;
     const atlas = document.createElement('canvas');
-    atlas.width = 6 * (chars.length + 1);
-    atlas.height = 9 * colors.length;
+    atlas.width = living ? canvas.width : 6 * (chars.length + 1);
+    atlas.height = living ? canvas.height : 9 * colors.length;
     const a = atlas.getContext('2d');
-    colors.forEach((color, p) => {
-      a.fillStyle = color;
-      chars.forEach((char, i) =>
-        letters[char].forEach((bits, y) => {
-          for (let x = 0; x < 5; x++) if (bits & (16 >> x)) a.fillRect((i + 1) * 6 + x, p * 9 + y, 1, 1);
-        }),
-      );
+    const dots = [null];
+    const layer = living ? a.createImageData(canvas.width, canvas.height) : null;
+    const surface = living ? new Uint32Array(layer.data.buffer) : null;
+    chars.forEach((char, i) => {
+      const mask = [];
+      letters[char].forEach((bits, y) => {
+        for (let x = 0; x < 5; x++) if (bits & (16 >> x)) mask.push(y * canvas.width + x);
+      });
+      if (living) dots.push(mask);
+      else
+        colors.forEach((color, p) => {
+          a.fillStyle = color;
+          for (const pos of mask)
+            a.fillRect((i + 1) * 6 + (pos % canvas.width), p * 9 + floor(pos / canvas.width), 1, 1);
+        });
     });
     const field = new Uint16Array(CW * CH);
     // Diffuse a hint of each glyph's light under it. This keeps the silhouettes
@@ -31063,26 +34494,335 @@ xoooooooooooooooooooox.
       if (phase > 1) eye(0, 9, 6, 8, t + 1.6);
       else span(-2, 9, '<*X*>', 8);
     }
-    function oracle(t, phase) {
-      const cy = 15 + round(sin(t * 0.8));
-      for (const s of [-1, 1])
-        for (let i = 0; i < 6; i++) {
-          const a = -1.22 + i * 0.49;
-          tendril(13 * s * cos(a), cy + 7 * sin(a), 42, s * 31 * cos(a), 15 * sin(a), i * 0.65 + s, t, 13);
+    // A moving star field seen through the ring of tentacles. Cache the polar
+    // coordinates because the same cloud rotates behind the creature each frame.
+    const dust = [];
+    if (living) {
+      for (let y = 0; y < CH; y++)
+        for (let x = -50; x <= 50; x++) {
+          const r = hypot(x, (y - 15) * 1.96);
+          const q = hash(x * 31 + y, y * 17 - x);
+          if (r < 19 || r > 50 || q < 0.34) continue;
+          dust.push([x, y, r * 0.4 + 3 * Math.atan2(y - 15, x * 0.51), q]);
         }
+    }
+
+    // Keep the orbiting eyes on the same depth plane as the two receding
+    // tentacles. Their pupils move less than the central pupil.
+    function watch(x, y, t, p, dx, dy, half = false) {
+      const w = half ? 3 : 5;
+      const h = half ? 1 : 2;
+      const blink = cos(t * 1.92) > 0.988;
+      if (blink) {
+        line(x - w, y, x + w, y, '=', p);
+        return;
+      }
+      for (let j = -h; j <= h; j++) {
+        const end = w - abs(j) * 2;
+        for (let i = -end; i <= end; i++) {
+          const edge = abs(i) === end || abs(j) === h;
+          const radius = hypot((i - dx * 1.55) * 0.72, j - dy * 0.6);
+          put(
+            x + i,
+            y + j,
+            edge ? (j < 0 ? '^' : 'v') : radius < 0.84 ? '' : radius < 1.55 ? '@' : '%',
+            edge ? p : radius < 1.55 ? 9 : 4,
+          );
+        }
+      }
+      if (half) put(x + round(dx), y, '@', 8);
+      else put(x + round(dx * 1.55), y + round(dy * 0.6), '.', 10);
+    }
+
+    // Each arm follows a travelling wave, then curls around a small whirlpool.
+    // The line on the lit edge breaks into suction rings as the arm tapers.
+    function coil(s, v, y, t, inner, charge, hot) {
+      const q = t * 0.92 + s * 0.71 + v * 1.31 + Number(inner);
+      const cx = (inner ? 32 : 45) + 2.2 * sin(q);
+      const cy = inner ? 10 + cos(q) : 6.9 + 2 * cos(q);
+      const bright = hot ? 7 : 5;
+      let px = s * 17,
+        py = y + v * (inner ? 7 : 3);
+      for (let k = 1; k <= 40; k++) {
+        const f = k / 40;
+        let x, z;
+        if (k <= 18) {
+          const u = k / 18;
+          x = 17 + (cx - 17) * u;
+          z =
+            (inner ? 7 : 3) * (1 - u) +
+            (cy + (inner ? -4 : 5)) * u +
+            (inner ? 3 : -3) * sin(u * PI) +
+            sin(5 * u + q) * sin(u * PI);
+        } else {
+          const u = (k - 18) / 22;
+          const a = u * (tau + 0.9 * sin(q)) * (inner ? 1 : -1);
+          const r = (1 - u * 0.89) * (inner ? 4 : 5);
+          x = cx + r * 1.6 * sin(a) * (inner ? 1 : -1);
+          z = cy + r * cos(a) * (inner ? -1 : 1);
+        }
+        x *= s;
+        z = y + v * z;
+        if (f < 0.55) line(px, py + v, x, z + v, '#', 2);
+        line(px, py, x, z, f > 0.7 ? '~' : '%', f > 0.7 ? bright : 4);
+        if (k < 19) line(px, py - v, x, z - v, '#', 3);
+        if (k % 3 === 0 && f < 0.74) put(x, z - v, 'o', charge > 0.78 ? 9 : bright);
+        px = x;
+        py = z;
+      }
+      put(px, py, '*', hot ? 8 : 11);
+    }
+
+    // The thin corneal glints are painted beneath the type, so @, %, and #
+    // remain legible while the pupil traverses fractional glyph positions.
+    let lens = null;
+    function refract() {
+      if (!lens || lens.h < 1) return;
+      const { t, hot, y, cx, cy, radius, pupil, h, charge } = lens;
+      const rx = radius * 9,
+        px = clamp(pupil, 1.2, 6) * 9;
+      const origin = mid * 6 + 2,
+        centre = y * 9 + 3;
+      g.save();
+      g.translate(origin, centre);
+      g.beginPath();
+      for (const side of [-1, 1]) {
+        for (let j = -21; j <= 21; j++) {
+          const u = j / 21;
+          g.lineTo(
+            6 * j * side,
+            9 * (u * u * (hot ? -1.7 : 0.65) + side * h * sqrt(1 - u * u) * (1 - 0.29 * u * u)),
+          );
+        }
+      }
+      g.closePath();
+      g.clip();
+      g.translate(6 * cx, 9 * cy);
+      const glow = g.createRadialGradient(0, 0, px, 0, 0, rx);
+      glow.addColorStop(0, hot ? '#ff8a5180' : '#84fbfc88');
+      glow.addColorStop(0.43, hot ? '#d53a774a' : '#4754cb55');
+      glow.addColorStop(0.78, hot ? '#ff558c55' : '#647ad85a');
+      glow.addColorStop(1, '#0d163c50');
+      g.fillStyle = glow;
+      g.beginPath();
+      g.arc(0, 0, rx, 0, tau);
+      g.fill();
+      for (let k = 0; k < 3; k++) {
+        g.beginPath();
+        for (let j = k; j < 102; j += 3) {
+          const angle = (j * tau) / 102 + 0.025 * sin(t + j);
+          const outer = rx * (0.87 + 0.11 * hash(j, 3)),
+            inner = px + (outer - px) * 0.63 * hash(j, 5);
+          const dx = cos(angle),
+            dy = sin(angle);
+          g.moveTo(dx * inner, dy * inner);
+          g.lineTo(dx * outer, dy * outer);
+        }
+        g.strokeStyle = (hot ? ['#ffab63', '#ff7196', '#ffefb3'] : ['#76fcfb', '#7ba6ff', '#b47eff'])[k];
+        g.globalAlpha = 0.43 + charge * 0.16;
+        g.lineWidth = k === 0 ? 2 : 1;
+        g.stroke();
+      }
+      g.globalAlpha = 1;
+      g.fillStyle = '#03071b';
+      g.strokeStyle = hot ? '#ffce7b' : '#6bfafd';
+      g.lineWidth = 2;
+      g.beginPath();
+      g.arc(0, 0, px + 0.5, 0, tau);
+      g.fill();
+      g.stroke();
+      g.strokeStyle = hot ? '#ff7b82' : '#65acfa';
+      g.lineWidth = 1;
+      g.beginPath();
+      g.arc(0, 0, rx - 0.5, 0, tau);
+      g.stroke();
+      g.restore();
+    }
+    // The aperture is sampled in physical pixels (6:9 cells). Gaze translates
+    // the iris inside fixed lids; it never drags the outline of the eye.
+    function iris(t, y, hot, dx, dy, charge, impact, flash) {
+      const blink = clamp((1 - cos(t * 1.43 + 0.82)) * 19, 0, 1);
+      const open = 1 - (1 - blink) * (1 - charge) * (1 - impact);
+      const h = (9 + 0.48 * sin(t * 1.9) - 1.65 * impact) * open;
+      const cx = dx * 6.3,
+        cy = dy * 2.45;
+      const radius = 8.8 + 0.48 * sin(t * 1.7) + 0.8 * charge;
+      const pupil = (4.53 + 0.5 * cos(t * 2.23) - 1.54 * charge - 1.48 * impact) * (hot ? 0.91 : 1);
+      lens = { t, hot, y, cx, cy, radius, pupil, h, charge };
+      const rim = hot ? 8 : 11,
+        dark = hot ? 22 : 21,
+        bright = hot ? 15 : 11;
+      for (let i = -21; i <= 21; i++) {
+        const u = i / 21;
+        const edge = h * sqrt(1 - u * u) * (1 - 0.29 * u * u);
+        const n = round(edge);
+        const lid = y + round(u * u * (hot ? -1.7 : 0.65));
+        for (let j = -n; j <= n; j++) {
+          const px = (i - cx) * (2 / 3),
+            py = j + (lid - y) - cy;
+          const r = sqrt(px * px + py * py);
+          let c, p;
+          if (r < pupil) {
+            c = '';
+            p = 0;
+            if (i === round(cx - 1) && j === round(cy - 0.72)) {
+              c = '*';
+              p = 10;
+            }
+            if (pupil > 3 && abs(px - 1.35) < 0.34 && abs(py - 1.3) < 0.55) {
+              c = '.';
+              p = 6;
+            }
+          } else if (r <= radius) {
+            const a = Math.atan2(py, px);
+            const ray = sin(a * 24 + r * 0.63 + 0.48 * sin(t * 1.3)) + 0.55 * cos(41 * a - r);
+            const gleam = sin(a * 3 - t * 1.5);
+            if (r < pupil + 0.85) {
+              c = '@';
+              p = charge > 0.75 ? 9 : rim;
+            } else if (r > radius - 0.56) {
+              c = 'o';
+              p = bright;
+            } else {
+              c = ray > 0.45 ? '@' : ray > -0.12 ? '#' : ray > -0.8 ? 'x' : '%';
+              p = ray + gleam * 0.34 > 0.62 ? rim : ray < -0.32 ? dark : hot ? 7 : 23;
+              if (ray > 0.83 && gleam > 0.6) p = 10;
+              if (r > radius - 1.45) p = dark;
+            }
+            if (flash && ray > 0.55) p = flash;
+            if (abs(px + 3.7) < 1.12 && abs(py + 3.6) < 0.86) {
+              c = '*';
+              p = 10;
+            }
+          } else {
+            const edgeLit = hash(i, j) > 0.61;
+            c = j < 0 ? '%' : '#';
+            p = hot ? (edgeLit ? 8 : 15) : edgeLit ? 6 : 5;
+          }
+          put(i, lid + j, c, p);
+        }
+        const top = lid - n,
+          bottom = lid + n;
+        put(i, top - 1, i < 0 ? '/' : '\\', 2);
+        put(i, top, n ? '^' : '=', flash || bright);
+        put(i, bottom, n ? 'v' : '=', hot ? 7 : 5);
+        if (abs(i) < 16 && i % 3 === 0) put(i, bottom + 1, 'o', 4);
+      }
+    }
+
+    // Spell silhouettes preserve the centre of the pupil. Only offensive
+    // spells startle it; Ward and Mend travel around the outer rim.
+    function response(fx, u, y) {
+      const c = 15 + fx;
+      if (fx === 0) {
+        for (let k = 0; k < 22; k++) {
+          const x = (k % 2 ? 1 : -1) * (10 + hash(k, 2) * 16 + 8 * u);
+          const h = y + 11 - u * (9 + 24 * hash(k, 9));
+          span(x, h, '^x', c);
+          put(x, h + 1, '*', 8);
+          put(x, h + 2, 'v', 9);
+        }
+      } else if (fx === 1) {
+        for (let side of [-1, 1])
+          for (let j = 0; j < 42; j++) {
+            const x = side * (13 + j - 9 * u);
+            const z = y + 14 + sin(j * 0.35 + 6 * u) * 2.1 - u * 11;
+            put(x, z, '~', 11);
+            put(x, z + 1, '%', 14);
+            if (j % 5 === 0) put(x, z - 2 - u * 8, '*', 10);
+          }
+      } else if (fx === 2) {
+        for (const s of [-1, 1]) {
+          let x = s * 36,
+            z = -1;
+          for (let k = 1; k <= 8; k++) {
+            const u2 = k / 8;
+            const next = s * (36 - u2 * 27 + sin(k * 8.2 + u * 7) * 5);
+            const h = y * u2;
+            line(x, z, next, h, k % 2 ? '/' : '\\', k % 2 ? 9 : c);
+            if (k === 4 || k === 7) line(next, h, next + s * 12, h - 3, '~', 8);
+            x = next;
+            z = h;
+          }
+          span(x - 1, z, '*+*', 10);
+        }
+      } else if (fx === 3) {
+        for (const s of [-1, 1]) {
+          const x = (29 + u * 12) * s;
+          line(x, y - 9, x, y + 7, '|', c);
+          line(x, y + 7, 0, y + 15, '=', c);
+          line(x, y - 9, 0, y - 14, '=', 11);
+          span(x - 1, y, '<+>', 10);
+        }
+      } else if (fx === 4) {
+        for (let i = 0; i < 18; i++) {
+          const x = (i % 2 ? 1 : -1) * (21 + hash(i, 8) * 29);
+          const h = 31 - ((31 * u + 7 * i) % 32);
+          put(x, h, '+', c);
+          if (i % 3 === 0) {
+            span(x - 1, h + 1, '-+-', 12);
+            put(x, h + 2, '|', c);
+          }
+        }
+      } else if (fx === 5) {
+        for (let j = 0; j < 12; j++) {
+          const a = (j * tau) / 12 + 0.26;
+          const r = 17 + u * 24;
+          line(cos(a) * r, y + sin(a) * r * 0.55, cos(a) * (r + 9), y + sin(a) * (r + 9) * 0.55, '*', c);
+          put(cos(a) * r, y + sin(a) * r * 0.55, '@', 10);
+        }
+      }
+      for (let i = 0; i < 30; i++) {
+        const a = (i * tau) / 30 + u * 0.33;
+        put((23 + 27 * u) * cos(a), y + (10 + 11 * u) * sin(a), i % 3 ? '.' : '+', i % 2 ? c : 10);
+      }
+    }
+
+    function oracle(t, phase, fx, age, aim, heavy) {
+      const hot = phase > 1;
+      const beat = 0.5 + 0.5 * sin(t * (hot ? 2.55 : 1.9) - 0.7);
+      const charge = heavy ? 0.66 + beat * 0.34 : beat * beat * 0.42;
+      const cast = Number.isInteger(fx) && fx >= 0 && fx <= 5 && age >= 0 && age < 0.64;
+      const impact = cast && fx !== 3 && fx !== 4 ? Math.max(0, 1 - age / 0.38) : 0;
+      const dx = Number.isFinite(aim?.x) ? clamp(2 * aim.x - 1, -1, 1) : 0.39 * sin(t * 1.27 - 1.72);
+      const dy = Number.isFinite(aim?.y) ? clamp(2 * aim.y - 1, -1, 1) : 0.27 * sin(t * 1.68 - 2.26);
+      const cy = 15 + round(0.67 * sin(t * 0.8) - impact);
+      for (let i = 0; i < dust.length; i++) {
+        const [x, y, a, q] = dust[i];
+        const arm = cos(a - t * 0.49);
+        if (arm > 0.4 && q > 0.47) put(x, y, q > 0.87 ? '+' : q > 0.68 ? ':' : '.', arm > 0.82 ? 3 : 2);
+      }
+      for (const s of [-1, 1]) {
+        for (let j = 0; j < 3; j++) {
+          const a = j * PI - 0.67;
+          tendril(16 * s, cy, 33, s * (31 - j * 4), 10 * sin(a), 0.68 * j + s, t, hot ? 7 : 13);
+        }
+        for (const v of [-1, 1]) {
+          coil(s, v, cy, t, false, charge, hot);
+          coil(s, v, cy, t, true, charge, hot);
+        }
+      }
       ring(0, cy, 25, t * 0.21, 3);
-      disk(0, cy, 20, 12, (i, j, b) => [
+      if (heavy) ring(0, cy, 21, -t * 0.65, 4, 13);
+      for (let i = 0; i < 22; i++) {
+        const a = (i * tau) / 22 + t * 0.24;
+        const u = (i * 0.61 + t * (heavy ? 0.85 : 0.34)) % 1;
+        const r = 47 - 23 * u;
+        put(r * cos(a), cy + r * 0.49 * sin(a), u > 0.72 ? '*' : '+', u > 0.72 ? (hot ? 8 : 11) : 5);
+      }
+      disk(0, cy, 23, 12, (i, j, b) => [
         abs(i) === b ? 'O' : '%#@8'[floor(hash(i, j) * 4)],
         abs(i) === b ? 6 : abs(i) > b - 4 ? 4 : 2,
       ]);
-      eye(0, cy, 18, phase > 1 ? 7 : 11, t + 0.7);
       for (let i = 0; i < 8; i++) {
-        const a = (i * tau) / 8 + t * 0.19;
+        const a = (i * tau) / 8 + (t - 1.35) * 0.19;
         const x = 41 * cos(a),
-          y = cy + 13 * sin(a);
-        eye(x, y, 5, i % 2 ? 13 : 8, t + i);
+          y = cy + 12.3 * sin(a);
+        watch(x, y, t + i, i % 2 ? 13 : 8, dx - x / 80, dy - (y - cy) / 27);
       }
-      if (phase > 1) for (const s of [-1, 1]) eye(s * 8, cy + 8, 4, 8, t + 1);
+      iris(t, cy, hot, dx, dy, charge, impact, impact > 0.35 ? 15 + fx : null);
+      if (hot) for (const s of [-1, 1]) watch(s * 9, cy + 10, t + 1, 8, dx, dy, true);
+      if (cast) response(fx, age / 0.64, cy);
     }
     function eclipse(t, phase) {
       const cy = 17 + sin(t) * 1.2;
@@ -31161,7 +34901,8 @@ xoooooooooooooooooooox.
     }
     const drawEnemy = seal == null ? { undertow: kraken, bell, demon, oracle, eclipse }[id] : emblem;
 
-    return (time, phase, fx, age, victory) => {
+    return (time, phase, fx, age, victory, aim = null, heavy = false) => {
+      lens = null;
       field.fill(0);
       for (let y = 0; y < CH; y++)
         for (let x = -mid; x < mid; x++) {
@@ -31185,7 +34926,10 @@ xoooooooooooooooooooox.
           put(x, start - 3, '*', phase === 1 ? 11 : 7);
         }
       }
-      if (!victory || age < 0.57) drawEnemy(time, phase);
+      if (!victory || age < 0.57) {
+        if (living) oracle(time, phase, fx, age, aim, heavy);
+        else drawEnemy(time, phase);
+      }
       if (victory) {
         for (let i = 0; i < 145; i++) {
           const y = 30 - ((time * 4 + i * 5.14) % 33);
@@ -31199,7 +34943,7 @@ xoooooooooooooooooooox.
           }
         }
       }
-      if (age < 0.47 && fx != null) {
+      if (!living && age < 0.47 && fx != null) {
         const u = age / 0.47;
         for (let i = 0; i < 100; i++) {
           const a = (i * tau) / 100 + u,
@@ -31215,10 +34959,25 @@ xoooooooooooooooooooox.
       for (let i = 0; i < field.length; i++) rgba[i] = palette[field[i] >> 8];
       mist.putImageData(image, 0, 0);
       g.imageSmoothingEnabled = true;
-      g.globalAlpha = 0.17;
+      g.globalAlpha = living ? 0.23 : 0.17;
       g.drawImage(haze, 0, 0, canvas.width, canvas.height);
       g.globalAlpha = 1;
       g.imageSmoothingEnabled = false;
+      if (living) {
+        refract();
+        surface.fill(0);
+        for (let i = 0; i < field.length; i++) {
+          const n = field[i];
+          if (!n) continue;
+          const mask = dots[n & 255],
+            color = palette[n >> 8];
+          const start = (i % CW) * 6 + floor(i / CW) * 9 * canvas.width;
+          for (let j = 0; j < mask.length; j++) surface[start + mask[j]] = color;
+        }
+        a.putImageData(layer, 0, 0);
+        g.drawImage(atlas, 0, 0);
+        return;
+      }
       for (let i = 0; i < field.length; i++)
         if (field[i]) {
           const n = field[i];
@@ -31467,6 +35226,7 @@ xoooooooooooooooooooox.
     return { oldPhase, restored, reflected, counter, shattered, damage, hit };
   }
 
+  let metOracle = false;
   function fight({ enemy, win = () => {}, flee = () => {} }) {
     if (!Object.hasOwn(encounters, enemy)) throw new RangeError('Unknown encounter');
     const { open, t, motion, chime } = site;
@@ -31490,6 +35250,21 @@ xoooooooooooooooooooox.
     canvas.setAttribute('role', 'img');
     canvas.setAttribute('aria-label', name + t(' · 字符绘像', ' · ASCII portrait'));
     const paint = theater(canvas, enemy);
+    const gaze = enemy === 'oracle' ? { x: 0.5, y: 0.5 } : null;
+    let pointer;
+    if (gaze) {
+      root.addEventListener('pointermove', (event) => {
+        if (!motion()) return;
+        const box = canvas.getBoundingClientRect();
+        pointer = {
+          x: clamp((event.clientX - box.left) / box.width, 0, 1),
+          y: clamp((event.clientY - box.top) / box.height, 0, 1),
+        };
+      });
+      root.addEventListener('pointerleave', () => {
+        pointer = null;
+      });
+    }
     const message = make('p', 'sm-log');
     message.setAttribute('role', 'status');
     const strip = make('div', 'sm-intent');
@@ -31541,25 +35316,34 @@ xoooooooooooooooooooox.
     const canPlay = () => !closed && !paused && site.top() === d && !document.hidden;
     function draw() {
       const animate = motion();
-      paint(animate ? clock : 1.35, phase(b), animate ? fx : null, animate ? clock - since : 2, cleared);
+      const focus = gaze && pointer && animate;
+      if (focus) {
+        gaze.x += (pointer.x - gaze.x) * 0.32;
+        gaze.y += (pointer.y - gaze.y) * 0.32;
+      }
+      paint(
+        animate ? clock : 1.35,
+        phase(b),
+        animate ? fx : null,
+        animate ? clock - since : 2,
+        cleared,
+        focus ? gaze : null,
+        !finished && intent(b)[0] === 'heavy',
+      );
     }
     function animate() {
-      clearInterval(timer);
-      timer = 0;
+      cancelAnimationFrame(timer);
       if (!canPlay()) return;
       draw();
-      if (motion())
-        timer = setInterval(() => {
-          if (!canPlay()) return;
-          if (!motion()) {
-            clearInterval(timer);
-            timer = 0;
-            draw();
-            return;
-          }
-          clock += 0.075;
-          draw();
-        }, 75);
+      let last = null;
+      function next(now) {
+        if (!canPlay()) return;
+        clock += last == null ? 0 : Math.min(0.1, (now - last) / 1000);
+        last = now;
+        draw();
+        if (motion()) timer = requestAnimationFrame(next);
+      }
+      if (motion()) timer = requestAnimationFrame(next);
     }
     function present() {
       const [kind, power, weakness] = intent(b);
@@ -31702,6 +35486,8 @@ xoooooooooooooooooooox.
         chime('fail');
       }
       present();
+      // Save the outcome before starting the optional, skippable cutscene.
+      if (success && enemy === 'eclipse') IslandCinema.vision(enemy, true);
     }
     function turnSpell(i) {
       if (!canPlay() || finished || !available(b, i)) return;
@@ -31768,7 +35554,7 @@ xoooooooooooooooooooox.
     d.destroy = () => {
       if (closed) return;
       closed = true;
-      clearInterval(timer);
+      cancelAnimationFrame(timer);
       document.removeEventListener('keydown', keys);
       // site.open removes the dialog and restores the caller after destroy().
       queueMicrotask(() => {
@@ -31781,6 +35567,10 @@ xoooooooooooooooooooox.
     present();
     animate();
     spells[0].focus({ preventScroll: true });
+    if (enemy === 'oracle' && !metOracle && !record.wins.oracle) {
+      metOracle = true;
+      IslandCinema.vision(enemy, true);
+    }
     return d;
   }
   // The bestiary is a view of the combat ledger. No separate unlock path or save key.
@@ -31963,6 +35753,8 @@ xoooooooooooooooooooox.
         cycle.textContent = switchLabel();
         paint(clock, stage, null, 2, false);
       });
+      if (id === 'oracle' || id === 'eclipse')
+        control('vision', t('重映', 'Replay'), () => IslandCinema.vision(id));
       control(
         'rematch',
         t('重新挑战', 'Rematch'),
@@ -41669,6 +45461,16 @@ xoooooooooooooooooooox.
     TAU = Math.PI * 2;
   const { sin, cos, hypot, abs, floor, round, max, min } = Math;
   const clamp = (v, a, b) => max(a, min(b, v));
+  const ease = (u) => {
+    const v = clamp(u, 0, 1);
+    return v * v * (3 - 2 * v);
+  };
+  // Let the whale rise out of the sea before joining its regular flight arc.
+  // The final position and velocity agree with the original 12-second loop.
+  function whaleTime(sim, t) {
+    const dt = t - sim.breach;
+    return ((dt + 2.5) % 12) - (sim.summoned ? 2.35 * (1 - ease(dt / 1.15)) : 0);
+  }
   const bits = {
     '.': [0, 0, 0, 0, 0, 4, 0],
     ',': [0, 0, 0, 0, 0, 4, 8],
@@ -41947,15 +45749,69 @@ xoooooooooooooooooooox.
         put(i % 3 ? '.' : '+', x + cos(u) * r, y + sin(u) * r * 0.4, max(2, k - floor(age * 3.5)));
       }
     }
-    function whale(age) {
+    function spray(x, y, dt, landing) {
+      if (dt < 0 || dt >= 1.9) return;
+      for (let i = 0; i < 66; i++) {
+        const v = rand(i, 14),
+          u = rand(27, i),
+          a = dt - v * 0.38;
+        if (a < 0) continue;
+        const fly = 0.65 + 0.65 * u;
+        const phase = a / fly;
+        if (phase > 1) continue;
+        const dx = (i % 2 ? 1 : -1) * (10 + (18 + 79 * v) * a);
+        const dy = (landing ? 70 : 54) * (1.4 - v) * phase * 4 * (1 - phase);
+        const glyph = phase < 0.16 ? (dx < 0 ? '\\' : '/') : i % 7 === 0 ? '+' : phase > 0.75 ? ',' : '.';
+        put(glyph, x + dx, y - dy, phase < 0.6 && i % 5 === 0 ? 15 : 8 - floor(phase * 4));
+      }
+      for (let i = 0; i < 3; i++) ripple(x, y, dt - i * 0.21, 8 - i);
+    }
+    function echoArc(x, y, age) {
+      if (age < 0 || age > 1.9) return;
+      for (let j = 0; j < 3; j++) {
+        const u = (age - j * 0.19) / 1.5;
+        if (u < 0 || u > 1) continue;
+        const r = 19 + u * 106;
+        for (let i = -7; i <= 7; i++) {
+          const a = i * 0.085 - 0.11;
+          put(i % 4 ? '.' : '+', x + r * cos(a), y + r * sin(a), u < 0.48 ? 14 : floor(8 - u * 6));
+        }
+      }
+    }
+    function whale(age, animated) {
       if (age < 0 || age > 7.2) return;
       const u = age / 7.2,
         x = 89 + u * 387,
         y = 199 - 106 * sin(u * Math.PI);
-      ripple(125, 219, age - 0.54);
-      ripple(428, 207, age - 5.5);
+      if (animated) {
+        spray(136, 212, age - 0.2, false);
+        spray(453, 207, age - 5.5, true);
+        echoArc(x + 60, y - 7, age - 2.68);
+      }
       const tilt = cos(u * Math.PI) * 0.59;
       const fade = min(1, age, 7.2 - age);
+      // The wavelets directly beneath the whale catch its starlit reflection.
+      for (let k = 0; k < 38; k++) {
+        const yy = rand(k, 15);
+        const xx = (rand(k, 18) - 0.5) * (126 - yy * 57);
+        put(
+          k % 4 ? '-' : '~',
+          x + xx + sin(age * 5 + yy * 17) * 7,
+          179 + yy * 46 + 3 * sin(age * 4 + xx),
+          round(fade * (6 - yy * 4)),
+        );
+      }
+      for (let k = 0; k < 40; k++) {
+        const trail = rand(k, 219);
+        const tx = x - 61 - trail * 92;
+        const ty =
+          y +
+          tilt * (x - tx) +
+          37 * trail * trail +
+          (rand(6, k) - 0.5) * (18 + trail * 45) +
+          sin(age * 3 + k) * 3;
+        put(k % 11 ? '.' : '+', tx, ty, round(fade * (8 - 6 * trail)));
+      }
       for (let j = -4; j <= 4; j++)
         for (let i = -12; i <= 12; i++) {
           const xx = i * 6,
@@ -41974,6 +45830,10 @@ xoooooooooooooooooooox.
             ty,
             max(1, round(tone)),
           );
+          if (j < 0 && radius < 0.87 && rand(i, j + 16) > 0.66) {
+            const bright = sin(4.2 * age + i * 0.51 + j * 0.7);
+            put(bright > 0.63 ? '*' : '+', tx, ty, bright > 0.63 ? 15 : bright > -0.2 ? 14 : 7);
+          }
           if (i === 8 && j === 0) put('O', tx, ty, 15);
         }
       for (let i = 0; i < 6; i++) {
@@ -42092,7 +45952,7 @@ xoooooooooooooooooooox.
       water(t);
       if (sim.stage === 3) {
         squall(t, sim.calm);
-        whale((t - sim.breach + 2.5) % 12);
+        whale(sim.still ? 3.55 : whaleTime(sim, t), !sim.still);
       }
       if (sim.stage >= 4) mist(sim, t);
       if (sim.pulse !== null) ripple(sim.pulse.x, sim.pulse.y, t - sim.pulse.t);
@@ -42142,11 +46002,13 @@ xoooooooooooooooooooox.
       dir: 1,
       stage: [5, 4, 3, 2, 1].find((n) => has('ascii-' + n)) || 0,
       fog: Number.isInteger(saved.fog) ? clamp(saved.fog, 0, 3) : 0,
-      taken: Number.isInteger(saved.taken) ? clamp(saved.taken, 0, 6) : 0,
-      score: Number.isInteger(saved.score) ? clamp(saved.score, 0, 2) : 0,
+      taken: has('ascii-1') ? 7 : Number.isInteger(saved.taken) ? clamp(saved.taken, 0, 6) : 0,
+      score: has('ascii-2') ? 3 : Number.isInteger(saved.score) ? clamp(saved.score, 0, 2) : 0,
       moving: false,
       target: null,
       breach: 0,
+      summoned: false,
+      still: !motion(),
       pulse: null,
     };
     const events = new AbortController(),
@@ -42178,7 +46040,9 @@ xoooooooooooooooooooox.
     );
     const draw = scene(c.getContext('2d', { alpha: false }));
     const waypoints = el('div', 'ascii-waypoints');
-    chart.append(c, waypoints);
+    const camera = el('div', 'ascii-camera');
+    camera.append(c, waypoints);
+    chart.append(camera);
     const footer = el('div', 'ascii-footer'),
       controls = el('div', 'ascii-controls'),
       helm = el('div', 'ascii-helm');
@@ -42186,7 +46050,14 @@ xoooooooooooooooooooox.
       note = el('span', 'ascii-note');
     const log = el('div', 'ascii-log');
     log.setAttribute('aria-live', 'polite');
-    log.append(phase, note);
+    const whaleNote = t(
+      '鲸身跃起，黑潮拦住去路。鸣笛破浪，驶向西边的 ! 挑战渊潮巨触。',
+      'The whale leaps. Sound your horn to calm the black tide. Sail to ! and face the Undertow.',
+    );
+    // Reserve the longest line during this sequence so the horn and sea stay in place.
+    const measure = el('span', 'ascii-measure', whaleNote);
+    measure.setAttribute('aria-hidden', 'true');
+    log.append(phase, note, measure);
     const holder = el('div', 'ascii-strip');
     const legend = el('span', '', t('点击航标或用方向键航行', 'Tap a marker or use arrow keys'));
     const count = el('span', 'ascii-count');
@@ -42201,6 +46072,52 @@ xoooooooooooooooooooox.
     footer.append(log, controls);
     root.append(chart, holder, footer);
     d.body.replaceChildren(root);
+
+    // Stage III, in the same 576 × 324 coordinates as the sea. Keep the west
+    // marker and player within the frame even on a narrow phone. Controls live
+    // outside the camera; both canvas and marker use the same optical transform.
+    let shot = null;
+    function focusWhale() {
+      if (shot || !motion() || keys.size || pad || (sim.target && !sim.target.mark)) return;
+      const left = max(0, min(58, sim.x - 30));
+      const right = min(W, max(422, sim.x + 30));
+      const bottom = max(263, sim.y + 19);
+      const zoom = min(1.4, W / (right - left), H / (bottom - 38));
+      if (zoom <= 1.04) return;
+      const hw = W / (2 * zoom),
+        hh = H / (2 * zoom);
+      // Clamp the focus so neither the field edges nor the control strip move.
+      const cx = clamp(269 + (sim.x - 411) * 0.08, max(hw, right - hw), min(left + hw, W - hw));
+      const cy = clamp(154 + (sim.y - 213) * 0.15, max(hh, bottom - hh), min(38 + hh, H - hh));
+      shot = { start: clock, zoom, x: W / 2 - cx * zoom, y: H / 2 - cy * zoom, weight: 0 };
+    }
+    function steerCamera() {
+      if (!shot || shot.release) return;
+      // Start from the last *presented* frame; repeated keys must not restart the pullback.
+      shot.release = { clock, weight: shot.weight };
+    }
+    function presentCamera() {
+      if (!shot) return;
+      const { start, zoom, x, y, release } = shot;
+      const age = clock - start;
+      const weight = release
+        ? release.weight * (1 - ease((clock - release.clock) / 0.32))
+        : ease((age - 0.22) / 1.18) * (1 - ease((age - 2.8) / 1.52));
+      if (sim.still || sim.stage !== 3 || (weight === 0 && (release || age > 2.8))) {
+        shot = null;
+        camera.style.removeProperty('transform');
+        waypoints.firstElementChild?.style.removeProperty('transform');
+        return;
+      }
+      if (weight === shot.weight && shot.mark === waypoints.firstElementChild) return;
+      shot.weight = weight;
+      shot.mark = waypoints.firstElementChild;
+      const scale = 1 + (zoom - 1) * weight;
+      camera.style.transform =
+        'translate(' + (x * weight * 100) / W + '%, ' + (y * weight * 100) / H + '%) scale(' + scale + ')';
+      // The mark's center follows the camera but its CSS hit size stays constant.
+      if (shot.mark) shot.mark.style.transform = 'scale(' + 1 / scale + ')';
+    }
 
     function save() {
       write({ x: round(sim.x), y: round(sim.y), taken: sim.taken, score: sim.score, fog: sim.fog });
@@ -42255,10 +46172,7 @@ xoooooooooooooooooooox.
           '海底传来一声低鸣。驶到 ? 附近，再鸣笛回应。',
           'A low call rises from below. Reach the ? and sound your horn.',
         ),
-        t(
-          '鲸身跃起，黑潮拦住去路。鸣笛破浪，驶向西边的 ! 挑战渊潮巨触。',
-          'The whale leaps. Sound your horn to calm the black tide. Sail to ! and face the Undertow.',
-        ),
+        whaleNote,
         sim.fog === 3
           ? t('雾里传来钟响。驶向 ! ，迎战沉钟水母。', 'A bell tolls. Sail to ! and face the Drowned Bell.')
           : t(
@@ -42295,6 +46209,9 @@ xoooooooooooooooooooox.
         const lit = n === 1 && tune.indexOf(i) < sim.score;
         b.classList.toggle('ascii-lit', lit);
         b.setAttribute('aria-label', name + (lit ? t(' · 已触响', ' · Rung') : ''));
+        b.onpointerdown = (e) => {
+          if (shot && e.button === 0) b.setPointerCapture(e.pointerId);
+        };
         b.onclick = () => sail(x, y, true);
         waypoints.append(b);
       });
@@ -42307,6 +46224,7 @@ xoooooooooooooooooooox.
     }
     function sail(x, y, mark = false) {
       if (!playing) return;
+      steerCamera();
       sim.target = { x: clamp(x, 25, W - 25), y: clamp(y, 192, H - 27), mark };
       root.dataset.sailing = 'true';
       c.focus({ preventScroll: true });
@@ -42318,7 +46236,8 @@ xoooooooooooooooooooox.
       if (!has(id)) award(id);
       chime('win');
       near = -1;
-      stop();
+      if (sim.stage === 3) sim.target = null;
+      else stop();
       save();
       update();
       c.focus({ preventScroll: true });
@@ -42328,13 +46247,21 @@ xoooooooooooooooooooox.
       return spot ? hypot(sim.x - spot[0], sim.y - spot[1]) : Infinity;
     }
     function ring() {
+      if (!playing || !alive || battling || document.hidden) return;
       sim.pulse = { x: sim.x, y: sim.y, t: clock };
       if (sim.stage === 2 && distance(0) <= 33) {
+        focusWhale();
         sim.breach = clock;
+        sim.summoned = true;
         next();
       } else if (sim.stage >= 3) {
         chime(246.94);
-        sim.breach = clock;
+        // A second horn parts the tide without teleporting an airborne whale.
+        if (sim.stage === 3 && whaleTime(sim, clock) > 7.2) {
+          sim.breach = clock;
+          sim.summoned = true;
+          focusWhale();
+        }
         sim.calm = true;
         update();
         if (sim.stage === 3)
@@ -42438,17 +46365,39 @@ xoooooooooooooooooooox.
     horn.onclick = ring;
     reset.onclick = () => {
       stop();
-      Object.assign(sim, { stage: 0, taken: 0, score: 0, fog: 0, calm: false, x: 236, y: 230, pulse: null });
+      Object.assign(sim, {
+        stage: 0,
+        taken: 0,
+        score: 0,
+        fog: 0,
+        calm: false,
+        x: 236,
+        y: 230,
+        pulse: null,
+        breach: 0,
+        summoned: false,
+      });
       near = -1;
       save();
       update();
       c.focus({ preventScroll: true });
       request();
     };
-    listen(c, 'click', (e) => {
+    // Remember the world point under the finger even when the lens is moving.
+    function atPointer(e) {
       const r = c.getBoundingClientRect();
-      const x = ((e.clientX - r.left) * W) / r.width,
-        y = ((e.clientY - r.top) * H) / r.height;
+      return { x: ((e.clientX - r.left) * W) / r.width, y: ((e.clientY - r.top) * H) / r.height };
+    }
+    let pressedAt = null;
+    listen(c, 'pointerdown', (e) => {
+      pressedAt = e.isPrimary && e.button === 0 && shot ? atPointer(e) : null;
+    });
+    listen(c, 'pointercancel', () => {
+      pressedAt = null;
+    });
+    listen(c, 'click', (e) => {
+      const { x, y } = pressedAt || atPointer(e);
+      pressedAt = null;
       if (y < horizon) {
         sim.pulse = { x, y, t: clock };
         chime(659);
@@ -42466,8 +46415,10 @@ xoooooooooooooooooooox.
       const b = el('button', 'mini ascii-dir ascii-' + key, glyph);
       b.setAttribute('aria-label', label);
       b.onpointerdown = (e) => {
+        if (!playing || battling) return;
         e.preventDefault();
         b.setPointerCapture(e.pointerId);
+        steerCamera();
         pad = key;
         sim.target = null;
         request();
@@ -42498,6 +46449,7 @@ xoooooooooooooooooooox.
       const key = e.key.toLowerCase();
       if (Object.hasOwn(directions, key)) {
         e.preventDefault();
+        steerCamera();
         keys.add(key);
         sim.target = null;
         request();
@@ -42520,6 +46472,7 @@ xoooooooooooooooooooox.
       const animated = motion(),
         dt = previous === null ? 1 / 60 : clamp((time - previous) / 1000, 0, 0.06);
       previous = time;
+      sim.still = !animated;
       if (animated) clock += dt;
       let dx = 0,
         dy = 0;
@@ -42550,6 +46503,7 @@ xoooooooooooooooooooox.
       if (root.dataset.sailing !== sailing) root.dataset.sailing = sailing;
       if (moving && !sim.moving) save();
       draw(sim, clock);
+      presentCamera();
       if (animated || sim.moving) request();
       else previous = null;
     }
@@ -42558,6 +46512,14 @@ xoooooooooooooooooooox.
     }
     const reduced = matchMedia('(prefers-reduced-motion:reduce)');
     listen(reduced, 'change', request);
+    listen(document, 'visibilitychange', () => {
+      previous = null;
+      if (document.hidden) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+        pressedAt = null;
+      } else request();
+    });
     d.pause = (paused) => {
       playing = !paused;
       previous = null;
@@ -45420,6 +49382,7 @@ xoooooooooooooooooooox.
     );
     $('.hint-nav', d.body).append(
       button(t('留在岛上', 'Keep exploring'), d.close),
+      ...(motion() ? [button(t('重播归航', 'Replay'), () => scene.replay())] : []),
       button(
         t('回到首页', 'Title screen'),
         () => {
@@ -45430,6 +49393,7 @@ xoooooooooooooooooooox.
         'house',
       ),
     );
+    d.pause = (paused) => scene.pause(paused);
     d.destroy = () => scene.destroy();
   }
 

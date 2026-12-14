@@ -58,6 +58,9 @@ const script = [
   'game/bay/forge.js',
   'game/bay/main.js',
   'game/diorama.js',
+  'game/iris.js',
+  'game/leviathan.js',
+  'game/cinema.js',
   'game/spells.js',
   'game/stars.js',
   'game/orbit.js',
@@ -110,6 +113,7 @@ const style = [
   'game/ascii.css',
   'game/valley.css',
   'game/eclipse.css',
+  'game/cinema.css',
   'game/pointer.css',
 ];
 const read = (file) => fs.readFileSync(path.join(root, file), 'utf8').replaceAll('\r\n', '\n');
