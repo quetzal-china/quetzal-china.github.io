@@ -78,19 +78,34 @@
       '#f878bc',
       '#4966af',
       ...light,
+      // Deep and mid tones of the Hushed Deep’s two irises.
+      '#2583cc',
+      '#be3057',
+      '#3dd7de',
     ];
-    // Glyphs are cached once and blitted in one pass after all foreground occlusion.
+    // Render the dense oracle scene with one glyph-layer upload instead of
+    // thousands of per-glyph draw calls. The same bitmap masks and colours
+    // are used for both the atlas and this batched path.
+    const living = id === 'oracle' && seal == null;
     const atlas = document.createElement('canvas');
-    atlas.width = 6 * (chars.length + 1);
-    atlas.height = 9 * colors.length;
+    atlas.width = living ? canvas.width : 6 * (chars.length + 1);
+    atlas.height = living ? canvas.height : 9 * colors.length;
     const a = atlas.getContext('2d');
-    colors.forEach((color, p) => {
-      a.fillStyle = color;
-      chars.forEach((char, i) =>
-        letters[char].forEach((bits, y) => {
-          for (let x = 0; x < 5; x++) if (bits & (16 >> x)) a.fillRect((i + 1) * 6 + x, p * 9 + y, 1, 1);
-        }),
-      );
+    const dots = [null];
+    const layer = living ? a.createImageData(canvas.width, canvas.height) : null;
+    const surface = living ? new Uint32Array(layer.data.buffer) : null;
+    chars.forEach((char, i) => {
+      const mask = [];
+      letters[char].forEach((bits, y) => {
+        for (let x = 0; x < 5; x++) if (bits & (16 >> x)) mask.push(y * canvas.width + x);
+      });
+      if (living) dots.push(mask);
+      else
+        colors.forEach((color, p) => {
+          a.fillStyle = color;
+          for (const pos of mask)
+            a.fillRect((i + 1) * 6 + (pos % canvas.width), p * 9 + floor(pos / canvas.width), 1, 1);
+        });
     });
     const field = new Uint16Array(CW * CH);
     // Diffuse a hint of each glyph's light under it. This keeps the silhouettes
@@ -331,26 +346,335 @@
       if (phase > 1) eye(0, 9, 6, 8, t + 1.6);
       else span(-2, 9, '<*X*>', 8);
     }
-    function oracle(t, phase) {
-      const cy = 15 + round(sin(t * 0.8));
-      for (const s of [-1, 1])
-        for (let i = 0; i < 6; i++) {
-          const a = -1.22 + i * 0.49;
-          tendril(13 * s * cos(a), cy + 7 * sin(a), 42, s * 31 * cos(a), 15 * sin(a), i * 0.65 + s, t, 13);
+    // A moving star field seen through the ring of tentacles. Cache the polar
+    // coordinates because the same cloud rotates behind the creature each frame.
+    const dust = [];
+    if (living) {
+      for (let y = 0; y < CH; y++)
+        for (let x = -50; x <= 50; x++) {
+          const r = hypot(x, (y - 15) * 1.96);
+          const q = hash(x * 31 + y, y * 17 - x);
+          if (r < 19 || r > 50 || q < 0.34) continue;
+          dust.push([x, y, r * 0.4 + 3 * Math.atan2(y - 15, x * 0.51), q]);
         }
+    }
+
+    // Keep the orbiting eyes on the same depth plane as the two receding
+    // tentacles. Their pupils move less than the central pupil.
+    function watch(x, y, t, p, dx, dy, half = false) {
+      const w = half ? 3 : 5;
+      const h = half ? 1 : 2;
+      const blink = cos(t * 1.92) > 0.988;
+      if (blink) {
+        line(x - w, y, x + w, y, '=', p);
+        return;
+      }
+      for (let j = -h; j <= h; j++) {
+        const end = w - abs(j) * 2;
+        for (let i = -end; i <= end; i++) {
+          const edge = abs(i) === end || abs(j) === h;
+          const radius = hypot((i - dx * 1.55) * 0.72, j - dy * 0.6);
+          put(
+            x + i,
+            y + j,
+            edge ? (j < 0 ? '^' : 'v') : radius < 0.84 ? '' : radius < 1.55 ? '@' : '%',
+            edge ? p : radius < 1.55 ? 9 : 4,
+          );
+        }
+      }
+      if (half) put(x + round(dx), y, '@', 8);
+      else put(x + round(dx * 1.55), y + round(dy * 0.6), '.', 10);
+    }
+
+    // Each arm follows a travelling wave, then curls around a small whirlpool.
+    // The line on the lit edge breaks into suction rings as the arm tapers.
+    function coil(s, v, y, t, inner, charge, hot) {
+      const q = t * 0.92 + s * 0.71 + v * 1.31 + Number(inner);
+      const cx = (inner ? 32 : 45) + 2.2 * sin(q);
+      const cy = inner ? 10 + cos(q) : 6.9 + 2 * cos(q);
+      const bright = hot ? 7 : 5;
+      let px = s * 17,
+        py = y + v * (inner ? 7 : 3);
+      for (let k = 1; k <= 40; k++) {
+        const f = k / 40;
+        let x, z;
+        if (k <= 18) {
+          const u = k / 18;
+          x = 17 + (cx - 17) * u;
+          z =
+            (inner ? 7 : 3) * (1 - u) +
+            (cy + (inner ? -4 : 5)) * u +
+            (inner ? 3 : -3) * sin(u * PI) +
+            sin(5 * u + q) * sin(u * PI);
+        } else {
+          const u = (k - 18) / 22;
+          const a = u * (tau + 0.9 * sin(q)) * (inner ? 1 : -1);
+          const r = (1 - u * 0.89) * (inner ? 4 : 5);
+          x = cx + r * 1.6 * sin(a) * (inner ? 1 : -1);
+          z = cy + r * cos(a) * (inner ? -1 : 1);
+        }
+        x *= s;
+        z = y + v * z;
+        if (f < 0.55) line(px, py + v, x, z + v, '#', 2);
+        line(px, py, x, z, f > 0.7 ? '~' : '%', f > 0.7 ? bright : 4);
+        if (k < 19) line(px, py - v, x, z - v, '#', 3);
+        if (k % 3 === 0 && f < 0.74) put(x, z - v, 'o', charge > 0.78 ? 9 : bright);
+        px = x;
+        py = z;
+      }
+      put(px, py, '*', hot ? 8 : 11);
+    }
+
+    // The thin corneal glints are painted beneath the type, so @, %, and #
+    // remain legible while the pupil traverses fractional glyph positions.
+    let lens = null;
+    function refract() {
+      if (!lens || lens.h < 1) return;
+      const { t, hot, y, cx, cy, radius, pupil, h, charge } = lens;
+      const rx = radius * 9,
+        px = clamp(pupil, 1.2, 6) * 9;
+      const origin = mid * 6 + 2,
+        centre = y * 9 + 3;
+      g.save();
+      g.translate(origin, centre);
+      g.beginPath();
+      for (const side of [-1, 1]) {
+        for (let j = -21; j <= 21; j++) {
+          const u = j / 21;
+          g.lineTo(
+            6 * j * side,
+            9 * (u * u * (hot ? -1.7 : 0.65) + side * h * sqrt(1 - u * u) * (1 - 0.29 * u * u)),
+          );
+        }
+      }
+      g.closePath();
+      g.clip();
+      g.translate(6 * cx, 9 * cy);
+      const glow = g.createRadialGradient(0, 0, px, 0, 0, rx);
+      glow.addColorStop(0, hot ? '#ff8a5180' : '#84fbfc88');
+      glow.addColorStop(0.43, hot ? '#d53a774a' : '#4754cb55');
+      glow.addColorStop(0.78, hot ? '#ff558c55' : '#647ad85a');
+      glow.addColorStop(1, '#0d163c50');
+      g.fillStyle = glow;
+      g.beginPath();
+      g.arc(0, 0, rx, 0, tau);
+      g.fill();
+      for (let k = 0; k < 3; k++) {
+        g.beginPath();
+        for (let j = k; j < 102; j += 3) {
+          const angle = (j * tau) / 102 + 0.025 * sin(t + j);
+          const outer = rx * (0.87 + 0.11 * hash(j, 3)),
+            inner = px + (outer - px) * 0.63 * hash(j, 5);
+          const dx = cos(angle),
+            dy = sin(angle);
+          g.moveTo(dx * inner, dy * inner);
+          g.lineTo(dx * outer, dy * outer);
+        }
+        g.strokeStyle = (hot ? ['#ffab63', '#ff7196', '#ffefb3'] : ['#76fcfb', '#7ba6ff', '#b47eff'])[k];
+        g.globalAlpha = 0.43 + charge * 0.16;
+        g.lineWidth = k === 0 ? 2 : 1;
+        g.stroke();
+      }
+      g.globalAlpha = 1;
+      g.fillStyle = '#03071b';
+      g.strokeStyle = hot ? '#ffce7b' : '#6bfafd';
+      g.lineWidth = 2;
+      g.beginPath();
+      g.arc(0, 0, px + 0.5, 0, tau);
+      g.fill();
+      g.stroke();
+      g.strokeStyle = hot ? '#ff7b82' : '#65acfa';
+      g.lineWidth = 1;
+      g.beginPath();
+      g.arc(0, 0, rx - 0.5, 0, tau);
+      g.stroke();
+      g.restore();
+    }
+    // The aperture is sampled in physical pixels (6:9 cells). Gaze translates
+    // the iris inside fixed lids; it never drags the outline of the eye.
+    function iris(t, y, hot, dx, dy, charge, impact, flash) {
+      const blink = clamp((1 - cos(t * 1.43 + 0.82)) * 19, 0, 1);
+      const open = 1 - (1 - blink) * (1 - charge) * (1 - impact);
+      const h = (9 + 0.48 * sin(t * 1.9) - 1.65 * impact) * open;
+      const cx = dx * 6.3,
+        cy = dy * 2.45;
+      const radius = 8.8 + 0.48 * sin(t * 1.7) + 0.8 * charge;
+      const pupil = (4.53 + 0.5 * cos(t * 2.23) - 1.54 * charge - 1.48 * impact) * (hot ? 0.91 : 1);
+      lens = { t, hot, y, cx, cy, radius, pupil, h, charge };
+      const rim = hot ? 8 : 11,
+        dark = hot ? 22 : 21,
+        bright = hot ? 15 : 11;
+      for (let i = -21; i <= 21; i++) {
+        const u = i / 21;
+        const edge = h * sqrt(1 - u * u) * (1 - 0.29 * u * u);
+        const n = round(edge);
+        const lid = y + round(u * u * (hot ? -1.7 : 0.65));
+        for (let j = -n; j <= n; j++) {
+          const px = (i - cx) * (2 / 3),
+            py = j + (lid - y) - cy;
+          const r = sqrt(px * px + py * py);
+          let c, p;
+          if (r < pupil) {
+            c = '';
+            p = 0;
+            if (i === round(cx - 1) && j === round(cy - 0.72)) {
+              c = '*';
+              p = 10;
+            }
+            if (pupil > 3 && abs(px - 1.35) < 0.34 && abs(py - 1.3) < 0.55) {
+              c = '.';
+              p = 6;
+            }
+          } else if (r <= radius) {
+            const a = Math.atan2(py, px);
+            const ray = sin(a * 24 + r * 0.63 + 0.48 * sin(t * 1.3)) + 0.55 * cos(41 * a - r);
+            const gleam = sin(a * 3 - t * 1.5);
+            if (r < pupil + 0.85) {
+              c = '@';
+              p = charge > 0.75 ? 9 : rim;
+            } else if (r > radius - 0.56) {
+              c = 'o';
+              p = bright;
+            } else {
+              c = ray > 0.45 ? '@' : ray > -0.12 ? '#' : ray > -0.8 ? 'x' : '%';
+              p = ray + gleam * 0.34 > 0.62 ? rim : ray < -0.32 ? dark : hot ? 7 : 23;
+              if (ray > 0.83 && gleam > 0.6) p = 10;
+              if (r > radius - 1.45) p = dark;
+            }
+            if (flash && ray > 0.55) p = flash;
+            if (abs(px + 3.7) < 1.12 && abs(py + 3.6) < 0.86) {
+              c = '*';
+              p = 10;
+            }
+          } else {
+            const edgeLit = hash(i, j) > 0.61;
+            c = j < 0 ? '%' : '#';
+            p = hot ? (edgeLit ? 8 : 15) : edgeLit ? 6 : 5;
+          }
+          put(i, lid + j, c, p);
+        }
+        const top = lid - n,
+          bottom = lid + n;
+        put(i, top - 1, i < 0 ? '/' : '\\', 2);
+        put(i, top, n ? '^' : '=', flash || bright);
+        put(i, bottom, n ? 'v' : '=', hot ? 7 : 5);
+        if (abs(i) < 16 && i % 3 === 0) put(i, bottom + 1, 'o', 4);
+      }
+    }
+
+    // Spell silhouettes preserve the centre of the pupil. Only offensive
+    // spells startle it; Ward and Mend travel around the outer rim.
+    function response(fx, u, y) {
+      const c = 15 + fx;
+      if (fx === 0) {
+        for (let k = 0; k < 22; k++) {
+          const x = (k % 2 ? 1 : -1) * (10 + hash(k, 2) * 16 + 8 * u);
+          const h = y + 11 - u * (9 + 24 * hash(k, 9));
+          span(x, h, '^x', c);
+          put(x, h + 1, '*', 8);
+          put(x, h + 2, 'v', 9);
+        }
+      } else if (fx === 1) {
+        for (let side of [-1, 1])
+          for (let j = 0; j < 42; j++) {
+            const x = side * (13 + j - 9 * u);
+            const z = y + 14 + sin(j * 0.35 + 6 * u) * 2.1 - u * 11;
+            put(x, z, '~', 11);
+            put(x, z + 1, '%', 14);
+            if (j % 5 === 0) put(x, z - 2 - u * 8, '*', 10);
+          }
+      } else if (fx === 2) {
+        for (const s of [-1, 1]) {
+          let x = s * 36,
+            z = -1;
+          for (let k = 1; k <= 8; k++) {
+            const u2 = k / 8;
+            const next = s * (36 - u2 * 27 + sin(k * 8.2 + u * 7) * 5);
+            const h = y * u2;
+            line(x, z, next, h, k % 2 ? '/' : '\\', k % 2 ? 9 : c);
+            if (k === 4 || k === 7) line(next, h, next + s * 12, h - 3, '~', 8);
+            x = next;
+            z = h;
+          }
+          span(x - 1, z, '*+*', 10);
+        }
+      } else if (fx === 3) {
+        for (const s of [-1, 1]) {
+          const x = (29 + u * 12) * s;
+          line(x, y - 9, x, y + 7, '|', c);
+          line(x, y + 7, 0, y + 15, '=', c);
+          line(x, y - 9, 0, y - 14, '=', 11);
+          span(x - 1, y, '<+>', 10);
+        }
+      } else if (fx === 4) {
+        for (let i = 0; i < 18; i++) {
+          const x = (i % 2 ? 1 : -1) * (21 + hash(i, 8) * 29);
+          const h = 31 - ((31 * u + 7 * i) % 32);
+          put(x, h, '+', c);
+          if (i % 3 === 0) {
+            span(x - 1, h + 1, '-+-', 12);
+            put(x, h + 2, '|', c);
+          }
+        }
+      } else if (fx === 5) {
+        for (let j = 0; j < 12; j++) {
+          const a = (j * tau) / 12 + 0.26;
+          const r = 17 + u * 24;
+          line(cos(a) * r, y + sin(a) * r * 0.55, cos(a) * (r + 9), y + sin(a) * (r + 9) * 0.55, '*', c);
+          put(cos(a) * r, y + sin(a) * r * 0.55, '@', 10);
+        }
+      }
+      for (let i = 0; i < 30; i++) {
+        const a = (i * tau) / 30 + u * 0.33;
+        put((23 + 27 * u) * cos(a), y + (10 + 11 * u) * sin(a), i % 3 ? '.' : '+', i % 2 ? c : 10);
+      }
+    }
+
+    function oracle(t, phase, fx, age, aim, heavy) {
+      const hot = phase > 1;
+      const beat = 0.5 + 0.5 * sin(t * (hot ? 2.55 : 1.9) - 0.7);
+      const charge = heavy ? 0.66 + beat * 0.34 : beat * beat * 0.42;
+      const cast = Number.isInteger(fx) && fx >= 0 && fx <= 5 && age >= 0 && age < 0.64;
+      const impact = cast && fx !== 3 && fx !== 4 ? Math.max(0, 1 - age / 0.38) : 0;
+      const dx = Number.isFinite(aim?.x) ? clamp(2 * aim.x - 1, -1, 1) : 0.39 * sin(t * 1.27 - 1.72);
+      const dy = Number.isFinite(aim?.y) ? clamp(2 * aim.y - 1, -1, 1) : 0.27 * sin(t * 1.68 - 2.26);
+      const cy = 15 + round(0.67 * sin(t * 0.8) - impact);
+      for (let i = 0; i < dust.length; i++) {
+        const [x, y, a, q] = dust[i];
+        const arm = cos(a - t * 0.49);
+        if (arm > 0.4 && q > 0.47) put(x, y, q > 0.87 ? '+' : q > 0.68 ? ':' : '.', arm > 0.82 ? 3 : 2);
+      }
+      for (const s of [-1, 1]) {
+        for (let j = 0; j < 3; j++) {
+          const a = j * PI - 0.67;
+          tendril(16 * s, cy, 33, s * (31 - j * 4), 10 * sin(a), 0.68 * j + s, t, hot ? 7 : 13);
+        }
+        for (const v of [-1, 1]) {
+          coil(s, v, cy, t, false, charge, hot);
+          coil(s, v, cy, t, true, charge, hot);
+        }
+      }
       ring(0, cy, 25, t * 0.21, 3);
-      disk(0, cy, 20, 12, (i, j, b) => [
+      if (heavy) ring(0, cy, 21, -t * 0.65, 4, 13);
+      for (let i = 0; i < 22; i++) {
+        const a = (i * tau) / 22 + t * 0.24;
+        const u = (i * 0.61 + t * (heavy ? 0.85 : 0.34)) % 1;
+        const r = 47 - 23 * u;
+        put(r * cos(a), cy + r * 0.49 * sin(a), u > 0.72 ? '*' : '+', u > 0.72 ? (hot ? 8 : 11) : 5);
+      }
+      disk(0, cy, 23, 12, (i, j, b) => [
         abs(i) === b ? 'O' : '%#@8'[floor(hash(i, j) * 4)],
         abs(i) === b ? 6 : abs(i) > b - 4 ? 4 : 2,
       ]);
-      eye(0, cy, 18, phase > 1 ? 7 : 11, t + 0.7);
       for (let i = 0; i < 8; i++) {
-        const a = (i * tau) / 8 + t * 0.19;
+        const a = (i * tau) / 8 + (t - 1.35) * 0.19;
         const x = 41 * cos(a),
-          y = cy + 13 * sin(a);
-        eye(x, y, 5, i % 2 ? 13 : 8, t + i);
+          y = cy + 12.3 * sin(a);
+        watch(x, y, t + i, i % 2 ? 13 : 8, dx - x / 80, dy - (y - cy) / 27);
       }
-      if (phase > 1) for (const s of [-1, 1]) eye(s * 8, cy + 8, 4, 8, t + 1);
+      iris(t, cy, hot, dx, dy, charge, impact, impact > 0.35 ? 15 + fx : null);
+      if (hot) for (const s of [-1, 1]) watch(s * 9, cy + 10, t + 1, 8, dx, dy, true);
+      if (cast) response(fx, age / 0.64, cy);
     }
     function eclipse(t, phase) {
       const cy = 17 + sin(t) * 1.2;
@@ -429,7 +753,8 @@
     }
     const drawEnemy = seal == null ? { undertow: kraken, bell, demon, oracle, eclipse }[id] : emblem;
 
-    return (time, phase, fx, age, victory) => {
+    return (time, phase, fx, age, victory, aim = null, heavy = false) => {
+      lens = null;
       field.fill(0);
       for (let y = 0; y < CH; y++)
         for (let x = -mid; x < mid; x++) {
@@ -453,7 +778,10 @@
           put(x, start - 3, '*', phase === 1 ? 11 : 7);
         }
       }
-      if (!victory || age < 0.57) drawEnemy(time, phase);
+      if (!victory || age < 0.57) {
+        if (living) oracle(time, phase, fx, age, aim, heavy);
+        else drawEnemy(time, phase);
+      }
       if (victory) {
         for (let i = 0; i < 145; i++) {
           const y = 30 - ((time * 4 + i * 5.14) % 33);
@@ -467,7 +795,7 @@
           }
         }
       }
-      if (age < 0.47 && fx != null) {
+      if (!living && age < 0.47 && fx != null) {
         const u = age / 0.47;
         for (let i = 0; i < 100; i++) {
           const a = (i * tau) / 100 + u,
@@ -483,10 +811,25 @@
       for (let i = 0; i < field.length; i++) rgba[i] = palette[field[i] >> 8];
       mist.putImageData(image, 0, 0);
       g.imageSmoothingEnabled = true;
-      g.globalAlpha = 0.17;
+      g.globalAlpha = living ? 0.23 : 0.17;
       g.drawImage(haze, 0, 0, canvas.width, canvas.height);
       g.globalAlpha = 1;
       g.imageSmoothingEnabled = false;
+      if (living) {
+        refract();
+        surface.fill(0);
+        for (let i = 0; i < field.length; i++) {
+          const n = field[i];
+          if (!n) continue;
+          const mask = dots[n & 255],
+            color = palette[n >> 8];
+          const start = (i % CW) * 6 + floor(i / CW) * 9 * canvas.width;
+          for (let j = 0; j < mask.length; j++) surface[start + mask[j]] = color;
+        }
+        a.putImageData(layer, 0, 0);
+        g.drawImage(atlas, 0, 0);
+        return;
+      }
       for (let i = 0; i < field.length; i++)
         if (field[i]) {
           const n = field[i];
@@ -735,6 +1078,7 @@
     return { oldPhase, restored, reflected, counter, shattered, damage, hit };
   }
 
+  let metOracle = false;
   function fight({ enemy, win = () => {}, flee = () => {} }) {
     if (!Object.hasOwn(encounters, enemy)) throw new RangeError('Unknown encounter');
     const { open, t, motion, chime } = site;
@@ -758,6 +1102,21 @@
     canvas.setAttribute('role', 'img');
     canvas.setAttribute('aria-label', name + t(' · 字符绘像', ' · ASCII portrait'));
     const paint = theater(canvas, enemy);
+    const gaze = enemy === 'oracle' ? { x: 0.5, y: 0.5 } : null;
+    let pointer;
+    if (gaze) {
+      root.addEventListener('pointermove', (event) => {
+        if (!motion()) return;
+        const box = canvas.getBoundingClientRect();
+        pointer = {
+          x: clamp((event.clientX - box.left) / box.width, 0, 1),
+          y: clamp((event.clientY - box.top) / box.height, 0, 1),
+        };
+      });
+      root.addEventListener('pointerleave', () => {
+        pointer = null;
+      });
+    }
     const message = make('p', 'sm-log');
     message.setAttribute('role', 'status');
     const strip = make('div', 'sm-intent');
@@ -809,25 +1168,34 @@
     const canPlay = () => !closed && !paused && site.top() === d && !document.hidden;
     function draw() {
       const animate = motion();
-      paint(animate ? clock : 1.35, phase(b), animate ? fx : null, animate ? clock - since : 2, cleared);
+      const focus = gaze && pointer && animate;
+      if (focus) {
+        gaze.x += (pointer.x - gaze.x) * 0.32;
+        gaze.y += (pointer.y - gaze.y) * 0.32;
+      }
+      paint(
+        animate ? clock : 1.35,
+        phase(b),
+        animate ? fx : null,
+        animate ? clock - since : 2,
+        cleared,
+        focus ? gaze : null,
+        !finished && intent(b)[0] === 'heavy',
+      );
     }
     function animate() {
-      clearInterval(timer);
-      timer = 0;
+      cancelAnimationFrame(timer);
       if (!canPlay()) return;
       draw();
-      if (motion())
-        timer = setInterval(() => {
-          if (!canPlay()) return;
-          if (!motion()) {
-            clearInterval(timer);
-            timer = 0;
-            draw();
-            return;
-          }
-          clock += 0.075;
-          draw();
-        }, 75);
+      let last = null;
+      function next(now) {
+        if (!canPlay()) return;
+        clock += last == null ? 0 : Math.min(0.1, (now - last) / 1000);
+        last = now;
+        draw();
+        if (motion()) timer = requestAnimationFrame(next);
+      }
+      if (motion()) timer = requestAnimationFrame(next);
     }
     function present() {
       const [kind, power, weakness] = intent(b);
@@ -970,6 +1338,8 @@
         chime('fail');
       }
       present();
+      // Save the outcome before starting the optional, skippable cutscene.
+      if (success && enemy === 'eclipse') IslandCinema.vision(enemy, true);
     }
     function turnSpell(i) {
       if (!canPlay() || finished || !available(b, i)) return;
@@ -1036,7 +1406,7 @@
     d.destroy = () => {
       if (closed) return;
       closed = true;
-      clearInterval(timer);
+      cancelAnimationFrame(timer);
       document.removeEventListener('keydown', keys);
       // site.open removes the dialog and restores the caller after destroy().
       queueMicrotask(() => {
@@ -1049,6 +1419,10 @@
     present();
     animate();
     spells[0].focus({ preventScroll: true });
+    if (enemy === 'oracle' && !metOracle && !record.wins.oracle) {
+      metOracle = true;
+      IslandCinema.vision(enemy, true);
+    }
     return d;
   }
   // The bestiary is a view of the combat ledger. No separate unlock path or save key.
@@ -1231,6 +1605,8 @@
         cycle.textContent = switchLabel();
         paint(clock, stage, null, 2, false);
       });
+      if (id === 'oracle' || id === 'eclipse')
+        control('vision', t('重映', 'Replay'), () => IslandCinema.vision(id));
       control(
         'rematch',
         t('重新挑战', 'Rematch'),

@@ -4,9 +4,11 @@
 .window.challenge {
   width: 815px;
 }
-.window.fishery,
-.window.epilogue {
+.window.fishery {
   width: 760px;
+}
+.window.epilogue {
+  width: min(1120px, max(510px, calc((93dvh - 220px) * 1.7778)));
 }
 .window.expedition,
 .window.sailing {
@@ -68,7 +70,7 @@
 }
 .epilogue canvas {
   width: 100%;
-  aspect-ratio: 12/5;
+  aspect-ratio: 16/9;
   cursor: crosshair;
 }
 .epilogue p {

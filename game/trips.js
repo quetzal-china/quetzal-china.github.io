@@ -425,7 +425,9 @@
   function arrive() {
     if (site.top()) return;
     const id = location.hash.slice(1);
-    if (id === 'trips') open();
+    if (id === 'pv') IslandCinema.open();
+    else if (id === 'iris' || id === 'whale') IslandCinema.vision(id === 'iris' ? 'oracle' : 'eclipse');
+    else if (id === 'trips') open();
     else if (id === 'nightfall') open(2);
     else if (id === 'profiles') IslandProfiles.open();
     else if (id === 'album' || factories.has(id)) {

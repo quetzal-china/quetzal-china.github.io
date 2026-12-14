@@ -26,6 +26,10 @@ async function check(browser, mobile) {
   const page = await context.newPage();
   const errors = [];
   const requests = [];
+  const films = [];
+  page.on('request', (r) => {
+    if (r.resourceType() === 'media') films.push(r.url());
+  });
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('requestfailed', (req) => errors.push(new URL(req.url()).pathname));
   try {
@@ -37,12 +41,26 @@ async function check(browser, mobile) {
       await Promise.all(Array.from(document.images, (image) => image.decode()));
     });
 
+    const press = (selector) => (mobile ? page.tap(selector) : page.click(selector));
+    await press('.travel-links [data-action=pv]');
+    const film = page.locator('.pv-film');
+    await film.waitFor();
+    assert.equal(await film.getAttribute('src'), null);
+    assert.equal(await film.getAttribute('preload'), 'none');
+    for (const key of ['oracle', 'eclipse']) {
+      await press('[data-reel="' + key + '"]');
+      const stage = page.locator('dialog.vision[open] canvas');
+      await stage.waitFor();
+      assert.deepEqual(await stage.evaluate((c) => [c.width, c.height]), [960, 540]);
+      await press('.vision-exit');
+    }
+    await page.keyboard.press('Escape');
+    assert.deepEqual(films, [], 'Film loaded before pressing Play');
     // An offline first visit to every panel must work. No earlier hover to warm up the code.
     page.on('request', (req) => {
       if (!req.url().startsWith('data:')) requests.push(new URL(req.url()).pathname);
     });
     await context.setOffline(true);
-    const press = (selector) => (mobile ? page.tap(selector) : page.click(selector));
     if (mobile) await press('.lang');
     for (const [selector, target] of panels) {
       await page.evaluate((target) => {
