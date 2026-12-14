@@ -112,6 +112,33 @@ async function check(browser, mobile) {
     await page.keyboard.press('Escape');
     await page.evaluate(() => document.fonts.ready);
     assert.deepEqual(requests, [], 'An interaction required a download');
+    // Replace only the remote response. Check that the original hidden frame
+    // stays mounted across the game and is released on user stop.
+    await context.setOffline(false);
+    await page.route('https://player.bilibili.com/**', (route) =>
+      route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Music test</title>' }),
+    );
+    const room = '.travel-links [data-action=records]';
+    await press(room);
+    const frame = page.locator('body > iframe.rc-stream');
+    assert.equal(await frame.count(), 0);
+    for (const track of ['home', 'phone']) {
+      await press('[data-record=' + track + '] .rc-track');
+      const player = await frame.elementHandle();
+      assert(await player.evaluate((el) => el.hidden && el.tabIndex < 0));
+      assert(await page.locator('.rc-art').isVisible());
+      assert.equal(await page.locator('.rc-mv-tools, .rc-remote').count(), 0);
+      await press('.trip-music .win-close');
+      await press('button[data-sky=night]');
+      await press('.cta.gold');
+      await page.locator('.expedition').waitFor();
+      assert(await player.evaluate((el) => el.isConnected));
+      await page.keyboard.press('Escape');
+      await press(room);
+      assert(await player.evaluate((el) => el === document.querySelector('.rc-stream')));
+      await press('.rc-play');
+      assert.equal(await frame.count(), 0);
+    }
     assert.deepEqual(errors, []);
     console.log(viewport.width, revision, 'All panels opened during the click. Offline, no new requests.');
   } finally {

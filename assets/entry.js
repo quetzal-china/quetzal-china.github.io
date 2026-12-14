@@ -226,6 +226,15 @@ NNNNNNNN..
 NNNNNN....
 NNNN......
 NN........`,
+    stop: `
+NNNNNNNN
+NNNNNNNN
+NNNNNNNN
+NNNNNNNN
+NNNNNNNN
+NNNNNNNN
+NNNNNNNN
+NNNNNNNN`,
     pause: `
 NNN..NNN
 NNN..NNN
@@ -590,7 +599,7 @@ NNNNNNNNNNNN
     volume = 0.8,
     offset = 0,
     serial = 0;
-  let player, input, meter, video;
+  let player, input, meter, stream;
   const bands = new Uint8Array(128);
   let context,
     voices,
@@ -688,23 +697,56 @@ NNNNNNNNNNNN
 
   function stop(immediate = false) {
     ++request;
-    phase = 'paused';
+    phase = stream ? 'idle' : 'paused';
     halt(immediate);
-    const oldVideo = video;
-    video = null;
-    oldVideo?.release();
+    stream?.remove();
+    stream = null;
     notify();
   }
 
-  // The remote frame owns playback, including its mute and pause controls.
-  // Its presence never implies that a video is playing or produced sound.
-  function openVideo(index, release) {
-    const item = records[index];
-    if (!item?.bvid || typeof release !== 'function') return;
-    stop(true);
-    video = { item, release };
-    notify();
+  // The page owns this frame. Opening or dismissing a game dialog never
+  // reparents it. An embed is not a direct audio source: its cross-origin
+  // timeline and gain cannot be read or controlled by our Web Audio graph.
+  function listen(item) {
+    const frame = document.createElement('iframe');
+    frame.className = 'rc-stream';
+    frame.hidden = true;
+    frame.tabIndex = -1;
+    frame.setAttribute('aria-hidden', 'true');
+    frame.title = item.artist + ' · ' + item.title;
+    frame.allow = 'autoplay';
+    frame.referrerPolicy = 'strict-origin-when-cross-origin';
+    const url = new URL('https://player.bilibili.com/player.html');
+    url.search = new URLSearchParams({
+      bvid: item.bvid,
+      autoplay: '1',
+      muted: '0',
+      danmaku: '0',
+      playsinline: '1',
+    });
+    frame.src = url.href;
+    stream = frame;
+    frame.addEventListener(
+      'load',
+      () => {
+        if (stream !== frame) return;
+        // The frame loaded. Only the provider knows whether sound was allowed.
+        phase = 'stream';
+        notify();
+      },
+      { once: true },
+    );
+    document.body.append(frame);
   }
+
+  window.addEventListener('offline', () => {
+    if (stream) {
+      stop(true);
+      site.toast(
+        site.t('网络中断，可改听海岛原声或本机音乐。', 'Offline. Choose an island score or local track.'),
+      );
+    }
+  });
 
   function fail() {
     ++request;
@@ -758,17 +800,30 @@ NNNNNNNNNNNN
   const available = (item) => !!item && (Number.isInteger(item.score) || !!item.local || !!item.src);
   async function play(index = selection) {
     const item = records[index];
-    if (!available(item)) return false;
-    if (video) stop(true);
+    if (!item) return false;
+    const online = item.bvid && !available(item);
+    if (online && navigator.onLine === false) {
+      site.toast(
+        site.t('当前离线，可改听海岛原声或本机音乐。', 'Offline. Choose an island score or local track.'),
+      );
+      return false;
+    }
+    if (stream) stop(true);
+    if (!available(item) && !online) return false;
     if (index === selection && phase === 'playing') return true;
     const id = ++request;
     if (index !== selection) {
-      halt(false);
+      halt(!!online);
       detach();
       offset = 0;
       selection = index;
     }
     phase = 'loading';
+    if (online) {
+      listen(item);
+      notify();
+      return true;
+    }
     notify();
     try {
       if (Number.isInteger(item.score)) await score(item.score, id);
@@ -785,7 +840,7 @@ NNNNNNNNNNNN
   function next(direction = 1) {
     for (let k = 1; k <= records.length; k++) {
       const i = (selection + k * direction + records.length) % records.length;
-      if (available(records[i])) return play(i);
+      if (available(records[i]) || (records[i].bvid && navigator.onLine !== false)) return play(i);
     }
   }
   function add(file, index = -1) {
@@ -817,6 +872,7 @@ NNNNNNNNNNNN
         .slice(0, 100);
       index = records.push({ id: 'local-' + ++serial, title: title || '♫', temporary: true }) - 1;
     }
+    if (index === selection && stream) stop(true);
     records[index].local = URL.createObjectURL(file);
     notify();
     return true;
@@ -838,9 +894,8 @@ NNNNNNNNNNNN
   window.airwaves = {
     play,
     stop,
-    openVideo,
-    get video() {
-      return video?.item;
+    get streaming() {
+      return !!stream;
     },
     prepare,
     next,
@@ -856,7 +911,7 @@ NNNNNNNNNNNN
       return phase;
     },
     get active() {
-      return phase === 'playing' || phase === 'loading';
+      return !!stream || phase === 'playing' || phase === 'loading';
     },
     get volume() {
       return volume;
@@ -15060,20 +15115,19 @@ window.CourierRoutes = [
   let music = false,
     cycleTimer;
   function syncMusic() {
-    const remote = airwaves.video;
-    music = airwaves.active || !!remote;
-    const title = remote ? remote.artist + ' · MV' : tracks[airwaves.index].title;
+    music = airwaves.active;
+    const title = tracks[airwaves.index].title;
     const song = $('.song');
     song.textContent = title;
     song.style.maxWidth = title.length > 11 ? 'min(9em, 25vw)' : '';
     song.style.whiteSpace = 'nowrap';
     song.style.overflow = 'hidden';
     song.style.textOverflow = 'ellipsis';
-    $('.sound').classList.toggle('playing', airwaves.phase === 'playing');
-    $('.play-toggle').innerHTML = icon(remote ? 'close' : music ? 'pause' : 'play');
+    $('.sound').classList.toggle('playing', airwaves.phase === 'playing' || airwaves.phase === 'stream');
+    $('.play-toggle').innerHTML = icon(airwaves.streaming ? 'stop' : music ? 'pause' : 'play');
     $('.listen').setAttribute('aria-pressed', music);
-    const caption = remote
-      ? t('关闭 B 站播放器', 'Stop Bilibili')
+    const caption = airwaves.streaming
+      ? t('停止音乐', 'Stop music')
       : music
         ? t('暂停音乐', 'Pause music')
         : t('播放音乐', 'Play music');
@@ -15464,9 +15518,9 @@ window.CourierRoutes = [
       translate();
     },
     radio: () => {
-      if (airwaves.video) airwaves.stop(true);
+      if (airwaves.streaming) airwaves.stop(true);
       const prior = airwaves.index;
-      const local = tracks[prior].src && !tracks[prior].local ? 0 : prior;
+      const local = Number.isInteger(tracks[prior].score) || tracks[prior].local ? prior : 0;
       let restoring = false;
       openIslandRadio({
         set: (on) => sound(on, true, restoring ? prior : local),
@@ -34029,13 +34083,13 @@ xoooooooooooooooooooox.
       }, 1800);
     }
     function quiet() {
-      if (airwaves.active && resumeTrack < 0) resumeTrack = airwaves.index;
-      if (airwaves.active || airwaves.video) airwaves.stop(true);
+      if (airwaves.active && !airwaves.streaming && resumeTrack < 0) resumeTrack = airwaves.index;
+      if (airwaves.active) airwaves.stop(true);
     }
     function restore() {
       const track = resumeTrack;
       resumeTrack = -1;
-      if (track >= 0 && !airwaves.active && !airwaves.video && airwaves.index === track) airwaves.play(track);
+      if (track >= 0 && !airwaves.active && airwaves.index === track) airwaves.play(track);
     }
     function fail() {
       if (dead || blocked) return;
@@ -42125,152 +42179,6 @@ xoooooooooooooooooooox.
     }
     B(g, on ? '#a6fe83' : '#f97860', 88, 131, 6, 4);
   }
-  // A native Bilibili frame stays attached until the listener stops it.
-  // Modern browsers can move the live frame without reloading it. Older
-  // browsers keep it in one dedicated dialog and toggle that dialog instead.
-  let remote;
-  const videoLink = (item) => 'https://www.bilibili.com/video/' + item.bvid + '/';
-  function watchMV(index, room) {
-    const audio = window.airwaves,
-      item = audio.records[index],
-      t = site.t;
-    if (!item?.bvid) return;
-    if (remote && audio.video === item) {
-      remote.show(room);
-      return;
-    }
-    if (navigator.onLine === false) {
-      room.message(t('目前离线，可用「＋ 本机」选择音频。', 'Offline. Pick a local track with ＋ Files.'));
-      return;
-    }
-    if (audio.video) audio.stop(true);
-    const nativeMove = typeof Element.prototype.moveBefore === 'function';
-    const holder = document.createElement(nativeMove ? 'div' : 'dialog');
-    holder.className = nativeMove ? 'rc-park' : 'window rc-pop';
-    if (nativeMove) holder.hidden = true;
-    const frame = document.createElement('iframe');
-    frame.title = item.artist + ' · ' + item.title + ' · Bilibili';
-    frame.className = 'rc-video';
-    frame.allow = 'autoplay; fullscreen; picture-in-picture';
-    frame.allowFullscreen = true;
-    frame.referrerPolicy = 'strict-origin-when-cross-origin';
-    const url = new URL('https://player.bilibili.com/player.html');
-    url.search = new URLSearchParams({
-      bvid: item.bvid,
-      autoplay: '1',
-      muted: '0',
-      danmaku: '0',
-      playsinline: '1',
-    });
-    const bar = document.createElement('div');
-    bar.className = 'rc-remote';
-    const button = (handler) => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.onclick = handler;
-      return b;
-    };
-    const restore = button(() => window.IslandTrips.go('music'));
-    const stop = button(() => audio.stop(true));
-    bar.append(restore, stop);
-    const update = () => {
-      const dialog = site.top()?.el;
-      if (dialog?.contains(frame) || holder.open) {
-        bar.remove();
-        return;
-      }
-      const container = dialog || document.querySelector('.island-page > .dock') || document.body;
-      restore.textContent = item.artist + ' · ' + t('展开 MV', 'Show MV');
-      restore.title = frame.title;
-      stop.textContent = t('停止', 'Stop');
-      if (bar.parentElement !== container) {
-        if (dialog) dialog.insertBefore(bar, dialog.querySelector(':scope > .win-body'));
-        else container.append(bar);
-      }
-    };
-    const observer = new MutationObserver(update);
-    document.body.append(holder);
-    const controller = new AbortController();
-    const signal = controller.signal;
-    const leave = () => {
-      if (holder.open) holder.close();
-      const top = site.top();
-      if (top?.el.classList.contains('trip-music')) top.close();
-      update();
-    };
-    if (!nativeMove) {
-      const heading = document.createElement('div');
-      heading.className = 'win-head';
-      const name = document.createElement('strong');
-      name.textContent = item.artist + ' · ' + item.title;
-      const minimize = button(leave);
-      minimize.textContent = t('收起', 'Hide');
-      const end = button(() => audio.stop(true));
-      end.textContent = t('停止', 'Stop');
-      const other = document.createElement('a');
-      other.href = videoLink(item);
-      other.target = '_blank';
-      other.rel = 'noopener noreferrer';
-      other.textContent = t('去 B 站 ↗', 'Bilibili ↗');
-      other.onclick = () => audio.stop(true);
-      const local = button(() => {
-        const current = site.top()?.el.querySelector('.rc-mv-tools button:last-child');
-        if (current) current.click();
-      });
-      local.textContent = t('本机音频', 'Local file');
-      const links = document.createElement('div');
-      links.className = 'rc-popup-links';
-      links.append(other, local);
-      heading.append(name, minimize, end);
-      holder.setAttribute('aria-label', frame.title);
-      holder.append(heading, links);
-      holder.addEventListener(
-        'cancel',
-        (event) => {
-          event.preventDefault();
-          leave();
-        },
-        { signal },
-      );
-    }
-    function show(owner) {
-      if (!nativeMove) {
-        if (!holder.open) holder.showModal();
-      } else if (frame.parentElement !== owner.slot) {
-        owner.slot.moveBefore(frame, null);
-      }
-      update();
-    }
-    function park(slot) {
-      if (nativeMove && slot.contains(frame)) holder.moveBefore(frame, null);
-      if (holder.open) holder.close();
-    }
-    function release() {
-      observer.disconnect();
-      controller.abort();
-      bar.remove();
-      frame.remove();
-      if (holder.open) holder.close();
-      holder.remove();
-      remote = null;
-    }
-    remote = { show, park };
-    audio.openVideo(index, release);
-    frame.src = url.href;
-    (nativeMove ? room.slot : holder).append(frame);
-    show(room);
-    observer.observe(document.body, { childList: true });
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] });
-    window.addEventListener(
-      'offline',
-      () => {
-        site.toast(
-          t('网络中断。可使用本机音频或海岛原声。', 'Offline. Local files and island scores are available.'),
-        );
-      },
-      { signal },
-    );
-  }
   window.IslandTrips.register('music', ({ d, t, motion, award, has, read, write }) => {
     const audio = window.airwaves;
     const library = audio.records;
@@ -42296,7 +42204,7 @@ xoooooooooooooooooooox.
     };
     const root = node('section', 'records');
     const consoleBox = node('div', 'rc-left');
-    const toggle = () => (audio.video || audio.active ? audio.stop() : audio.play());
+    const toggle = () => (audio.active ? audio.stop() : audio.play());
     const art = button('rc-art', '', toggle);
     const canvas = node('canvas');
     canvas.width = 320;
@@ -42332,40 +42240,14 @@ xoooooooooooooooooooox.
       audio.volume = Number(volume.value) / 100;
     };
     controls.append(prev, play, next, level);
-    const slot = node('div', 'rc-slot');
-    const mvTools = node('div', 'rc-mv-tools');
-    const fold = button('mini gold rc-minimize', t('收起 MV', 'Hide MV'), () => d.close());
-    const stopMV = button('mini rc-stop-mv', t('停止', 'Stop'), () => audio.stop(true));
-    const original = node('a', 'mini rc-source', t('去 B 站 ↗', 'Bilibili ↗'));
-    original.target = '_blank';
-    original.rel = 'noopener noreferrer';
-    original.onclick = () => audio.stop(true);
-    const file = button('mini', t('本机音频', 'Local file'), () => {
-      const i = library.indexOf(audio.video);
-      if (library[i]?.local) audio.play(i);
-      else choose(i);
-    });
-    mvTools.append(fold, stopMV, original, file);
-    const instruction = node(
-      'p',
-      'rc-help',
-      t(
-        '播放和音量请在视频内控制。收起后能否续播取决于浏览器和 B 站。加载受限时，可去 B 站或选择本机音频。',
-        'Use the video controls. Background playback depends on your browser and Bilibili. If blocked, open Bilibili or choose a file.',
-      ),
-    );
-    consoleBox.append(art, slot, lcd, controls, mvTools, instruction);
+    const device = node('span', 'rc-device', t('使用设备音量', 'Device volume'));
+    controls.append(device);
+    consoleBox.append(art, lcd, controls);
 
     const shelf = node('div', 'rc-shelf'),
       tabs = node('div', 'rc-tabs'),
       list = node('div', 'rc-list');
     const note = node('p', 'rc-note');
-    const room = {
-      slot,
-      message: (text) => {
-        note.textContent = text;
-      },
-    };
     const picker = node('input');
     picker.type = 'file';
     picker.accept = 'audio/*,.mp3,.wav,.m4a,.flac,.ogg,.aac,.opus';
@@ -42396,11 +42278,24 @@ xoooooooooooooooooooox.
     const add = button('mini rc-add', t('＋ 本机', '＋ Files'), () => choose());
     add.setAttribute('aria-label', t('添加本机音频', 'Add local audio files'));
     const tip = t(
-      '点 MV 才连接 B 站。本机音频不上传，刷新后移除。',
-      'Only a tap on an MV loads Bilibili. Files stay on this page until reload.',
+      '关闭唱片室后音乐继续。本机音频不上传。',
+      'Music continues after closing. Local files stay private.',
     );
-    note.textContent = tip;
+    const offline = t('当前离线，可用「＋ 本机」添加音乐。', 'Offline. Add music with ＋ Files.');
+    function hint() {
+      note.textContent =
+        navigator.onLine === false
+          ? offline
+          : audio.streaming
+            ? t(
+                '关闭唱片室也能听。若无声，请重播或用「＋」选择本机音频。',
+                'Close the room to keep listening. If silent, restart or use ＋ for a local file.',
+              )
+            : tip;
+    }
     note.setAttribute('aria-live', 'polite');
+    window.addEventListener('offline', hint, { signal: controller.signal });
+    window.addEventListener('online', hint, { signal: controller.signal });
     picker.onchange = () => {
       if (closed) return;
       const files = Array.from(picker.files);
@@ -42433,9 +42328,8 @@ xoooooooooooooooooooox.
         const row = node('div', 'rc-row');
         row.dataset.record = record.id;
         const chooseTrack = button('rc-track', '', () => {
-          if (record.bvid && !ready) watchMV(i, room);
-          else if (!ready) choose(i);
-          else if (i === audio.index && !audio.video) toggle();
+          if (!ready && !record.bvid) choose(i);
+          else if (i === audio.index) toggle();
           else audio.play(i);
         });
         chooseTrack.dataset.rcFocus = record.id + '-play';
@@ -42445,7 +42339,7 @@ xoooooooooooooooooooox.
         cover.setAttribute('aria-hidden', 'true');
         const details = node('span');
         const subtitle = record.bvid
-          ? record.artist + ' · ' + (record.local ? t('本机', 'File') : t('B 站 MV', 'Bilibili MV'))
+          ? record.artist + ' · ' + (record.local ? t('本机', 'File') : t('在线', 'Online'))
           : record.local
             ? t('本页音频', 'Session file')
             : Number.isInteger(record.score)
@@ -42457,24 +42351,10 @@ xoooooooooooooooooooox.
         chooseTrack.append(cover, details);
         chooseTrack.title = record.title + ' · ' + subtitle;
         row.append(chooseTrack);
-        if (record.bvid && record.local) {
-          const mv = button('rc-alt', 'MV', () => watchMV(i, room));
-          mv.title = t('打开 B 站 MV', 'Open Bilibili MV') + ' · ' + record.artist;
-          mv.setAttribute('aria-label', mv.title);
-          row.append(mv);
-        }
-        if (!Number.isInteger(record.score) && !record.temporary) {
+        if (record.listen?.startsWith('https://')) {
           const link = node('a', 'rc-open', '↗');
-          link.href = record.bvid
-            ? videoLink(record)
-            : /^https:\/\//.test(record.listen)
-              ? record.listen
-              : 'https://music.apple.com/us/search?term=' + encodeURIComponent(record.title);
-          link.title = record.bvid
-            ? t('在 B 站打开', 'Open on Bilibili')
-            : record.listen
-              ? t('前往正版收听', 'Official listening page')
-              : t('在 Apple Music 搜索', 'Search Apple Music');
+          link.href = record.listen;
+          link.title = t('前往正版收听', 'Official listening page');
           link.onclick = () => audio.stop(true);
           link.setAttribute('aria-label', link.title + ' · ' + record.title);
           link.target = '_blank';
@@ -42532,8 +42412,7 @@ xoooooooooooooooooooox.
       frame = 0,
       last = 0;
     function sync() {
-      const video = audio.video;
-      const item = video || library[audio.index],
+      const item = library[audio.index],
         on = audio.active,
         playing = audio.phase === 'playing';
       const n = audio.index % covers.length;
@@ -42541,15 +42420,14 @@ xoooooooooooooooooooox.
         theme = n;
         backdrop = studio(n);
       }
-      root.dataset.phase = video ? 'video' : audio.phase;
-      if (video) {
-        original.href = videoLink(video);
-        file.textContent = video.local ? t('播放本机', 'Play file') : t('本机音频', 'Local file');
-      }
+      root.dataset.phase = audio.phase;
+      clock.hidden = level.hidden = audio.streaming;
+      device.hidden = !audio.streaming;
+      hint();
       title.textContent = item.title;
       title.title = item.title;
-      state.textContent = video
-        ? video.artist + ' · MV'
+      state.textContent = audio.streaming
+        ? item.artist
         : playing
           ? t('播放中', 'PLAY')
           : audio.phase === 'loading'
@@ -42559,7 +42437,7 @@ xoooooooooooooooooooox.
               : audio.phase === 'paused'
                 ? t('暂停', 'PAUSE')
                 : t('待机', 'IDLE');
-      play.textContent = on ? t('暂停', 'Pause') : t('播放', 'Play');
+      play.textContent = audio.streaming ? t('停止', 'Stop') : on ? t('暂停', 'Pause') : t('播放', 'Play');
       art.setAttribute('aria-label', play.textContent + ' · ' + item.title);
       for (const row of list.querySelectorAll('.rc-row')) {
         row.querySelector('.rc-track').setAttribute('aria-current', String(row.dataset.record === item.id));
@@ -42576,14 +42454,16 @@ xoooooooooooooooooooox.
       draw(0);
     }
     function draw(dt) {
-      const playing = audio.phase === 'playing',
+      const playing = audio.phase === 'playing' || audio.streaming,
         animate = motion();
       if (animate && playing) angle += dt * 2.7;
       const dest = playing ? 1 : 0;
       needle = animate ? needle + Math.sign(dest - needle) * min(abs(dest - needle), dt * 3.5) : dest;
-      const seconds = floor(audio.progress().time);
-      clock.textContent = floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
-      deck(g, backdrop, theme, angle, needle, animate ? audio.levels() : quiet, playing);
+      if (!audio.streaming) {
+        const seconds = floor(audio.progress().time);
+        clock.textContent = floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+      }
+      deck(g, backdrop, theme, angle, needle, animate && !audio.streaming ? audio.levels() : quiet, playing);
     }
     function tick(now) {
       if (closed || paused) return;
@@ -42594,21 +42474,18 @@ xoooooooooooooooooooox.
       frame = requestAnimationFrame(tick);
     }
     rebuild();
-    if (audio.video) remote?.show(room);
     if (d.el?.querySelector('.win-close') === document.activeElement) play.focus({ preventScroll: true });
     const off = audio.subscribe(sync);
     d.pause = (value) => {
       paused = value;
       cancelAnimationFrame(frame);
       if (!paused) {
-        if (audio.video && site.top() === d) remote?.show(room);
         sync();
         frame = requestAnimationFrame(tick);
       }
     };
     d.destroy = () => {
       closed = true;
-      remote?.park(slot);
       cancelAnimationFrame(frame);
       controller.abort();
       off();

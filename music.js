@@ -224,7 +224,7 @@
     volume = 0.8,
     offset = 0,
     serial = 0;
-  let player, input, meter, video;
+  let player, input, meter, stream;
   const bands = new Uint8Array(128);
   let context,
     voices,
@@ -322,23 +322,56 @@
 
   function stop(immediate = false) {
     ++request;
-    phase = 'paused';
+    phase = stream ? 'idle' : 'paused';
     halt(immediate);
-    const oldVideo = video;
-    video = null;
-    oldVideo?.release();
+    stream?.remove();
+    stream = null;
     notify();
   }
 
-  // The remote frame owns playback, including its mute and pause controls.
-  // Its presence never implies that a video is playing or produced sound.
-  function openVideo(index, release) {
-    const item = records[index];
-    if (!item?.bvid || typeof release !== 'function') return;
-    stop(true);
-    video = { item, release };
-    notify();
+  // The page owns this frame. Opening or dismissing a game dialog never
+  // reparents it. An embed is not a direct audio source: its cross-origin
+  // timeline and gain cannot be read or controlled by our Web Audio graph.
+  function listen(item) {
+    const frame = document.createElement('iframe');
+    frame.className = 'rc-stream';
+    frame.hidden = true;
+    frame.tabIndex = -1;
+    frame.setAttribute('aria-hidden', 'true');
+    frame.title = item.artist + ' · ' + item.title;
+    frame.allow = 'autoplay';
+    frame.referrerPolicy = 'strict-origin-when-cross-origin';
+    const url = new URL('https://player.bilibili.com/player.html');
+    url.search = new URLSearchParams({
+      bvid: item.bvid,
+      autoplay: '1',
+      muted: '0',
+      danmaku: '0',
+      playsinline: '1',
+    });
+    frame.src = url.href;
+    stream = frame;
+    frame.addEventListener(
+      'load',
+      () => {
+        if (stream !== frame) return;
+        // The frame loaded. Only the provider knows whether sound was allowed.
+        phase = 'stream';
+        notify();
+      },
+      { once: true },
+    );
+    document.body.append(frame);
   }
+
+  window.addEventListener('offline', () => {
+    if (stream) {
+      stop(true);
+      site.toast(
+        site.t('网络中断，可改听海岛原声或本机音乐。', 'Offline. Choose an island score or local track.'),
+      );
+    }
+  });
 
   function fail() {
     ++request;
@@ -392,17 +425,30 @@
   const available = (item) => !!item && (Number.isInteger(item.score) || !!item.local || !!item.src);
   async function play(index = selection) {
     const item = records[index];
-    if (!available(item)) return false;
-    if (video) stop(true);
+    if (!item) return false;
+    const online = item.bvid && !available(item);
+    if (online && navigator.onLine === false) {
+      site.toast(
+        site.t('当前离线，可改听海岛原声或本机音乐。', 'Offline. Choose an island score or local track.'),
+      );
+      return false;
+    }
+    if (stream) stop(true);
+    if (!available(item) && !online) return false;
     if (index === selection && phase === 'playing') return true;
     const id = ++request;
     if (index !== selection) {
-      halt(false);
+      halt(!!online);
       detach();
       offset = 0;
       selection = index;
     }
     phase = 'loading';
+    if (online) {
+      listen(item);
+      notify();
+      return true;
+    }
     notify();
     try {
       if (Number.isInteger(item.score)) await score(item.score, id);
@@ -419,7 +465,7 @@
   function next(direction = 1) {
     for (let k = 1; k <= records.length; k++) {
       const i = (selection + k * direction + records.length) % records.length;
-      if (available(records[i])) return play(i);
+      if (available(records[i]) || (records[i].bvid && navigator.onLine !== false)) return play(i);
     }
   }
   function add(file, index = -1) {
@@ -451,6 +497,7 @@
         .slice(0, 100);
       index = records.push({ id: 'local-' + ++serial, title: title || '♫', temporary: true }) - 1;
     }
+    if (index === selection && stream) stop(true);
     records[index].local = URL.createObjectURL(file);
     notify();
     return true;
@@ -472,9 +519,8 @@
   window.airwaves = {
     play,
     stop,
-    openVideo,
-    get video() {
-      return video?.item;
+    get streaming() {
+      return !!stream;
     },
     prepare,
     next,
@@ -490,7 +536,7 @@
       return phase;
     },
     get active() {
-      return phase === 'playing' || phase === 'loading';
+      return !!stream || phase === 'playing' || phase === 'loading';
     },
     get volume() {
       return volume;
